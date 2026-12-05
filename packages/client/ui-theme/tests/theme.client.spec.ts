@@ -89,6 +89,15 @@ describe('ThemeRuntime', () => {
     expect(host.set).toHaveBeenCalledOnce()
   })
 
+  it('rejects non-boolean reduced-motion values', () => {
+    const { theme, events, host } = make()
+    for (const value of [0, 1, 'true', null, undefined]) {
+      expect(() => { theme.setReduceMotion(value as unknown as boolean) }).toThrow('must be a boolean')
+    }
+    expect(events).toHaveLength(0)
+    expect(host.set).not.toHaveBeenCalled()
+  })
+
   it('adopts a published Host font size without writing it back', () => {
     const { theme, events, host } = make()
     host.publish({

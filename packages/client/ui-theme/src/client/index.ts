@@ -269,9 +269,12 @@ export class ThemeRuntime {
   /**
    * Change the manual reduced-motion preference. Accepted values are written
    * through the settings scope and emit `theme/change`.
-   * @param reduce - whether looping and keyframe animations should be reduced.
+   * @param reduce - whether looping and keyframe animations should be reduced; non-boolean values throw.
    */
   setReduceMotion(reduce: boolean): void {
+    if (typeof reduce !== 'boolean') {
+      throw new Error('reduce motion must be a boolean')
+    }
     if (this.reduceMotion === reduce) return
     this.reduceMotion = reduce
     void this.host.set(REDUCE_MOTION_FIELD, reduce)
