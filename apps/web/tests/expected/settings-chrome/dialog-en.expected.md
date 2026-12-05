@@ -16,6 +16,9 @@
     - button "Archived sessions":
       - img
       - text: Archived sessions
+    - button "Session management":
+      - img
+      - text: Session management
   - button "Open configuration file"
   - button "Close":
     - img
@@ -47,6 +50,8 @@
   - button "Compact":
     - text: Compact
     - img
+  - text: Reduce motion Reduces looping and keyframe animations while keeping transitions
+  - switch "Reduce motion"
   - text: Send behavior while busy What Enter and the Send button do while the agent is running; Cmd/Ctrl+Enter uses the other behavior
   - button "Queue":
     - text: Queue

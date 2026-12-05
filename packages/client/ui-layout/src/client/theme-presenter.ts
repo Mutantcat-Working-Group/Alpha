@@ -4,10 +4,11 @@
  * controls), `body[data-ds-dark-theme]` for the token palette, the active
  * theme's alias-token overrides as inline CSS variables on body, the content
  * font-size axis (`--dsh-content-font-size`), `html[data-ds-theme-source]`
- * for native-chrome mirroring, and one presenter-owned
- * `meta[name="theme-color"]` for surrounding browser UI. Pure DOM writes, no
- * React involvement; the presenter only ever retracts what it wrote itself,
- * so foreign attributes, metadata, and inline styles survive.
+ * for native-chrome mirroring, `html[data-ds-reduce-motion]` for the manual
+ * motion preference, and one presenter-owned `meta[name="theme-color"]` for
+ * surrounding browser UI. Pure DOM writes, no React involvement; the
+ * presenter only ever retracts what it wrote itself, so foreign attributes,
+ * metadata, and inline styles survive.
  */
 import type { ThemeSnapshot } from '@mutantcat/dsh-client-ui-theme/client'
 
@@ -22,6 +23,9 @@ export const DARK_ATTRIBUTE = 'data-ds-dark-theme'
  * preference (including registered theme ids) publishes its resolved scheme.
  */
 export const THEME_SOURCE_ATTRIBUTE = 'data-ds-theme-source'
+
+/** Root attribute selecting the manual reduced-motion stylesheet. */
+export const REDUCE_MOTION_ATTRIBUTE = 'data-ds-reduce-motion'
 
 /** Body variable carrying the user's content font size in px. */
 export const CONTENT_FONT_SIZE_VARIABLE = '--dsh-content-font-size'
@@ -53,6 +57,7 @@ export class ThemePresenter {
     document.documentElement.style.colorScheme = scheme
     document.documentElement.setAttribute(THEME_SOURCE_ATTRIBUTE,
       snapshot.preference === 'system' ? 'system' : scheme)
+    document.documentElement.toggleAttribute(REDUCE_MOTION_ATTRIBUTE, snapshot.reduceMotion)
     const body = document.body
     if (scheme === 'dark') body.setAttribute(DARK_ATTRIBUTE, '')
     else body.removeAttribute(DARK_ATTRIBUTE)
@@ -74,6 +79,7 @@ export class ThemePresenter {
   dispose(): void {
     document.documentElement.style.removeProperty('color-scheme')
     document.documentElement.removeAttribute(THEME_SOURCE_ATTRIBUTE)
+    document.documentElement.removeAttribute(REDUCE_MOTION_ATTRIBUTE)
     const body = document.body
     body.removeAttribute(DARK_ATTRIBUTE)
     body.style.removeProperty(CONTENT_FONT_SIZE_VARIABLE)

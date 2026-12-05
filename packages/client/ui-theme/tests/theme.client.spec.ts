@@ -9,6 +9,8 @@ import type {
 } from '@mutantcat/dsh-client-ui-theme/client'
 import { ThemeRuntime } from '@mutantcat/dsh-client-ui-theme/client'
 
+const REDUCE_MOTION_ATTRIBUTE = 'data-ds-reduce-motion'
+
 const make = (host = stubSettingsScope<ThemeSettings>()): {
   ctx: Context
   theme: ThemeRuntime
@@ -21,16 +23,26 @@ const make = (host = stubSettingsScope<ThemeSettings>()): {
   return { ctx, theme: new ThemeRuntime(ctx, host.scope), events, host }
 }
 
+afterEach(() => { document.documentElement.removeAttribute(REDUCE_MOTION_ATTRIBUTE) })
+
 describe('ThemeRuntime', () => {
   it('defaults to the system preference resolved against prefers-color-scheme', () => {
     const { theme } = make()
     const snapshot = theme.getTheme()
     expect(snapshot.preference).toBe('system')
     expect(snapshot.fontSize).toBe(14)
+    expect(snapshot.reduceMotion).toBe(false)
     // jsdom matchMedia is absent; system resolves to light.
     expect(snapshot.active.id).toBe('light')
     expect(snapshot.active.colorScheme).toBe('light')
     expect(snapshot.themes.map(t => t.id)).toEqual(['light', 'dark'])
+  })
+
+  it('seeds reduced motion from the boot-script root attribute', () => {
+    document.documentElement.setAttribute(REDUCE_MOTION_ATTRIBUTE, '')
+    expect(make().theme.getTheme().reduceMotion).toBe(true)
+    document.documentElement.removeAttribute(REDUCE_MOTION_ATTRIBUTE)
+    expect(make().theme.getTheme().reduceMotion).toBe(false)
   })
 
   it('seeds the initial font size from the boot-script body variable, ignoring junk', () => {
@@ -66,10 +78,27 @@ describe('ThemeRuntime', () => {
     expect(host.set).not.toHaveBeenCalled()
   })
 
+  it('setReduceMotion switches, writes through the scope, and republishes; same value is a no-op', () => {
+    const { theme, events, host } = make()
+    theme.setReduceMotion(true)
+    expect(theme.getTheme().reduceMotion).toBe(true)
+    expect(host.set).toHaveBeenCalledWith('reduceMotion', true)
+    expect(events).toHaveLength(1)
+    theme.setReduceMotion(true)
+    expect(events).toHaveLength(1)
+    expect(host.set).toHaveBeenCalledOnce()
+  })
+
   it('adopts a published Host font size without writing it back', () => {
     const { theme, events, host } = make()
-    host.publish({ status: 'ready', value: { preference: 'system', fontSize: 12 }, revision: 1, writable: true })
+    host.publish({
+      status: 'ready',
+      value: { preference: 'system', fontSize: 12, reduceMotion: true },
+      revision: 1,
+      writable: true,
+    })
     expect(theme.getTheme().fontSize).toBe(12)
+    expect(theme.getTheme().reduceMotion).toBe(true)
     expect(events).toHaveLength(1)
     expect(host.set).not.toHaveBeenCalled()
   })
@@ -92,19 +121,30 @@ describe('ThemeRuntime', () => {
 
   it('adopts a published Host section without writing it back', () => {
     const { theme, events, host } = make()
-    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14 }, revision: 1, writable: true })
+    host.publish({
+      status: 'ready',
+      value: { preference: 'dark', fontSize: 14, reduceMotion: false },
+      revision: 1,
+      writable: true,
+    })
     expect(theme.getTheme().preference).toBe('dark')
     expect(events).toHaveLength(1)
     expect(host.set).not.toHaveBeenCalled()
-    host.publish({ value: { preference: 'dark', fontSize: 14 }, revision: 2 })
+    host.publish({ value: { preference: 'dark', fontSize: 14, reduceMotion: false }, revision: 2 })
     expect(events).toHaveLength(1)
   })
 
   it('adopts a section already standing at construction', () => {
     const host = stubSettingsScope<ThemeSettings>()
-    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14 }, revision: 1, writable: true })
+    host.publish({
+      status: 'ready',
+      value: { preference: 'dark', fontSize: 14, reduceMotion: true },
+      revision: 1,
+      writable: true,
+    })
     const { theme } = make(host)
     expect(theme.getTheme().preference).toBe('dark')
+    expect(theme.getTheme().reduceMotion).toBe(true)
   })
 
   it('throws on unknown setTheme ids, duplicate registration, and the system id', () => {

@@ -1,0 +1,7 @@
+:root[data-ds-reduce-motion],
+:root[data-ds-reduce-motion] *,
+:root[data-ds-reduce-motion] *::before,
+:root[data-ds-reduce-motion] *::after {
+  animation-duration: 0s !important;
+  animation-iteration-count: 1 !important;
+}

@@ -1,4 +1,4 @@
-/** `settings.theme` namespace dictionaries (the Appearance and font-size rows' copy). */
+/** `settings.theme` namespace dictionaries (the Appearance, font-size, and reduced-motion rows' copy). */
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
@@ -11,6 +11,8 @@ export const zh = {
   'fontSize.unit': 'px',
   'fontSize.increase': '增大字号',
   'fontSize.decrease': '减小字号',
+  'motion.title': '减少动画',
+  'motion.description': '减少循环和关键帧动画，保留过渡效果',
 } satisfies Record<string, string>
 
 /** The settings.theme namespace key union. */
@@ -27,4 +29,6 @@ export const en = {
   'fontSize.unit': 'px',
   'fontSize.increase': 'Increase font size',
   'fontSize.decrease': 'Decrease font size',
+  'motion.title': 'Reduce motion',
+  'motion.description': 'Reduces looping and keyframe animations while keeping transitions',
 } satisfies Record<ThemeKey, string>

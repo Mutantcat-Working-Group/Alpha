@@ -498,6 +498,88 @@ describe('web e2e: settings modal and General preferences', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 90_000)
 
+  it('reduces looping and keyframe animations without removing transitions and persists across reload', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-settings-reduce-motion'))
+    const readMotionState = async (): Promise<{
+      attr: boolean
+      animationDuration: string
+      animationIterationCount: string
+      transitionDuration: string
+    }> => await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.style.animation = 'motion-probe 2s linear infinite'
+      probe.style.transition = 'opacity 250ms linear'
+      document.body.appendChild(probe)
+      const computed = getComputedStyle(probe)
+      const state = {
+        attr: document.documentElement.hasAttribute('data-ds-reduce-motion'),
+        animationDuration: computed.animationDuration,
+        animationIterationCount: computed.animationIterationCount,
+        transitionDuration: computed.transitionDuration,
+      }
+      probe.remove()
+      return state
+    })
+    const setReduceMotion = async (toggle: Locator, reduce: boolean): Promise<void> => {
+      const [response] = await Promise.all([
+        page.waitForResponse((reply) => {
+          if (new URL(reply.url()).pathname !== '/api/settings/mutate' || reply.request().method() !== 'POST') return false
+          const request = reply.request().postDataJSON() as {
+            payload: { args: { ns: string; ops: { op: string; path: string[]; value?: unknown }[] } }
+          }
+          return request.payload.args.ns === 'ui-theme' && request.payload.args.ops.some(op => op.op === 'set'
+            && op.path.length === 1 && op.path[0] === 'reduceMotion' && op.value === reduce)
+        }, { timeout: 5_000 }),
+        toggle.click(),
+      ])
+      expect(response.ok()).toBe(true)
+      await expect.poll(() => toggle.getAttribute('aria-checked'), { timeout: 5_000 }).toBe(String(reduce))
+      await expect.poll(async () => readFile(join(scaffold.harnessHome, 'settings.yaml'), 'utf8'), { timeout: 5_000 })
+        .toMatch(new RegExp(`ui-theme:\\n(?:\\s+\\w+: .*\\n)*?\\s+reduceMotion: ${reduce}`))
+    }
+    expect(await readMotionState()).toEqual({
+      attr: false,
+      animationDuration: '2s',
+      animationIterationCount: 'infinite',
+      transitionDuration: '0.25s',
+    })
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '设置' })
+    await dialog.waitFor({ timeout: 10_000 })
+    const toggle = dialog.getByRole('switch', { name: '减少动画' })
+    await setReduceMotion(toggle, true)
+    await expect.poll(readMotionState, { timeout: 5_000 }).toEqual({
+      attr: true,
+      animationDuration: '0s',
+      animationIterationCount: '1',
+      transitionDuration: '0.25s',
+    })
+    await page.keyboard.press('Escape')
+
+    const warningStart = tripwire.warnings.length
+    await page.reload({ waitUntil: 'load' })
+    acknowledgeReloadConnectionLoss(tripwire, warningStart)
+    await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+    await expect.poll(readMotionState, { timeout: 5_000 }).toEqual({
+      attr: true,
+      animationDuration: '0s',
+      animationIterationCount: '1',
+      transitionDuration: '0.25s',
+    })
+    await page.getByRole('button', { name: '设置', exact: true }).click()
+    const restored = page.getByRole('dialog', { name: '设置' })
+    await restored.waitFor({ timeout: 10_000 })
+    await setReduceMotion(restored.getByRole('switch', { name: '减少动画' }), false)
+    await expect.poll(readMotionState, { timeout: 5_000 }).toEqual({
+      attr: false,
+      animationDuration: '2s',
+      animationIterationCount: 'infinite',
+      transitionDuration: '0.25s',
+    })
+    await page.keyboard.press('Escape')
+    expect(tripwire.pageErrors).toEqual([])
+  }, 90_000)
+
   it('persists the completed-Turn transcript mode across reload', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-settings-transcript-view'))
     await page.getByRole('button', { name: '设置', exact: true }).click()

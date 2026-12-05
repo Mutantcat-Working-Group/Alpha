@@ -16,6 +16,9 @@
     - button "已归档会话":
       - img
       - text: 已归档会话
+    - button "会话管理":
+      - img
+      - text: 会话管理
   - button "打开配置文件"
   - button "关闭":
     - img
@@ -47,6 +50,8 @@
   - button "紧凑":
     - text: 紧凑
     - img
+  - text: 减少动画 减少循环和关键帧动画，保留过渡效果
+  - switch "减少动画"
   - text: 繁忙时的发送行为 智能体运行时 Enter 键和发送按钮的行为；Cmd/Ctrl+Enter 使用另一行为
   - button "排队发送":
     - text: 排队发送

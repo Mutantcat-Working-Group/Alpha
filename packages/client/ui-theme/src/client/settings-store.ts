@@ -1,10 +1,12 @@
 /**
- * Appearance and font-size row slot stores: mirrors of the theme service
+ * Appearance, font-size, and reduced-motion row slot stores: mirrors of the theme service
  * snapshot. The plugin's apply-world change listener is the only writer; the
  * row components read via props.useStore.
  */
 import { defineStore, type EngineStoreHandle } from '@mutantcat/dsh-client-store'
-import { DEFAULT_FONT_SIZE, type ThemePreference } from '../theme-settings.ts'
+import {
+  DEFAULT_FONT_SIZE, DEFAULT_REDUCE_MOTION, type ThemePreference,
+} from '../theme-settings.ts'
 
 /** Store state mirrored from the theme snapshot. */
 export interface AppearanceRowState {
@@ -60,6 +62,36 @@ export function createFontSizeRowStore(): EngineStoreHandle<FontSizeRowState, Fo
       sync: (d, fontSize: number, revision: number) => {
         if (revision <= d.revision) return
         d.fontSize = fontSize
+        d.revision = revision
+      },
+    },
+  })
+}
+
+/** Store state mirrored from the theme snapshot's reduced-motion preference. */
+export interface ReduceMotionRowState {
+  /** Whether looping and keyframe animations are reduced. */
+  reduceMotion: boolean
+  /** Service revision; -1 until first sync so revision 0 lands as a change. */
+  revision: number
+}
+
+/** Declared action shape giving the exported factory a stable return type. */
+type ReduceMotionRowActions = {
+  sync: (draft: ReduceMotionRowState, reduceMotion: boolean, revision: number) => void
+}
+
+/**
+ * Declares the reduced-motion row state and write surface.
+ * @returns the store handle.
+ */
+export function createReduceMotionRowStore(): EngineStoreHandle<ReduceMotionRowState, ReduceMotionRowActions> {
+  return defineStore({
+    init: (): ReduceMotionRowState => ({ reduceMotion: DEFAULT_REDUCE_MOTION, revision: -1 }),
+    actions: {
+      sync: (d, reduceMotion: boolean, revision: number) => {
+        if (revision <= d.revision) return
+        d.reduceMotion = reduceMotion
         d.revision = revision
       },
     },

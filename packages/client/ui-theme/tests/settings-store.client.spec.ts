@@ -1,6 +1,8 @@
-/** Appearance and font-size row stores: snapshot-mirror actions and the revision guards. */
+/** Theme settings row stores: snapshot-mirror actions and the revision guards. */
 import { describe, expect, it } from 'vitest'
-import { createAppearanceRowStore, createFontSizeRowStore } from '../src/client/settings-store.ts'
+import {
+  createAppearanceRowStore, createFontSizeRowStore, createReduceMotionRowStore,
+} from '../src/client/settings-store.ts'
 
 describe('createAppearanceRowStore', () => {
   it('init shape: system preference with revision at -1', () => {
@@ -40,6 +42,23 @@ describe('createFontSizeRowStore', () => {
     store.actions.sync(12, 2)
     store.actions.sync(12, 3)
     expect(store.getSnapshot().fontSize).toBe(16)
+    expect(store.getSnapshot().revision).toBe(3)
+  })
+})
+
+describe('createReduceMotionRowStore', () => {
+  it('init shape: default reduced-motion preference with revision at -1', () => {
+    const store = createReduceMotionRowStore().create()
+    expect(store.getSnapshot()).toEqual({ reduceMotion: false, revision: -1 })
+  })
+
+  it('sync mirrors the preference; the revision guard drops stale and duplicate writes', () => {
+    const store = createReduceMotionRowStore().create()
+    store.actions.sync(true, 3)
+    expect(store.getSnapshot()).toEqual({ reduceMotion: true, revision: 3 })
+    store.actions.sync(false, 2)
+    store.actions.sync(false, 3)
+    expect(store.getSnapshot().reduceMotion).toBe(true)
     expect(store.getSnapshot().revision).toBe(3)
   })
 })

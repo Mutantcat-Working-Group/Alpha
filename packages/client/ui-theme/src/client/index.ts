@@ -1,11 +1,13 @@
 /**
  * Browser theme registry over the `--dsw-*` token stylesheets. The service
  * owns the live theme preference (light/dark/system), resolves `system` through
- * `prefers-color-scheme`, and publishes immutable snapshots; it never touches
+ * `prefers-color-scheme`, and publishes immutable snapshots including content
+ * font size and manual reduced motion; it never touches
  * the DOM — ui-layout's presenter consumes the resolved snapshot. The Host
  * settings scope loads and stores the preference in the user-settings
- * document. The plugin also registers the Appearance preference row into the
- * settings General section — the theme feature owns its own settings surface.
+ * document. The plugin also registers the Appearance, font-size, and
+ * reduced-motion rows into the settings General section — the theme feature
+ * owns its own settings surface.
  */
 import type { Context as ClientContext } from '@mutantcat/cordis'
 import type { BoundActions } from '@mutantcat/dsh-client-ui-slots'
@@ -20,18 +22,24 @@ import type { AppearanceRowInjected } from './AppearanceRow.tsx'
 import { AppearanceRow } from './AppearanceRow.tsx'
 import type { FontSizeRowInjected } from './FontSizeRow.tsx'
 import { FontSizeRow } from './FontSizeRow.tsx'
-import { createAppearanceRowStore, createFontSizeRowStore } from './settings-store.ts'
+import type { MotionRowInjected } from './MotionRow.tsx'
+import { MotionRow } from './MotionRow.tsx'
+import {
+  createAppearanceRowStore, createFontSizeRowStore, createReduceMotionRowStore,
+} from './settings-store.ts'
 import { installThemeStyles } from './styles.ts'
 import { en, zh, type ThemeKey } from './locales.ts'
 import {
-  DEFAULT_FONT_SIZE, DEFAULT_PREFERENCE, FONT_SIZE_FIELD, FONT_SIZE_MAX, FONT_SIZE_MIN,
-  isThemePreference, THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
+  DEFAULT_FONT_SIZE, DEFAULT_PREFERENCE, DEFAULT_REDUCE_MOTION, FONT_SIZE_FIELD,
+  FONT_SIZE_MAX, FONT_SIZE_MIN, isThemePreference, REDUCE_MOTION_FIELD,
+  THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
   type ThemePreference, type ThemeSettings,
 } from '../theme-settings.ts'
 
 export type { AppearanceRowComponentProps, AppearanceRowInjected } from './AppearanceRow.tsx'
 export type { FontSizeRowComponentProps, FontSizeRowInjected } from './FontSizeRow.tsx'
-export type { AppearanceRowState, FontSizeRowState } from './settings-store.ts'
+export type { MotionRowComponentProps, MotionRowInjected } from './MotionRow.tsx'
+export type { AppearanceRowState, FontSizeRowState, ReduceMotionRowState } from './settings-store.ts'
 export type { ThemeKey } from './locales.ts'
 export type { ThemePreference, ThemeSettings } from '../theme-settings.ts'
 
@@ -82,6 +90,8 @@ export interface ThemeSnapshot {
   preference: ThemePreference
   /** Conversation content font size in px (integer within FONT_SIZE_MIN..FONT_SIZE_MAX). */
   fontSize: number
+  /** Whether looping and keyframe animations are reduced while transitions remain. */
+  reduceMotion: boolean
   /**
    * The resolved active theme (`system` resolved via prefers-color-scheme)
    * with override layers folded into its tokens (seq order, later layers win
@@ -114,8 +124,8 @@ declare module '@mutantcat/cordis' {
   }
   interface Events {
     /**
-     * Theme state changed (preference switched, registry updated, or the OS
-     * color scheme changed while the preference is `system`).
+     * Theme state changed (a preference switched, the registry updated, or the
+     * OS color scheme changed while the preference is `system`).
      * @param snapshot - Current immutable theme snapshot.
      * @mode emit
      */
@@ -147,10 +157,11 @@ const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
 /**
  * Theme registry and preference owner. `light`/`dark` are built in (the base
  * stylesheets carry both palettes); third-party themes register alias-layer
- * overrides. Reads go through {@link getTheme}; preference writes only
- * through {@link setTheme}; continuous sync only through the `theme/change`
- * event. {@link overrideTokens} stacks partial token layers over the active
- * theme without touching the registry.
+ * overrides. Reads go through {@link getTheme}; preference writes go through
+ * {@link setTheme}, {@link setFontSize}, and {@link setReduceMotion};
+ * continuous sync only through the `theme/change` event.
+ * {@link overrideTokens} stacks partial token layers over the active theme
+ * without touching the registry.
  * The service holds the `prefers-color-scheme` media query (environment
  * sensing, not presentation) and re-emits when the OS scheme flips while the
  * preference is `system`.
@@ -161,6 +172,7 @@ export class ThemeRuntime {
   private themes: ThemeDefinition[] = [...BUILTIN_THEMES]
   private preference: ThemePreference
   private fontSize: number = bootstrapFontSize()
+  private reduceMotion: boolean = bootstrapReduceMotion()
   private revision = 0
   private snapshot: ThemeSnapshot
   private readonly media: MediaQueryList | undefined
@@ -223,7 +235,7 @@ export class ThemeRuntime {
   }
 
   /**
-   * Switch the theme preference — the only user preference write entry.
+   * Switch the theme preference through its dedicated write entry.
    * Built-in preferences are written through the settings scope and every
    * accepted value emits `theme/change`.
    * @param id - a registered theme id or `system`; unknown ids throw.
@@ -254,13 +266,28 @@ export class ThemeRuntime {
     this.publish()
   }
 
+  /**
+   * Change the manual reduced-motion preference. Accepted values are written
+   * through the settings scope and emit `theme/change`.
+   * @param reduce - whether looping and keyframe animations should be reduced.
+   */
+  setReduceMotion(reduce: boolean): void {
+    if (this.reduceMotion === reduce) return
+    this.reduceMotion = reduce
+    void this.host.set(REDUCE_MOTION_FIELD, reduce)
+    this.publish()
+  }
+
   /** Adopt the scope's accepted durable preference without writing it back. */
   private adopt(): void {
     const section = this.host.getSnapshot().value
     if (section === undefined) return
-    if (this.preference === section.preference && this.fontSize === section.fontSize) return
+    if (this.preference === section.preference
+      && this.fontSize === section.fontSize
+      && this.reduceMotion === section.reduceMotion) return
     this.preference = section.preference
     this.fontSize = section.fontSize
+    this.reduceMotion = section.reduceMotion
     this.publish()
   }
 
@@ -328,6 +355,7 @@ export class ThemeRuntime {
     return Object.freeze({
       preference: this.preference,
       fontSize: this.fontSize,
+      reduceMotion: this.reduceMotion,
       active: this.composeActive(active),
       themes: Object.freeze([...this.themes]),
       revision: this.revision,
@@ -376,6 +404,17 @@ function bootstrapFontSize(): number {
 }
 
 /**
+ * Read the manual reduced-motion preference written by the Host boot script,
+ * so the initial snapshot matches the document before settings adoption.
+ * Non-browser runs and mounts without the boot script use the schema default.
+ */
+function bootstrapReduceMotion(): boolean {
+  /* v8 ignore next -- needs a documentless run (node e2e booting the client tree), not constructible under jsdom */
+  if (typeof document === 'undefined') return DEFAULT_REDUCE_MOTION
+  return document.documentElement.hasAttribute('data-ds-reduce-motion')
+}
+
+/**
  * Runtime shape check for one override layer (model-authored callers pass
  * untyped JS through the dynamic-package façade, so the static type cannot
  * enforce the pair shape there). Returns a defensive per-token copy so later
@@ -413,16 +452,16 @@ function dynamicToken(name: string): ThemeTokenInspection {
 }
 
 /**
- * Required services: settings transport plus slots/locale for the Appearance
- * row. `remote` carries the forwarded settings invalidation that
+ * Required services: settings transport plus slots/locale for the theme
+ * settings rows. `remote` carries the forwarded settings invalidation that
  * `ctx.settingsScope.bind(spec)` subscribes to on this context.
  */
 export const inject = ['slots', 'locale', 'remote', 'settingsScope']
 
 /**
  * Client plugin body: provide the theme service and register the
- * feature-owned Appearance preference row into the General section's item
- * slot (a feature owns its settings surface).
+ * feature-owned Appearance, font-size, and reduced-motion rows into the
+ * General section's item slot (a feature owns its settings surface).
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
@@ -437,9 +476,12 @@ export function apply(ctx: ClientContext): void {
   let bound: BoundActions<typeof store> | undefined
   const fontSizeStore = createFontSizeRowStore()
   let fontSizeBound: BoundActions<typeof fontSizeStore> | undefined
+  const reduceMotionStore = createReduceMotionRowStore()
+  let reduceMotionBound: BoundActions<typeof reduceMotionStore> | undefined
   const sync = (snapshot: ThemeSnapshot): void => {
     bound?.sync(snapshot.preference, snapshot.revision)
     fontSizeBound?.sync(snapshot.fontSize, snapshot.revision)
+    reduceMotionBound?.sync(snapshot.reduceMotion, snapshot.revision)
   }
   ctx.on('theme/change', sync)
   const injected = (actions: BoundActions<typeof store>): AppearanceRowInjected => {
@@ -475,4 +517,20 @@ export function apply(ctx: ClientContext): void {
     locale: SETTINGS_NS,
     inject: fontSizeInjected,
   }, FontSizeRow))
+
+  const reduceMotionInjected = (actions: BoundActions<typeof reduceMotionStore>): MotionRowInjected => {
+    reduceMotionBound = actions
+    sync(theme.getTheme())
+    return {
+      setReduceMotion: (reduce) => { theme.setReduceMotion(reduce) },
+    }
+  }
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'reduce-motion',
+    order: 13,
+    store: reduceMotionStore,
+    locale: SETTINGS_NS,
+    inject: reduceMotionInjected,
+  }, MotionRow))
 }
