@@ -661,6 +661,26 @@ describe('ConversationRoot resident composer', () => {
     expect(b.slotCalls).toContain('conversation.hero.agentPreset')
   })
 
+  it('hero workspace trigger keeps pointerdown inside the chip so menu dismissal cannot race its click', () => {
+    const b = mount(sessionSnapshotOf({ blank: true }))
+    const chip = b.view.getByRole('button', { name: '选择工作区' })
+    const onDocumentPointerDown = vi.fn()
+    document.addEventListener('pointerdown', onDocumentPointerDown)
+    try {
+      fireEvent.pointerDown(chip)
+      expect(onDocumentPointerDown).not.toHaveBeenCalled()
+      fireEvent.click(chip)
+      expect((b.pickerOwner() as { open: boolean }).open).toBe(true)
+
+      fireEvent.pointerDown(chip)
+      expect(onDocumentPointerDown).not.toHaveBeenCalled()
+      fireEvent.click(chip)
+      expect((b.pickerOwner() as { open: boolean }).open).toBe(false)
+    } finally {
+      document.removeEventListener('pointerdown', onDocumentPointerDown)
+    }
+  })
+
   it('prompt failure renders the promptError strip (ordinary failure, no transaction UI)', () => {
     const b = mount(sessionSnapshotOf({
       promptError: { op: 'send', error: { code: 'offline', message: 'Message send failed' } as never },

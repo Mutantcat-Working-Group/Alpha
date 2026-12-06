@@ -42,6 +42,8 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
   onClick?: () => void
   t: HeroTranslate
 }) {
+  // The menu is portaled outside this trigger's subtree; its document
+  // outside-close must not run before the click toggles the open state.
   return (
     <button
       ref={buttonRef}
@@ -50,6 +52,7 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
       aria-label={t('hero.chooseWorkspace')}
       aria-haspopup="menu"
       aria-expanded={menuOpen}
+      onPointerDown={(event) => { event.stopPropagation() }}
       onClick={onClick}
     >
       {label === undefined
