@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-util-values",
   "description": "Duplicate-install-safe value primitives for the Alpha",
-  "version": "1.0.20261206",
+  "version": "1.0.20261207",
   "publishConfig": {
     "access": "public"
   },

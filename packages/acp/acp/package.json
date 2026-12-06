@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-acp",
   "description": "Automation-only Agent Client Protocol server for driving Alpha agents over JSON-RPC stdio",
-  "version": "1.0.20261206",
+  "version": "1.0.20261207",
   "publishConfig": {
     "access": "public"
   },

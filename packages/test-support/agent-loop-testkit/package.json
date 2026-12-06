@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-agent-loop-testkit",
   "description": "Prerequisite mounting, production AgentLoop drivers, and Inbox stubs for tests",
-  "version": "1.0.20261206",
+  "version": "1.0.20261207",
   "publishConfig": {
     "access": "public"
   },
