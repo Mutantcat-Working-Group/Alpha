@@ -21,6 +21,7 @@
     "src/foreign-format-adapters.ts",
     "src/zcode-sessions.ts",
     "src/history.ts",
+    "src/imported-session-events.ts",
     "src/import-harness-sessions.ts",
     "src/json-records.ts",
     "src/list.ts",

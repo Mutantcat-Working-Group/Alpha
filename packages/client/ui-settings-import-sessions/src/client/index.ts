@@ -70,6 +70,7 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const injected = (): ImportSessionsSectionInjected => ({
     sessionSources: () => ctx.harnessSessionsImport.sessionSources(),
+    listSessions: request => ctx.harnessSessionsImport.listSessions(request),
     importSessions: request => ctx.harnessSessionsImport.importSessions(request),
     exportSession: async (sessionId, title) => {
       const markdown = await ctx.harnessSessionsImport.exportSession(sessionId)

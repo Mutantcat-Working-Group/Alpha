@@ -407,6 +407,14 @@ export type ApiSessionStatus = 'idle' | 'running' | 'paused'
 /** Adoption outcome of one Session discovered in a foreign Harness sessions root. */
 export type SessionImportHarnessStatus = 'imported' | 'already-present' | 'refused'
 
+/** One Session available for explicit import from a detected Agent store. */
+export interface SessionImportHarnessSession {
+  /** Absolute source generation path, or the shared SQLite store path. */
+  readonly sourcePath: string
+  /** Native Session identity inside a multi-Session store such as ZCode SQLite. */
+  readonly sourceSessionId?: string
+}
+
 /** One source Session's import outcome, isolated from its siblings' outcomes. */
 export interface SessionImportHarnessResult {
   /** Absolute source generation path this outcome describes. */
@@ -425,14 +433,32 @@ export interface SessionImportHarnessRequest {
    * `harnessSessionsRoot`; the operation never falls back on its own.
    */
   readonly sourceRoot?: string
+  /** Absolute source path returned by the Session enumeration for this root. */
+  readonly sourcePath: string
+  /** Native identity required when the source path holds multiple Sessions. */
+  readonly sourceSessionId?: string
 }
 
-/** Per-run import summary: the effective source root and one result per Session. */
+/** Per-run import summary: the effective source root and the selected Session's result. */
 export interface SessionImportHarnessValue {
-  /** Source root this run actually scanned. */
+  /** Source root this run actually read. */
   readonly sourceRoot: string
-  /** One result per discovered source Session, in discovery order. */
+  /** Zero or one result, for the selected source Session only. */
   readonly results: readonly SessionImportHarnessResult[]
+}
+
+/** Request to enumerate Sessions available under one detected Agent store. */
+export interface SessionImportHarnessSessionsRequest {
+  /** Source sessions root returned by installed-source discovery. */
+  readonly sourceRoot: string
+}
+
+/** Sessions available for one explicit import selection. */
+export interface SessionImportHarnessSessionsValue {
+  /** Source root this enumeration actually read. */
+  readonly sourceRoot: string
+  /** One entry per selectable source Session, in discovery order. */
+  readonly sessions: readonly SessionImportHarnessSession[]
 }
 
 /** Configured default source root for the official-Harness chat-history import. */

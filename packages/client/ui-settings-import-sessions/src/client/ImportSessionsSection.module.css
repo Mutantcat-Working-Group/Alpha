@@ -21,6 +21,10 @@
   grid-column: 1 / -1;
 }
 
+.sourceInput {
+  grid-column: 1 / -1;
+}
+
 .label {
   font-size: 12px;
   line-height: 18px;

@@ -74,6 +74,33 @@ async function eventsOf(file: { path: string; sessionId?: string }): Promise<Rec
   return content.events
 }
 
+/** The message events of one converted Session, without lifecycle markers. */
+function messagesOf(events: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  return events.filter(event => event['type'] === 'user/message' || event['type'] === 'assistant/message')
+}
+
+/** Assert the shared complete execution envelope around a non-empty import. */
+function expectCompleteExecution(events: readonly Record<string, unknown>[], createdAt: number): void {
+  expect(events.map(event => event['type'])).toEqual([
+    'turn/start',
+    'step/start',
+    ...messagesOf(events).map(event => event['type']),
+    'step/end',
+    'turn/end',
+  ])
+  expect(events.map(event => event['seq'])).toEqual(events.map((_, index) => index))
+  expect(events.map(event => event['time'])).toEqual(events.map((_, index) => createdAt + index))
+  expect(events[0]).toMatchObject({ data: { turn: 1 } })
+  expect(events[1]).toMatchObject({ data: { turn: 1, step: 1 } })
+  expect(events.at(-2)).toMatchObject({ data: { turn: 1, step: 1 } })
+  expect(events.at(-1)).toMatchObject({
+    data: { turn: 1, reason: { kind: 'completed' } },
+  })
+  for (const event of [events[0], events[1], events.at(-2), events.at(-1)]) {
+    expect(event).not.toHaveProperty('surfaceOp')
+  }
+}
+
 describe('zcode detection', () => {
   it('detects a ZCode root from the current SQLite store', async () => {
     const root = await directory('zcode-sqlite-detect-')
@@ -155,9 +182,10 @@ describe('zcode SQLite conversion', () => {
       ],
     }])
     const events = await eventsOf({ path: dbPath, sessionId: 'sess_1' })
-    expect(events).toEqual([
-      { type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text: 'fix the build' }], source: { kind: 'user' }, id: 'imported-0' } }, surfaceOp: 'append' },
-      { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: 'reading logs\nI will read the logs.' }], source: { kind: 'assistant' }, id: 'imported-1' } }, surfaceOp: 'append' },
+    expectCompleteExecution(events, 1_700_000_000_000)
+    expect(messagesOf(events)).toEqual([
+      { type: 'user/message', seq: 2, time: 1_700_000_000_002, surfaceOp: 'append', data: { id: 'imported-2', role: 'user', content: [{ type: 'text', text: 'fix the build' }], source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 3, time: 1_700_000_000_003, surfaceOp: 'append', data: { turn: 1, step: 1, stream: [], message: { id: 'imported-3', role: 'assistant', content: [{ type: 'text', text: 'reading logs\nI will read the logs.' }], source: { kind: 'model', provider: 'import', model: 'foreign' } } } },
     ])
   })
 
@@ -175,8 +203,9 @@ describe('zcode SQLite conversion', () => {
       ],
     }])
     const events = await eventsOf({ path: dbPath, sessionId: 'sess_2' })
-    expect(events).toHaveLength(1)
-    expect(events[0]).toMatchObject({ type: 'user/message', data: { message: { content: [{ text: 'kept' }] } } })
+    expect(messagesOf(events)).toHaveLength(1)
+    expect(messagesOf(events)[0]).toMatchObject({ type: 'user/message', data: { content: [{ text: 'kept' }] } })
+    expectCompleteExecution(events, 1_000)
   })
 
   it('throws when the requested session id is absent', async () => {
@@ -212,9 +241,10 @@ describe('zcode legacy conversion', () => {
       ],
     })
     const events = await eventsOf({ path })
-    expect(events).toEqual([
-      { type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, id: 'imported-0' } }, surfaceOp: 'append' },
-      { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: 'thinking\nanswer' }], source: { kind: 'assistant' }, id: 'imported-1' } }, surfaceOp: 'append' },
+    expectCompleteExecution(events, 42)
+    expect(messagesOf(events)).toEqual([
+      { type: 'user/message', seq: 2, time: 44, surfaceOp: 'append', data: { id: 'imported-2', role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 3, time: 45, surfaceOp: 'append', data: { turn: 1, step: 1, stream: [], message: { id: 'imported-3', role: 'assistant', content: [{ type: 'text', text: 'thinking\nanswer' }], source: { kind: 'model', provider: 'import', model: 'foreign' } } } },
     ])
   })
 
@@ -229,10 +259,10 @@ describe('zcode legacy conversion', () => {
       ],
     })
     const events = await eventsOf({ path })
-    expect(events.map(e => (e['data'] as { message: { content: { text: string }[] } }).message.content[0]?.text)).toEqual([
-      'the thought\nthe answer',
-      'question',
-      'via flat',
+    expect(messagesOf(events)).toMatchObject([
+      { type: 'assistant/message', data: { message: { content: [{ text: 'the thought\nthe answer' }] } } },
+      { type: 'user/message', data: { content: [{ text: 'question' }] } },
+      { type: 'assistant/message', data: { message: { content: [{ text: 'via flat' }] } } },
     ])
   })
 
@@ -251,7 +281,7 @@ describe('zcode legacy conversion', () => {
     expect(content.header.id).toBe('task-1')
     expect(content.header.createdAt).toBeTypeOf('number')
     expect(content.header.cwd).toBeUndefined()
-    expect(content.events).toHaveLength(1)
+    expect(content.events).toHaveLength(5)
   })
 
   it('treats a snapshot with a null meta as having defaults', async () => {
@@ -259,7 +289,7 @@ describe('zcode legacy conversion', () => {
     const path = await legacy(root, { meta: null, messages: [{ role: 'user', content: 'hi' }] })
     const content = await readZcodeSession({ path, format: 'zcode' })
     expect(content.header.id).toBe('task-1')
-    expect(content.events).toHaveLength(1)
+    expect(content.events).toHaveLength(5)
   })
 })
 
@@ -286,7 +316,7 @@ describe('zcode adapter integration', () => {
     const content = await readForeignSession(sqliteFile)
     expect(content.header.id).toBe('sess_1')
     expect(content.header.cwd).toBe('/work/project')
-    expect(content.events).toHaveLength(2)
+    expect(content.events).toHaveLength(6)
   })
 
   it('imports a legacy root through the shared detect/list/read flow', async () => {
@@ -304,6 +334,6 @@ describe('zcode adapter integration', () => {
     const content = await readForeignSession(legacyFile)
     expect(content.header.id).toBe('t-1')
     expect(content.header.cwd).toBe('/work')
-    expect(content.events).toHaveLength(1)
+    expect(content.events).toHaveLength(5)
   })
 })

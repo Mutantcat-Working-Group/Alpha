@@ -44,6 +44,8 @@ import type {
   SessionFollowFrame,
   SessionFollowRequest,
   SessionImportHarnessRequest,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessSourceValue,
   SessionImportHarnessValue,
   SessionImportHarnessSourcesValue,
@@ -81,6 +83,10 @@ export interface TestSessionRemote {
   cancel(request: SessionCancelRequest): Promise<RemoteResult<SessionCancelValue>>
   harnessSessionsRoot(): Promise<RemoteResult<SessionImportHarnessSourceValue>>
   harnessSessionSources(): Promise<RemoteResult<SessionImportHarnessSourcesValue>>
+  harnessSessionList(
+    request: SessionImportHarnessSessionsRequest,
+    signal?: AbortSignal,
+  ): Promise<RemoteResult<SessionImportHarnessSessionsValue>>
   importHarnessSessions(
     request: SessionImportHarnessRequest,
     signal?: AbortSignal,
@@ -364,6 +370,10 @@ export function createSessionTestRemote(
     cancel: request => remoteResult(() => direct.cancel(request)),
     harnessSessionsRoot: () => remoteResult(() => direct.harnessSessionsRoot()),
     harnessSessionSources: () => remoteResult(() => direct.harnessSessionSources()),
+    harnessSessionList: (request, signal = new AbortController().signal) => remoteResult(
+      () => direct.harnessSessionList(request, signal),
+      signal,
+    ),
     importHarnessSessions: (request, signal = new AbortController().signal) => remoteResult(
       () => direct.importHarnessSessions(request, signal),
       signal,

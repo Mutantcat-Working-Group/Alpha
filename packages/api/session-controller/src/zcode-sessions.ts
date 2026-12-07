@@ -25,9 +25,11 @@ import { readdir, readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
-import type { SessionEvent, SessionHeader } from '@mutantcat/dsh-session'
+import type { SessionHeader } from '@mutantcat/dsh-session'
 import { sessionFormatCatalog } from '@mutantcat/dsh-session-format-catalog'
 import { asObject, parseJsonObject } from './json-records.ts'
+import { importedSessionEvents } from './imported-session-events.ts'
+import type { ImportedMessage } from './imported-session-events.ts'
 import type { ForeignSessionContent, ForeignSessionFile } from './foreign-format-adapters.ts'
 
 /** Current ZCode session store, relative to the ZCode data root. */
@@ -167,24 +169,22 @@ async function readSqliteSession(
     if (session === undefined) {
       throw new Error(`zcode session "${sessionId}" is not present in ${dbPath}`)
     }
-    const messages = db
+    const rows = db
       .prepare('SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id')
       .all(sessionId) as { id: string; data: string }[]
-    const events: SessionEvent[] = []
-    let seq = 0
-    for (const message of messages) {
+    const importedMessages: ImportedMessage[] = []
+    for (const message of rows) {
       signal?.throwIfAborted()
       const data = parseJsonObject(message.data)
       const role = data['role']
       if (role !== 'user' && role !== 'assistant') continue
       const text = extractPartText(db, message.id)
       if (text === '') continue
-      events.push(buildMessageEvent(role, text, seq))
-      seq++
+      importedMessages.push({ role, text })
     }
     return {
       header: buildHeader(session.id, session.time_created, session.directory),
-      events,
+      events: importedSessionEvents(session.time_created, importedMessages),
       inheritedEventCount: SessionLogOffset(0),
     }
   } finally {
@@ -222,22 +222,20 @@ async function readLegacySession(
     : basename(path).replace(/\.json$/, '')
   const createdAt = typeof meta['createdAt'] === 'number' ? meta['createdAt'] : Date.now()
   const cwd = typeof meta['workspacePath'] === 'string' ? meta['workspacePath'] : ''
-  const messages = Array.isArray(file['messages']) ? file['messages'] : []
-  const events: SessionEvent[] = []
-  let seq = 0
-  for (const message of messages) {
+  const sourceMessages = Array.isArray(file['messages']) ? file['messages'] : []
+  const importedMessages: ImportedMessage[] = []
+  for (const message of sourceMessages) {
     signal?.throwIfAborted()
     const entry = asObject(message)
     const role = entry['role']
     if (role !== 'user' && role !== 'assistant') continue
     const text = extractLegacyText(entry)
     if (text === '') continue
-    events.push(buildMessageEvent(role, text, seq))
-    seq++
+    importedMessages.push({ role, text })
   }
   return {
     header: buildHeader(sessionId, createdAt, cwd),
-    events,
+    events: importedSessionEvents(createdAt, importedMessages),
     inheritedEventCount: SessionLogOffset(0),
   }
 }
@@ -259,22 +257,6 @@ function extractLegacyText(message: Record<string, unknown>): string {
   const thought = typeof message['thought'] === 'string' ? message['thought'] : ''
   const content = typeof message['content'] === 'string' ? message['content'] : ''
   return [thought, content].filter(text => text !== '').join('\n')
-}
-
-/** Build one Alpha user/assistant message event. */
-function buildMessageEvent(role: 'user' | 'assistant', text: string, seq: number): SessionEvent {
-  return {
-    type: role === 'user' ? 'user/message' : 'assistant/message',
-    data: {
-      message: {
-        role,
-        content: [{ type: 'text', text }],
-        source: { kind: role === 'user' ? 'user' : 'assistant' },
-        id: `imported-${seq}`,
-      },
-    },
-    surfaceOp: 'append',
-  } as unknown as SessionEvent
 }
 
 /** Build an Alpha session header for a ZCode session. */

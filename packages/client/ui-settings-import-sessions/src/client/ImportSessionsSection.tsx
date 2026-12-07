@@ -3,9 +3,9 @@
  * management (archive and Markdown export).
  *
  * The import section discovers which Agent session stores are installed on the
- * Host machine, offers them in one dropdown, and imports the picked store. The
- * local session section lists the current app's sessions with archive and
- * export actions.
+ * Host machine, offers them in one dropdown, and lists the selected store's
+ * Sessions for one-at-a-time import. The local session section lists the
+ * current app's sessions with archive and export actions.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@mutantcat/dsh-client-ui-primitives'
@@ -13,6 +13,9 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@mutantcat/dsh-clien
 import type {
   SessionImportHarnessRequest,
   SessionImportHarnessResult,
+  SessionImportHarnessSession,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessValue,
   SessionImportHarnessAgentSource,
   SessionImportHarnessSourcesValue,
@@ -27,9 +30,15 @@ export interface ImportSessionsSectionInjected {
    */
   sessionSources: () => Promise<SessionImportHarnessSourcesValue>
   /**
-   * Import every Session under one source root, then refresh the Session list.
-   * @param request - optional source-root override.
-   * @returns the effective source root and one result per discovered Session.
+   * List the Sessions available under one source root.
+   * @param request - source root returned by installed-source discovery.
+   * @returns the effective source root and its selectable Sessions.
+   */
+  listSessions: (request: SessionImportHarnessSessionsRequest) => Promise<SessionImportHarnessSessionsValue>
+  /**
+   * Import one selected Session, then refresh the Session list.
+   * @param request - source root and exact Session selection returned by {@link listSessions}.
+   * @returns the effective source root and zero or one result for the selection.
    */
   importSessions: (request: SessionImportHarnessRequest) => Promise<SessionImportHarnessValue>
   /**
@@ -105,15 +114,29 @@ function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
 }
 
+/** Stable select value for one Session, including identities inside shared stores. */
+function sessionKey(session: SessionImportHarnessSession): string {
+  return JSON.stringify([session.sourcePath, session.sourceSessionId ?? null])
+}
+
+/** Compact localized identity of one selectable source Session. */
+function sessionLabel(session: SessionImportHarnessSession, t: Translate): string {
+  if (session.sourceSessionId !== undefined) return t('sessionNamed', { id: session.sourceSessionId })
+  return session.sourcePath.split(/[\\/]/).pop() ?? session.sourcePath
+}
+
 /**
  * Render the session management page.
  * @param props - composed slot props (see {@link ImportSessionsSectionProps}).
  * @returns the settings page element tree.
  */
 export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactNode {
-  const { t, sessionSources, importSessions, exportSession, archiveSession, useSessions } = props
+  const { t, sessionSources, listSessions, importSessions, exportSession, archiveSession, useSessions } = props
   const [sources, setSources] = useState<readonly SessionImportHarnessAgentSource[]>([])
   const [selected, setSelected] = useState('')
+  const [availableSessions, setAvailableSessions] = useState<readonly SessionImportHarnessSession[]>([])
+  const [selectedSession, setSelectedSession] = useState('')
+  const [sessionListPhase, setSessionListPhase] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
   const [ready, setReady] = useState(false)
   const [running, setRunning] = useState(false)
   const [value, setValue] = useState<SessionImportHarnessValue | undefined>(undefined)
@@ -124,6 +147,8 @@ export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactN
   // not re-run when its identity changes.
   const readSources = useRef(sessionSources)
   readSources.current = sessionSources
+  const readSessions = useRef(listSessions)
+  readSessions.current = listSessions
 
   useEffect(() => {
     let cancelled = false
@@ -143,11 +168,43 @@ export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactN
     return () => { cancelled = true }
   }, [])
 
+  useEffect(() => {
+    if (!ready || selected === '') return
+    let cancelled = false
+    setSessionListPhase('loading')
+    setAvailableSessions([])
+    setSelectedSession('')
+    setValue(undefined)
+    setError(undefined)
+    readSessions.current({ sourceRoot: selected }).then(
+      (result) => {
+        if (cancelled) return
+        setAvailableSessions(result.sessions)
+        setSessionListPhase('ready')
+      },
+      (reason: unknown) => {
+        if (cancelled) return
+        setError(messageOf(reason))
+        setSessionListPhase('error')
+      },
+    )
+    return () => { cancelled = true }
+  }, [ready, selected])
+
+  const selectedSessionValue = availableSessions.find(session => sessionKey(session) === selectedSession)
+
   const runImport = (): void => {
+    if (selectedSessionValue === undefined) return
     setRunning(true)
     setError(undefined)
     setValue(undefined)
-    void importSessions({ sourceRoot: selected }).then(
+    void importSessions({
+      sourceRoot: selected,
+      sourcePath: selectedSessionValue.sourcePath,
+      ...selectedSessionValue.sourceSessionId === undefined
+        ? {}
+        : { sourceSessionId: selectedSessionValue.sourceSessionId },
+    }).then(
       (result) => {
         setValue(result)
         setRunning(false)
@@ -192,11 +249,18 @@ export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactN
         </label>
         <select
           id="import-sessions-source-agent"
-          className={`${css.input} ${css.selectInput}`}
+          className={`${css.input} ${css.selectInput} ${css.sourceInput}`}
           value={selected}
           aria-label={t('sourceAgent')}
           disabled={running || sources.length === 0}
-          onChange={(event) => { setSelected(event.currentTarget.value) }}
+          onChange={(event) => {
+            setSelected(event.currentTarget.value)
+            setAvailableSessions([])
+            setSelectedSession('')
+            setSessionListPhase('loading')
+            setValue(undefined)
+            setError(undefined)
+          }}
         >
           {sources.map(source => (
             <option key={source.agent} value={source.sourceRoot}>
@@ -204,10 +268,32 @@ export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactN
             </option>
           ))}
         </select>
+        <label className={`${css.label} ${css.pickerCaption}`} htmlFor="import-sessions-source-session">
+          {t('sourceSession')}
+        </label>
+        <select
+          id="import-sessions-source-session"
+          className={`${css.input} ${css.selectInput}`}
+          value={selectedSession}
+          aria-label={t('sourceSession')}
+          disabled={running || sessionListPhase !== 'ready' || availableSessions.length === 0}
+          onChange={(event) => {
+            setSelectedSession(event.currentTarget.value)
+            setValue(undefined)
+            setError(undefined)
+          }}
+        >
+          <option value="" disabled>{t('selectSession')}</option>
+          {availableSessions.map(session => (
+            <option key={sessionKey(session)} value={sessionKey(session)}>
+              {sessionLabel(session, t)}
+            </option>
+          ))}
+        </select>
         <Button
           variant="primary"
           size="sm"
-          disabled={running || !ready || sources.length === 0}
+          disabled={running || !ready || sources.length === 0 || sessionListPhase !== 'ready' || selectedSessionValue === undefined}
           onClick={runImport}
         >
           {running ? t('importing') : t('import')}
@@ -216,6 +302,10 @@ export function ImportSessionsSection(props: ImportSessionsSectionProps): ReactN
       {!ready
         ? <p className={css.status}>{t('readingSources')}</p>
         : sources.length === 0 ? <p className={css.status}>{t('noAgents')}</p> : null}
+      {sessionListPhase === 'loading' ? <p className={css.status} role="status">{t('readingSessions')}</p> : null}
+      {sessionListPhase === 'ready' && availableSessions.length === 0
+        ? <p className={css.status}>{t('noSessions')}</p>
+        : null}
       {running ? <p className={css.status} role="status">{t('importing')}</p> : null}
       {error === undefined ? null : <p className={css.error}>{t('failed', { message: error })}</p>}
       {value === undefined ? null : (

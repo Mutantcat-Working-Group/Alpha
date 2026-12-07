@@ -1825,10 +1825,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one entry per installed Agent, plus the configured root.',
       },
       {
+        signature: '@Remote(\'harnessSessionList\') harnessSessionList( request: SessionImportHarnessSessionsRequest, signal: AbortSignal, ): Promise<SessionImportHarnessSessionsValue>',
+        description: 'Enumerate the Sessions available under one installed Agent store.',
+        parameters: [{ name: 'request', description: 'source root returned by installed-source discovery.' }, { name: 'signal', description: 'caller cancellation for directory and header reads.' }],
+        returns: 'the effective source root and its selectable Sessions.',
+      },
+      {
         signature: '@Remote(\'importHarnessSessions\') importHarnessSessions( request: SessionImportHarnessRequest, signal: AbortSignal, ): Promise<SessionImportHarnessValue>',
-        description: 'Import the official DeepSeek Harness chat history into Alpha\'s own store. Read-only over the source root, idempotent, and isolated per Session; it never watches or synchronizes on its own.',
-        parameters: [{ name: 'request', description: 'optional source-root override.' }, { name: 'signal', description: 'caller cancellation for reads, migration, and publication.' }],
-        returns: 'the effective source root and one result per discovered Session.',
+        description: 'Import one selected foreign Session into Alpha\'s own store. Read-only over the source root, idempotent, and isolated per Session; it never watches or synchronizes on its own.',
+        parameters: [{ name: 'request', description: 'source root and exact Session selection returned by {@link harnessSessionList}.' }, { name: 'signal', description: 'caller cancellation for reads, migration, and publication.' }],
+        returns: 'the effective source root and zero or one result for the selection.',
       },
       {
         signature: '@Remote(\'exportSessionMarkdown\') exportSessionMarkdown( request: { sessionId: string }, signal: AbortSignal, ): Promise<{ markdown: string }>',
@@ -6177,11 +6183,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionImportHarnessRequest',
-    declaration: 'export interface SessionImportHarnessRequest {\n    readonly sourceRoot?: string;\n}',
+    declaration: 'export interface SessionImportHarnessRequest {\n    readonly sourceRoot?: string;\n    readonly sourcePath: string;\n    readonly sourceSessionId?: string;\n}',
   },
   {
     name: 'SessionImportHarnessResult',
     declaration: 'export interface SessionImportHarnessResult {\n    readonly sourcePath: string;\n    readonly sessionId?: SessionId;\n    readonly status: SessionImportHarnessStatus;\n    readonly reason?: string;\n}',
+  },
+  {
+    name: 'SessionImportHarnessSession',
+    declaration: 'export interface SessionImportHarnessSession {\n    readonly sourcePath: string;\n    readonly sourceSessionId?: string;\n}',
+  },
+  {
+    name: 'SessionImportHarnessSessionsRequest',
+    declaration: 'export interface SessionImportHarnessSessionsRequest {\n    readonly sourceRoot: string;\n}',
+  },
+  {
+    name: 'SessionImportHarnessSessionsValue',
+    declaration: 'export interface SessionImportHarnessSessionsValue {\n    readonly sourceRoot: string;\n    readonly sessions: readonly SessionImportHarnessSession[];\n}',
   },
   {
     name: 'SessionImportHarnessSourcesValue',

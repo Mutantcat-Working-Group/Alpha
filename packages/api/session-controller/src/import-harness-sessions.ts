@@ -1,14 +1,14 @@
 /**
- * Explicit import of the official DeepSeek Harness chat history into Alpha's
+ * Explicit, single-Session import of foreign Agent chat history into Alpha's
  * own Session store.
  *
  * The operation is read-only over its source root, idempotent, and isolated
- * per Session: it discovers the authoritative generation of every Session
- * under the source root, restores each one through the build-static format
- * catalog (so an older generation is migrated, never rewritten), validates the
- * restored log against the storage contract, and only then copies it into
- * Alpha's store through the mounted persistence backend. Nothing here watches,
- * polls, or synchronizes; one user-triggered call imports what exists now.
+ * per Session: enumeration lists the available Sessions, then one explicit
+ * selection restores that Session through the build-static format catalog (so
+ * an older generation is migrated, never rewritten), validates the restored
+ * log against the storage contract, and only then copies it into Alpha's store
+ * through the mounted persistence backend. Nothing here watches, polls, or
+ * synchronizes; one user-triggered call imports exactly one selection.
  * @module @mutantcat/dsh-api-session-controller/import-harness-sessions
  */
 
@@ -35,7 +35,10 @@ import { listAgentSessionSources } from './agent-session-sources.ts'
 import { RemoteError } from '@mutantcat/dsh-typert-protocol'
 import type {
   SessionImportHarnessRequest,
+  SessionImportHarnessSession,
   SessionImportHarnessResult,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessValue,
   SessionImportHarnessSourcesValue,
 } from './types.ts'
@@ -77,11 +80,12 @@ interface HarnessScan {
 /**
  * Owns the official-Harness chat-history import against Alpha's Session store.
  *
- * Steps, in order: **scan** the foreign root for one generation per Session and
- * restore each header; **validate** each restored log with the storage
- * contract; **migrate** an older generation through the format catalog; and
- * **copy** the validated current-format log into Alpha's store through
- * `ctx.sessionPersistence`, which owns Alpha's own root and physical encoding.
+ * Steps, in order: **enumerate** the foreign root's selectable Sessions;
+ * **scan** the selected Session's generation and restore its header;
+ * **validate** the restored log with the storage contract; **migrate** an older
+ * generation through the format catalog; and **copy** the validated
+ * current-format log into Alpha's store through `ctx.sessionPersistence`, which
+ * owns Alpha's own root and physical encoding.
  */
 export class HarnessSessionImport {
   /**
@@ -105,7 +109,7 @@ export class HarnessSessionImport {
    * @param request - import request whose optional root overrides the configuration.
    * @returns the absolute, tilde-expanded source sessions root.
    */
-  resolve(request: SessionImportHarnessRequest): string {
+  resolve(request: Pick<SessionImportHarnessRequest, 'sourceRoot'>): string {
     const requested = request.sourceRoot?.trim()
     if (requested === undefined || requested === '') return this.configuredSourceRoot
     return resolve(expandHomePath(requested))
@@ -122,10 +126,31 @@ export class HarnessSessionImport {
   }
 
   /**
-   * Import every Session discovered under the resolved source root.
-   * @param request - optional source-root override.
+   * Enumerate the Sessions available under one resolved source root.
+   * @param request - source root returned by installed-source discovery.
+   * @param signal - caller cancellation for directory and header reads.
+   * @returns the effective source root and its selectable Sessions.
+   */
+  async list(
+    request: SessionImportHarnessSessionsRequest,
+    signal: AbortSignal,
+  ): Promise<SessionImportHarnessSessionsValue> {
+    const sourceRoot = this.resolve(request)
+    const format = await detectForeignFormat(sourceRoot)
+    const sessions: SessionImportHarnessSession[] = format === 'dsh'
+      ? await this.listDshSessions(sourceRoot, signal)
+      : (await listForeignSessionFiles(sourceRoot, format, signal)).map(file => ({
+        sourcePath: file.path,
+        ...file.sessionId === undefined ? {} : { sourceSessionId: file.sessionId },
+      }))
+    return { sourceRoot, sessions }
+  }
+
+  /**
+   * Import only the selected Session under the resolved source root.
+   * @param request - source root and exact Session selection returned by {@link list}.
    * @param signal - caller cancellation for reads, migration, and publication.
-   * @returns the effective source root and one result per discovered Session.
+   * @returns the effective source root and zero or one result for the selection.
    * @throws {RemoteError} when the deployment mounts no persistence backend.
    */
   async run(
@@ -133,6 +158,13 @@ export class HarnessSessionImport {
     signal: AbortSignal,
   ): Promise<SessionImportHarnessValue> {
     const sourceRoot = this.resolve(request)
+    if (request.sourcePath.trim() === '') {
+      throw new RemoteError(
+        'gateway/bad-request',
+        'session.importHarnessSessions requires a selected source path',
+        {},
+      )
+    }
     const persistence = this.ctx.get('sessionPersistence')
     if (persistence === undefined) {
       throw new RemoteError(
@@ -143,61 +175,88 @@ export class HarnessSessionImport {
     }
     const format = await detectForeignFormat(sourceRoot)
     if (format === 'dsh') {
-      return this.runDshImport(sourceRoot, persistence, signal)
+      return this.runDshImport(sourceRoot, request, persistence, signal)
     }
-    return this.runForeignImport(sourceRoot, format, persistence, signal)
+    return this.runForeignImport(sourceRoot, request, format, persistence, signal)
   }
 
-  /** Import sessions from a DSH-format root using the existing JSONL pipeline. */
+  /** Import one selected Session from a DSH-format root. */
   private async runDshImport(
     sourceRoot: string,
+    request: SessionImportHarnessRequest,
     persistence: SessionPersistence,
     signal: AbortSignal,
   ): Promise<SessionImportHarnessValue> {
     const scan = await this.scan(sourceRoot, signal)
-    const results: SessionImportHarnessResult[] = [...scan.results]
-    for (const header of scan.headers) {
-      signal.throwIfAborted()
-      results.push(await this.adopt(persistence, header, scan.headers, signal))
+    const selected = scan.headers.find(header => header.generation.path === request.sourcePath)
+    if (selected === undefined) {
+      const refusal = scan.results.find(result => result.sourcePath === request.sourcePath)
+      if (refusal !== undefined) return { sourceRoot, results: [refusal] }
+      throw selectedSessionNotFound(sourceRoot, request)
     }
-    return { sourceRoot, results }
+    if (request.sourceSessionId !== undefined && request.sourceSessionId !== String(selected.header.id)) {
+      throw selectedSessionNotFound(sourceRoot, request)
+    }
+    const result = await this.adopt(persistence, selected, scan.headers, signal)
+    return { sourceRoot, results: [result] }
   }
 
-  /** Import sessions from a non-DSH foreign format (Codex, Claude, etc.). */
+  /** Import one selected Session from a non-DSH foreign format. */
   private async runForeignImport(
     sourceRoot: string,
+    request: SessionImportHarnessRequest,
     format: ForeignFormat,
     persistence: SessionPersistence,
     signal: AbortSignal,
   ): Promise<SessionImportHarnessValue> {
     const files = await listForeignSessionFiles(sourceRoot, format, signal)
-    const results: SessionImportHarnessResult[] = []
-    for (const file of files) {
+    const file = files.find(candidate =>
+      candidate.path === request.sourcePath && candidate.sessionId === request.sourceSessionId)
+    if (file === undefined) throw selectedSessionNotFound(sourceRoot, request)
+    signal.throwIfAborted()
+    try {
+      const content = await readForeignSession(file, signal)
+      if (await persistence.stat(content.header.id, { signal }) !== undefined) {
+        return { sourceRoot, results: [{ sourcePath: file.path, sessionId: content.header.id, status: 'already-present' }] }
+      }
+      await validateStoredLog(content.header, content.events, {
+        root: sourceRoot,
+        path: file.path,
+        version: content.header.version,
+        compression: 'none',
+      })
+      await this.publish(persistence, content.header, content.events, content.inheritedEventCount, signal)
+      return { sourceRoot, results: [{ sourcePath: file.path, sessionId: content.header.id, status: 'imported' }] }
+    } catch (error: unknown) {
+      if (isAlreadyPresent(error)) {
+        return { sourceRoot, results: [{ sourcePath: file.path, status: 'already-present' }] }
+      }
       signal.throwIfAborted()
-      try {
-        const content = await readForeignSession(file, signal)
-        if (await persistence.stat(content.header.id, { signal }) !== undefined) {
-          results.push({ sourcePath: file.path, sessionId: content.header.id, status: 'already-present' })
-          continue
-        }
-        await validateStoredLog(content.header, content.events, {
-          root: sourceRoot,
-          path: file.path,
-          version: content.header.version,
-          compression: 'none',
-        })
-        await this.publish(persistence, content.header, content.events, content.inheritedEventCount, signal)
-        results.push({ sourcePath: file.path, sessionId: content.header.id, status: 'imported' })
-      } catch (error: unknown) {
-        if (isAlreadyPresent(error)) {
-          results.push({ sourcePath: file.path, status: 'already-present' })
-        } else {
-          signal.throwIfAborted()
-          results.push(refused({ root: sourceRoot, path: file.path, version: 0, compression: 'none' }, error))
-        }
+      return {
+        sourceRoot,
+        results: [refused({ root: sourceRoot, path: file.path, version: 0, compression: 'none' }, error)],
       }
     }
-    return { sourceRoot, results }
+  }
+
+  /** List DSH Session selections, retaining unreadable generations as selectable refusals. */
+  private async listDshSessions(
+    sourceRoot: string,
+    signal: AbortSignal,
+  ): Promise<SessionImportHarnessSession[]> {
+    const generations = await listForeignSessionGenerations(sourceRoot, signal)
+    const sessions: SessionImportHarnessSession[] = []
+    for (const generation of generations) {
+      signal.throwIfAborted()
+      try {
+        const restored = await readForeignSessionHeader(generation, signal)
+        sessions.push({ sourcePath: generation.path, sourceSessionId: String(restored.header.id) })
+      } catch {
+        signal.throwIfAborted()
+        sessions.push({ sourcePath: generation.path })
+      }
+    }
+    return sessions
   }
 
   /**
@@ -332,4 +391,22 @@ function refused(
     status: 'refused',
     reason,
   }
+}
+
+/**
+ * Reject an import selection that no longer matches one enumerated Session.
+ * @param sourceRoot - resolved source root the caller selected.
+ * @param request - exact source selection the caller supplied.
+ * @returns the stable invalid-selection Remote failure.
+ */
+function selectedSessionNotFound(
+  sourceRoot: string,
+  request: SessionImportHarnessRequest,
+): RemoteError {
+  const nativeId = request.sourceSessionId === undefined ? '' : ` (${request.sourceSessionId})`
+  return new RemoteError(
+    'gateway/bad-request',
+    `the selected Session is not available under "${sourceRoot}": ${request.sourcePath}${nativeId}`,
+    {},
+  )
 }

@@ -6,6 +6,8 @@ import type { SessionRemotes } from './sessions/remotes.ts'
 import type { ISessions } from './contract/sessions.ts'
 import type {
   SessionImportHarnessRequest,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessValue,
   SessionImportHarnessSourcesValue,
 } from '../types.ts'
@@ -34,10 +36,16 @@ export interface IHarnessSessionsImport {
    */
   sessionSources(): Promise<SessionImportHarnessSourcesValue>
   /**
-   * Import every Session found under one source root, then refresh the Client
-   * Session list so the adopted Sessions appear in navigation.
-   * @param request - optional source-root override.
-   * @returns the effective source root and one result per discovered Session.
+   * List the Sessions available under one installed Agent store.
+   * @param request - source root returned by installed-source discovery.
+   * @returns the effective source root and its selectable Sessions.
+   */
+  listSessions(request: SessionImportHarnessSessionsRequest): Promise<SessionImportHarnessSessionsValue>
+  /**
+   * Import one selected Session, then refresh the Client Session list so the
+   * adopted Session appears in navigation.
+   * @param request - source root and exact Session selection returned by {@link listSessions}.
+   * @returns the effective source root and zero or one result for the selection.
    */
   importSessions(request: SessionImportHarnessRequest): Promise<SessionImportHarnessValue>
   /**
@@ -78,6 +86,15 @@ export class HarnessSessionsImport implements IHarnessSessionsImport {
   async sessionSources(): Promise<SessionImportHarnessSourcesValue> {
     const result = await this.remotes.session.harnessSessionSources()
     if (!result.ok) throw commandError('session source discovery', result.error)
+    return result.value
+  }
+
+  /** @inheritdoc */
+  async listSessions(
+    request: SessionImportHarnessSessionsRequest,
+  ): Promise<SessionImportHarnessSessionsValue> {
+    const result = await this.remotes.session.harnessSessionList(request)
+    if (!result.ok) throw commandError('list', result.error)
     return result.value
   }
 

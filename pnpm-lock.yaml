@@ -1109,6 +1109,9 @@ importers:
       '@mutantcat/dsh-home-paths':
         specifier: workspace:^
         version: link:../../util/home-paths
+      '@mutantcat/dsh-invariants':
+        specifier: workspace:^
+        version: link:../../runtime-diagnostics/invariants
       '@mutantcat/dsh-jobs':
         specifier: workspace:^
         version: link:../../jobs/jobs

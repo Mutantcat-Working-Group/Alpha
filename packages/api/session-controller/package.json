@@ -138,6 +138,7 @@
     "@mutantcat/dsh-fs": "workspace:^",
     "@mutantcat/dsh-fs-local": "workspace:^",
     "@mutantcat/dsh-home-paths": "workspace:^",
+    "@mutantcat/dsh-invariants": "workspace:^",
     "@mutantcat/dsh-jobs": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-native-command": "workspace:^",

@@ -9,8 +9,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@mutantcat/cordis'
+import InvariantRegistry from '@mutantcat/dsh-invariants'
+import SessionStore, { type SessionHeader } from '@mutantcat/dsh-session'
+import * as SessionInvariant from '@mutantcat/dsh-session/invariant'
 import { sessionFormatCatalog } from '@mutantcat/dsh-session-format-catalog'
-import type { SessionHeader } from '@mutantcat/dsh-session'
 import type { ForeignSessionContent } from '../src/foreign-format-adapters.ts'
 import { readForeignSession } from '../src/foreign-format-adapters.ts'
 
@@ -33,9 +36,31 @@ async function jsonlFile(
   return path
 }
 
-/** The converted events of one imported session, as plain records. */
-function eventsOf(content: ForeignSessionContent): Record<string, unknown>[] {
-  return content.events
+/** The message events of one imported Session, without lifecycle markers. */
+function messagesOf(content: ForeignSessionContent): Record<string, unknown>[] {
+  return content.events.filter(event => event.type === 'user/message' || event.type === 'assistant/message')
+}
+
+/** Assert the shared complete execution envelope around a non-empty import. */
+function expectCompleteExecution(content: ForeignSessionContent, createdAt: number): void {
+  expect(content.events.map(event => event.type)).toEqual([
+    'turn/start',
+    'step/start',
+    ...messagesOf(content).map(event => event['type']),
+    'step/end',
+    'turn/end',
+  ])
+  expect(content.events.map(event => event.seq)).toEqual(content.events.map((_, index) => index))
+  expect(content.events.map(event => event.time)).toEqual(content.events.map((_, index) => createdAt + index))
+  expect(content.events[0]).toMatchObject({ data: { turn: 1 } })
+  expect(content.events[1]).toMatchObject({ data: { turn: 1, step: 1 } })
+  expect(content.events.at(-2)).toMatchObject({ data: { turn: 1, step: 1 } })
+  expect(content.events.at(-1)).toMatchObject({
+    data: { turn: 1, reason: { kind: 'completed' } },
+  })
+  for (const event of [content.events[0], content.events[1], content.events.at(-2), content.events.at(-1)]) {
+    expect(event).not.toHaveProperty('surfaceOp')
+  }
 }
 
 /** The version an imported session header is expected to carry. */
@@ -67,10 +92,32 @@ describe('codex session import', () => {
       delegationDepth: 0,
     })
     expect(content.inheritedEventCount).toBe(0)
-    expect(eventsOf(content)).toEqual([
-      { type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text: 'fix the build' }], source: { kind: 'user' }, id: 'imported-0' } }, surfaceOp: 'append' },
-      { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: 'reading logs' }], source: { kind: 'assistant' }, id: 'imported-1' } }, surfaceOp: 'append' },
+    const createdAt = Date.parse('2026-01-02T03:04:05.000Z')
+    expectCompleteExecution(content, createdAt)
+    expect(messagesOf(content)).toEqual([
+      { type: 'user/message', seq: 2, time: createdAt + 2, surfaceOp: 'append', data: { id: 'imported-2', role: 'user', content: [{ type: 'text', text: 'fix the build' }], source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 3, time: createdAt + 3, surfaceOp: 'append', data: { turn: 1, step: 1, stream: [], message: { id: 'imported-3', role: 'assistant', content: [{ type: 'text', text: 'reading logs' }], source: { kind: 'model', provider: 'import', model: 'foreign' } } } },
     ])
+  })
+
+  it('restores imported events through the core Session invariant companion', async () => {
+    const path = await jsonlFile('codex', [
+      JSON.stringify({ type: 'response_item', payload: { role: 'user', content: 'hello' } }),
+      JSON.stringify({ type: 'response_item', payload: { role: 'assistant', content: 'answer' } }),
+    ])
+    const content = await readForeignSession({ path, format: 'codex' })
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(InvariantRegistry)
+      await ctx.plugin(SessionInvariant)
+      expect(() => ctx.sessions.create(content.header.id, {
+        seed: content.events,
+        meta: content.header,
+      })).not.toThrow()
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('falls back to the rollout UUID, then to the file name, when no record carries an id', async () => {
@@ -146,9 +193,11 @@ describe('claude session import', () => {
       isSeeded: false,
       delegationDepth: 0,
     })
-    expect(eventsOf(content)).toEqual([
-      { type: 'user/message', data: { message: { role: 'user', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' }, id: 'imported-0' } }, surfaceOp: 'append' },
-      { type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text: 'second' }], source: { kind: 'assistant' }, id: 'imported-1' } }, surfaceOp: 'append' },
+    const createdAt = Date.parse('2026-02-03T04:05:06.000Z')
+    expectCompleteExecution(content, createdAt)
+    expect(messagesOf(content)).toEqual([
+      { type: 'user/message', seq: 2, time: createdAt + 2, surfaceOp: 'append', data: { id: 'imported-2', role: 'user', content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } } },
+      { type: 'assistant/message', seq: 3, time: createdAt + 3, surfaceOp: 'append', data: { turn: 1, step: 1, stream: [], message: { id: 'imported-3', role: 'assistant', content: [{ type: 'text', text: 'second' }], source: { kind: 'model', provider: 'import', model: 'foreign' } } } },
     ])
   })
 
@@ -162,6 +211,7 @@ describe('claude session import', () => {
     const content = await readForeignSession({ path, format: 'claude' })
     expect(content.header.id).toBe('claude-session')
     expect(content.header.cwd).toBeUndefined()
-    expect(eventsOf(content)).toHaveLength(1)
+    expect(messagesOf(content)).toHaveLength(1)
+    expectCompleteExecution(content, content.header.createdAt)
   })
 })

@@ -17,6 +17,8 @@ import { SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
 import type { SessionEvent, SessionHeader } from '@mutantcat/dsh-session'
 import { sessionFormatCatalog } from '@mutantcat/dsh-session-format-catalog'
 import { jsonString, parseJsonlRecord } from './json-records.ts'
+import { importedSessionEvents } from './imported-session-events.ts'
+import type { ImportedMessage } from './imported-session-events.ts'
 import { isZcodeRoot, listZcodeSessions, readZcodeSession } from './zcode-sessions.ts'
 
 /** Supported foreign session formats. */
@@ -204,8 +206,8 @@ function convertCodexSession(
       if (ts) session.createdAt = new Date(ts).getTime()
       session.cwd = jsonString(payload['cwd']) ?? ''
     } else if (type === 'response_item' && payload) {
-      const event = convertCodexResponseItem(payload, session.events.length)
-      if (event) session.events.push(event)
+      const message = convertCodexResponseItem(payload)
+      if (message) session.messages.push(message)
     }
   }, signal)
 
@@ -215,21 +217,20 @@ function convertCodexSession(
     session.sessionId = fileName.match(CODEX_SESSION_UUID)?.[1] ?? fileName
   }
 
-  return foreignContent(session.sessionId, session.createdAt, session.cwd, session.events)
+  return foreignContent(session.sessionId, session.createdAt, session.cwd, session.messages)
 }
 
-/** Convert one Codex response_item to an Alpha event, or null to skip. */
+/** Convert one Codex response_item to an imported message, or null to skip. */
 function convertCodexResponseItem(
   payload: Record<string, unknown>,
-  seq: number,
-): SessionEvent | undefined {
+): ImportedMessage | undefined {
   const role = payload['role'] as string | undefined
   const content = payload['content']
 
   if (role === 'user' || role === 'assistant') {
     const textContent = extractTextContent(content)
     if (textContent === '') return undefined
-    return importedMessageEvent(role, textContent, seq)
+    return { role, text: textContent }
   }
 
   return undefined
@@ -261,13 +262,16 @@ function convertClaudeSession(
       const textContent = extractTextContent(message['content'])
       if (textContent === '') return
 
-      session.events.push(importedMessageEvent(role, textContent, session.events.length))
+      session.messages.push({
+        role: role === 'user' ? 'user' : 'assistant',
+        text: textContent,
+      })
     }
   }, signal)
 
   if (session.sessionId === '') session.sessionId = sessionIdFromFileName(sourcePath)
 
-  return foreignContent(session.sessionId, session.createdAt, session.cwd, session.events)
+  return foreignContent(session.sessionId, session.createdAt, session.cwd, session.messages)
 }
 
 /** Extract text content from various content formats. */
@@ -298,13 +302,13 @@ interface JsonlSession {
   createdAt: number
   /** The working directory the foreign writer recorded, if any. */
   cwd: string
-  /** The converted events, in the order the foreign writer wrote them. */
-  events: SessionEvent[]
+  /** The converted messages, in the order the foreign writer wrote them. */
+  messages: ImportedMessage[]
 }
 
 /** The starting point every foreign JSONL session is read into. */
 function newJsonlSession(): JsonlSession {
-  return { sessionId: '', createdAt: Date.now(), cwd: '', events: [] }
+  return { sessionId: '', createdAt: Date.now(), cwd: '', messages: [] }
 }
 
 /**
@@ -327,33 +331,6 @@ function forEachJsonlRecord(
     const record = parseJsonlRecord(line)
     if (record) visit(record)
   }
-}
-
-/**
- * Wrap one imported message as an Alpha session event.
- *
- * Only the role decides which of the two message surfaces an event lands on,
- * so a role the foreign writer spelled anything other than `user` arrives as
- * an assistant message.
- *
- * @param role - the foreign writer's role label.
- * @param text - the flattened text of the message.
- * @param seq - the event index within the imported session.
- * @returns the event to append to the imported log.
- */
-function importedMessageEvent(role: string, text: string, seq: number): SessionEvent {
-  return {
-    type: role === 'user' ? 'user/message' : 'assistant/message',
-    data: {
-      message: {
-        role,
-        content: [{ type: 'text', text }],
-        source: role === 'user' ? { kind: 'user' } : { kind: 'assistant' },
-        id: `imported-${seq}`,
-      },
-    },
-    surfaceOp: 'append',
-  } as unknown as SessionEvent
 }
 
 /** Session UUID a Codex rollout file name is built around. */
@@ -382,14 +359,14 @@ function sessionIdFromFileName(sourcePath: string): string {
  * @param sessionId - the id to import the session under.
  * @param createdAt - when the foreign session started.
  * @param cwd - the working directory the foreign writer recorded, if any.
- * @param events - the converted events in foreign order.
+ * @param messages - the converted messages in foreign order.
  * @returns the converted content with nothing inherited from an earlier log.
  */
 function foreignContent(
   sessionId: string,
   createdAt: number,
   cwd: string,
-  events: SessionEvent[],
+  messages: readonly ImportedMessage[],
 ): ForeignSessionContent {
   const header: SessionHeader = {
     version: sessionFormatCatalog.currentVersion as SessionHeader['version'],
@@ -399,5 +376,9 @@ function foreignContent(
     isSeeded: false,
     delegationDepth: 0,
   }
-  return { header, events, inheritedEventCount: SessionLogOffset(0) }
+  return {
+    header,
+    events: importedSessionEvents(createdAt, messages),
+    inheritedEventCount: SessionLogOffset(0),
+  }
 }

@@ -41,6 +41,8 @@ import type {
   SessionForkRequest,
   SessionForkValue,
   SessionImportHarnessRequest,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessSourceValue,
   SessionImportHarnessValue,
   SessionImportHarnessSourcesValue,
@@ -235,7 +237,6 @@ export class SessionController extends TypertRemoteService {
       return Promise.resolve({
         meta: attached.header,
         inheritedEventCount: attached.inheritedEventCount,
-        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
         events: attached.snapshotEvents(),
       })
     }
@@ -450,12 +451,26 @@ export class SessionController extends TypertRemoteService {
   }
 
   /**
-   * Import the official DeepSeek Harness chat history into Alpha's own store.
+   * Enumerate the Sessions available under one installed Agent store.
+   * @param request - source root returned by installed-source discovery.
+   * @param signal - caller cancellation for directory and header reads.
+   * @returns the effective source root and its selectable Sessions.
+   */
+  @Remote('harnessSessionList')
+  harnessSessionList(
+    request: SessionImportHarnessSessionsRequest,
+    signal: AbortSignal,
+  ): Promise<SessionImportHarnessSessionsValue> {
+    return this.harnessImport.list(request, signal)
+  }
+
+  /**
+   * Import one selected foreign Session into Alpha's own store.
    * Read-only over the source root, idempotent, and isolated per Session; it
    * never watches or synchronizes on its own.
-   * @param request - optional source-root override.
+   * @param request - source root and exact Session selection returned by {@link harnessSessionList}.
    * @param signal - caller cancellation for reads, migration, and publication.
-   * @returns the effective source root and one result per discovered Session.
+   * @returns the effective source root and zero or one result for the selection.
    */
   @Remote('importHarnessSessions')
   importHarnessSessions(

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionListState, SessionSummary } from '@mutantcat/dsh-api-session-controller/client'
 import type {
   SessionImportHarnessAgentSource,
+  SessionImportHarnessSessionsRequest,
+  SessionImportHarnessSessionsValue,
   SessionImportHarnessValue,
   SessionImportHarnessSourcesValue,
 } from '@mutantcat/dsh-api-session-controller/types'
@@ -41,9 +43,34 @@ function value(results: SessionImportHarnessValue['results']): SessionImportHarn
   return { sourceRoot: '/source/sessions', results }
 }
 
+/** Default one-file-per-Session fixture rooted at the requested Agent store. */
+function sessionList(request: SessionImportHarnessSessionsRequest): SessionImportHarnessSessionsValue {
+  return {
+    sourceRoot: request.sourceRoot,
+    sessions: [{ sourcePath: `${request.sourceRoot}/project/one`, sourceSessionId: 'one' }],
+  }
+}
+
+/** Select one listed source Session and return the resulting import request fields. */
+async function chooseSession(label = en.sessionNamed.replace('{id}', 'one')): Promise<{
+  sourcePath: string
+  sourceSessionId?: string
+}> {
+  const picker = await screen.findByLabelText(en.sourceSession) as HTMLSelectElement
+  await waitFor(() => { expect(picker.disabled).toBe(false) })
+  const option = await screen.findByRole('option', { name: label }) as HTMLOptionElement
+  fireEvent.change(picker, { target: { value: option.value } })
+  const selected = JSON.parse(option.value) as [string, string | null]
+  return {
+    sourcePath: selected[0]!,
+    ...selected[1] === null ? {} : { sourceSessionId: selected[1] },
+  }
+}
+
 function props(options: {
   sources?: readonly SessionImportHarnessAgentSource[]
   sessionSources?: ImportSessionsSectionProps['sessionSources']
+  listSessions?: ImportSessionsSectionProps['listSessions']
   importSessions?: ImportSessionsSectionProps['importSessions']
   exportSession?: ImportSessionsSectionProps['exportSession']
   archiveSession?: ImportSessionsSectionProps['archiveSession']
@@ -54,6 +81,7 @@ function props(options: {
   return {
     t,
     sessionSources: options.sessionSources ?? (async () => ({ sources })),
+    listSessions: options.listSessions ?? (async request => sessionList(request)),
     importSessions: options.importSessions ?? (async () => value([])),
     exportSession: options.exportSession ?? (async () => {}),
     archiveSession: options.archiveSession ?? (async () => {}),
@@ -63,7 +91,8 @@ function props(options: {
 }
 
 describe('ImportSessionsSection', () => {
-  it('selects the first installed Agent and imports its sessions on request', async () => {
+  it('selects the first installed Agent and imports only the selected Session', async () => {
+    const listSessions = vi.fn(async (request: SessionImportHarnessSessionsRequest) => sessionList(request))
     const importSessions = vi.fn(async () => value([
       { sourcePath: '/source/sessions/project/one', sessionId: sid('one'), status: 'imported' as const },
     ]))
@@ -72,25 +101,32 @@ describe('ImportSessionsSection', () => {
         { agent: 'dsh', sourceRoot: '/configured/sessions' },
         { agent: 'codex', sourceRoot: '/home/.codex' },
       ],
+      listSessions,
       importSessions,
     })} />)
 
     const picker = await screen.findByLabelText(en.sourceAgent) as HTMLSelectElement
     await waitFor(() => { expect(picker.value).toBe('/configured/sessions') })
+    expect(screen.getByRole('button', { name: en.import }).hasAttribute('disabled')).toBe(true)
+    const selected = await chooseSession()
 
     fireEvent.click(screen.getByRole('button', { name: en.import }))
 
-    await waitFor(() => { expect(importSessions).toHaveBeenCalledWith({ sourceRoot: '/configured/sessions' }) })
+    await waitFor(() => {
+      expect(importSessions).toHaveBeenCalledWith({ sourceRoot: '/configured/sessions', ...selected })
+    })
+    expect(listSessions).toHaveBeenCalledWith({ sourceRoot: '/configured/sessions' })
     expect(screen.getByRole('option', { name: en['agent.dsh'] })).toBeTruthy()
     expect(screen.getByRole('option', { name: en['agent.codex'] })).toBeTruthy()
     expect(await screen.findByText(en['status.imported'])).toBeTruthy()
-    expect(screen.getByText(en.resultSession.replace('{id}', 'one'))).toBeTruthy()
+    expect(within(screen.getByRole('list', { name: en.results }))
+      .getByText(en.resultSession.replace('{id}', 'one'))).toBeTruthy()
     expect(screen.getByText(en.summary
       .replace('{total}', '1').replace('{imported}', '1')
       .replace('{alreadyPresent}', '0').replace('{refused}', '0'))).toBeTruthy()
   })
 
-  it('imports the Agent the user picks', async () => {
+  it('reloads Sessions and imports the Agent the user picks', async () => {
     const importSessions = vi.fn(async () => value([]))
     render(<ImportSessionsSection {...props({
       sources: [
@@ -102,35 +138,110 @@ describe('ImportSessionsSection', () => {
 
     const picker = await screen.findByLabelText(en.sourceAgent) as HTMLSelectElement
     fireEvent.change(picker, { target: { value: '/home/.claude' } })
+    const selected = await chooseSession()
     fireEvent.click(screen.getByRole('button', { name: en.import }))
-    await waitFor(() => { expect(importSessions).toHaveBeenCalledWith({ sourceRoot: '/home/.claude' }) })
+    await waitFor(() => {
+      expect(importSessions).toHaveBeenCalledWith({ sourceRoot: '/home/.claude', ...selected })
+    })
   })
 
-  it('reports an empty source directory and a refusal reason', async () => {
+  it('reports a refusal for the selected Session', async () => {
     render(<ImportSessionsSection {...props({
       importSessions: async () => value([
         { sourcePath: '/source/sessions/broken/two', status: 'refused', reason: 'unknown format version 9' },
-        { sourcePath: '/source/sessions/project/three', sessionId: sid('three'), status: 'already-present' },
       ]),
     })} />)
 
     await screen.findByLabelText(en.sourceAgent)
+    await chooseSession()
     fireEvent.click(screen.getByRole('button', { name: en.import }))
 
     expect(await screen.findByText(en['status.refused'])).toBeTruthy()
-    expect(screen.getByText(en['status.alreadyPresent'])).toBeTruthy()
     expect(screen.getByText(en.refusedReason.replace('{reason}', 'unknown format version 9'))).toBeTruthy()
     expect(screen.getByText('/source/sessions/broken/two')).toBeTruthy()
     expect(screen.getByRole('list', { name: en.results })).toBeTruthy()
   })
 
-  it('shows the empty-source message when the scan finds nothing', async () => {
-    render(<ImportSessionsSection {...props()} />)
+  it('shows the no-Sessions message and offers no import when the selected Agent is empty', async () => {
+    const importSessions = vi.fn(async () => value([]))
+    render(<ImportSessionsSection {...props({
+      listSessions: async request => ({ sourceRoot: request.sourceRoot, sessions: [] }),
+      importSessions,
+    })} />)
 
     await screen.findByLabelText(en.sourceAgent)
-    fireEvent.click(screen.getByRole('button', { name: en.import }))
+    expect(await screen.findByText(en.noSessions)).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.import }).hasAttribute('disabled')).toBe(true)
+    expect(importSessions).not.toHaveBeenCalled()
+  })
 
-    expect(await screen.findByText(en.emptyResults)).toBeTruthy()
+  it('keeps Sessions from one SQLite store distinct in the picker and import request', async () => {
+    const importSessions = vi.fn(async () => value([]))
+    render(<ImportSessionsSection {...props({
+      sources: [{ agent: 'zcode', sourceRoot: '/home/.zcode' }],
+      listSessions: async () => ({
+        sourceRoot: '/home/.zcode',
+        sessions: [
+          { sourcePath: '/home/.zcode/cli/db/db.sqlite', sourceSessionId: 'first' },
+          { sourcePath: '/home/.zcode/cli/db/db.sqlite', sourceSessionId: 'second' },
+        ],
+      }),
+      importSessions,
+    })} />)
+
+    const selected = await chooseSession(en.sessionNamed.replace('{id}', 'second'))
+    fireEvent.click(screen.getByRole('button', { name: en.import }))
+    await waitFor(() => {
+      expect(importSessions).toHaveBeenCalledWith({
+        sourceRoot: '/home/.zcode',
+        sourcePath: '/home/.zcode/cli/db/db.sqlite',
+        sourceSessionId: 'second',
+      })
+    })
+    expect(selected.sourceSessionId).toBe('second')
+  })
+
+  it('surfaces a Session-list failure and offers no import', async () => {
+    const importSessions = vi.fn(async () => value([]))
+    render(<ImportSessionsSection {...props({
+      listSessions: async () => { throw new Error('store unreadable') },
+      importSessions,
+    })} />)
+
+    expect(await screen.findByText(en.failed.replace('{message}', 'store unreadable'))).toBeTruthy()
+    expect(screen.getByRole('button', { name: en.import }).hasAttribute('disabled')).toBe(true)
+    expect(importSessions).not.toHaveBeenCalled()
+  })
+
+  it('ignores a stale Session list after the user switches Agents', async () => {
+    let resolveFirst: ((result: SessionImportHarnessSessionsValue) => void) | undefined
+    const first = new Promise<SessionImportHarnessSessionsValue>((resolve) => { resolveFirst = resolve })
+    const listSessions = vi.fn((request: SessionImportHarnessSessionsRequest) =>
+      request.sourceRoot === '/source/sessions'
+        ? first
+        : Promise.resolve({
+          sourceRoot: '/home/.claude',
+          sessions: [{ sourcePath: '/home/.claude/second', sourceSessionId: 'second' }],
+        }))
+    render(<ImportSessionsSection {...props({
+      sources: [
+        { agent: 'dsh', sourceRoot: '/source/sessions' },
+        { agent: 'claude', sourceRoot: '/home/.claude' },
+      ],
+      listSessions,
+    })} />)
+
+    const picker = await screen.findByLabelText(en.sourceAgent) as HTMLSelectElement
+    fireEvent.change(picker, { target: { value: '/home/.claude' } })
+    expect(await screen.findByRole('option', { name: en.sessionNamed.replace('{id}', 'second') })).toBeTruthy()
+    resolveFirst!({
+      sourceRoot: '/source/sessions',
+      sessions: [{ sourcePath: '/source/sessions/stale', sourceSessionId: 'stale' }],
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(screen.queryByRole('option', { name: en.sessionNamed.replace('{id}', 'stale') })).toBeNull()
+    expect(listSessions).toHaveBeenCalledTimes(2)
   })
 
   it('offers no import and names the cause when no Agent is installed', async () => {
@@ -146,6 +257,7 @@ describe('ImportSessionsSection', () => {
     render(<ImportSessionsSection {...props({ importSessions })} />)
 
     await screen.findByLabelText(en.sourceAgent)
+    await chooseSession()
     fireEvent.click(screen.getByRole('button', { name: en.import }))
 
     expect(await screen.findByText(en.failed.replace('{message}', 'gateway unavailable'))).toBeTruthy()
@@ -158,6 +270,7 @@ describe('ImportSessionsSection', () => {
     })} />)
 
     await screen.findByLabelText(en.sourceAgent)
+    await chooseSession()
     fireEvent.click(screen.getByRole('button', { name: en.import }))
 
     expect(await screen.findByText(en.failed.replace('{message}', 'gateway offline'))).toBeTruthy()

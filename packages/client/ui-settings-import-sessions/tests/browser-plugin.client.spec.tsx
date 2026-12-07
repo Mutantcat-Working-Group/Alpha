@@ -23,15 +23,19 @@ async function bench() {
   const sessionSources = vi.fn(async () => ({
     sources: [{ agent: 'dsh' as const, sourceRoot: '/source/sessions' }],
   }))
+  const listSessions = vi.fn(async () => ({
+    sourceRoot: '/source/sessions',
+    sessions: [{ sourcePath: '/source/sessions/project/one', sourceSessionId: 'one' }],
+  }))
   const importSessions = vi.fn(async (): Promise<SessionImportHarnessValue> => ({
     sourceRoot: '/source/sessions',
     results: [],
   }))
   const exportSession = vi.fn(async () => '# Export')
   const archiveSession = vi.fn(async () => {})
-  ctx.provide('harnessSessionsImport', { sessionSources, importSessions, exportSession })
+  ctx.provide('harnessSessionsImport', { sessionSources, listSessions, importSessions, exportSession })
   ctx.provide('uiWorkspace', { archiveSession })
-  return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, sessionSources, importSessions, exportSession, archiveSession }
+  return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, sessionSources, listSessions, importSessions, exportSession, archiveSession }
 }
 
 function declare(slots: SlotRegistry): () => void {
@@ -68,10 +72,21 @@ describe('ui-settings-import-sessions browser plugin', () => {
     await expect(injected.sessionSources()).resolves.toEqual({
       sources: [{ agent: 'dsh', sourceRoot: '/source/sessions' }],
     })
-    await expect(injected.importSessions({ sourceRoot: '/other/sessions' }))
+    await expect(injected.listSessions({ sourceRoot: '/source/sessions' })).resolves.toEqual({
+      sourceRoot: '/source/sessions',
+      sessions: [{ sourcePath: '/source/sessions/project/one', sourceSessionId: 'one' }],
+    })
+    await expect(injected.importSessions({
+      sourceRoot: '/other/sessions',
+      sourcePath: '/other/sessions/project/one',
+    }))
       .resolves.toMatchObject({ sourceRoot: '/source/sessions' })
     expect(b.sessionSources).toHaveBeenCalled()
-    expect(b.importSessions).toHaveBeenCalledWith({ sourceRoot: '/other/sessions' })
+    expect(b.listSessions).toHaveBeenCalledWith({ sourceRoot: '/source/sessions' })
+    expect(b.importSessions).toHaveBeenCalledWith({
+      sourceRoot: '/other/sessions',
+      sourcePath: '/other/sessions/project/one',
+    })
     await b.ctx.fiber.dispose()
   })
 
