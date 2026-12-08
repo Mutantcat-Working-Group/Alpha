@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, parse } from 'node:path'
 import { Context } from '@mutantcat/cordis'
 import AgentRegistry from '@mutantcat/dsh-agent'
 import type { Agent } from '@mutantcat/dsh-agent'
@@ -475,7 +475,7 @@ describe('ApiSession create or adoption', () => {
       .rejects.toBeInstanceOf(ApiSessionCwdConflict)
   })
 
-  it('surfaces directory creation failure', async () => {
+  it('surfaces directory inspection and creation failure', async () => {
     const { agents } = await harness()
     const parent = mkdtempSync(join(tmpdir(), 'dsh-session-controller-file-'))
     tempDirs.push(parent)
@@ -483,5 +483,38 @@ describe('ApiSession create or adoption', () => {
     writeFileSync(file, 'not a directory')
     await expect(agents.ensureSession(SessionId('mkdir-failure'), join(file, 'child'), false))
       .rejects.toThrow('failed to ensure project directory')
+    await expect(agents.ensureSession(SessionId('mkdir-file-failure'), file, false))
+      .rejects.toThrow('failed to ensure project directory')
+    await expect(agents.ensureSession(SessionId('stat-failure'), '\0', false))
+      .rejects.toThrow('failed to ensure project directory')
+  })
+
+  it('creates a missing project directory recursively', async () => {
+    const { ctx, agents } = await harness()
+    const parent = mkdtempSync(join(tmpdir(), 'dsh-session-controller-mkdir-'))
+    tempDirs.push(parent)
+    const cwd = join(parent, 'missing', 'nested')
+    const meta = header('mkdir-create', cwd)
+    const created = unpublishedAgent(ctx, meta)
+    vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: created,
+      dispose: () => Promise.resolve(),
+    })
+
+    await expect(agents.ensureSession(meta.id, cwd, false)).resolves.toBe(created)
+    expect(statSync(cwd).isDirectory()).toBe(true)
+  })
+
+  it.skipIf(process.platform !== 'win32')('reuses an existing Windows drive root as the project directory', async () => {
+    const { ctx, agents } = await harness()
+    const cwd = parse(process.cwd()).root
+    const meta = header('windows-drive-root', cwd)
+    const created = unpublishedAgent(ctx, meta)
+    vi.spyOn(ctx.agents, 'create').mockResolvedValue({
+      agent: created,
+      dispose: () => Promise.resolve(),
+    })
+
+    await expect(agents.ensureSession(meta.id, cwd, false)).resolves.toBe(created)
   })
 })

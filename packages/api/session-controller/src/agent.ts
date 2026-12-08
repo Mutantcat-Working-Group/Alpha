@@ -1,6 +1,6 @@
 /** Agent activation, composition, and model-selection policy owned by API Session. */
 
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import type { Context } from '@mutantcat/cordis'
 import { installModelSelection } from '@mutantcat/dsh-agent'
 import type {
@@ -506,7 +506,14 @@ export class ApiSessionAgentController {
     }
 
     try {
-      await mkdir(cwd, { recursive: true })
+      // Windows rejects recursive mkdir on an existing drive root with EPERM.
+      const current = await stat(cwd).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+        throw error
+      })
+      if (current === undefined || !current.isDirectory()) {
+        await mkdir(cwd, { recursive: true })
+      }
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
