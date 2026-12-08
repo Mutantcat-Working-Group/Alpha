@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-file-reference",
   "description": "File-reference discovery contract and shared @file grammar",
-  "version": "1.0.20261208",
+  "version": "1.0.20261209",
   "publishConfig": {
     "access": "public"
   },
