@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-atomic-write",
   "description": "Zero-dependency atomic file replacement: exclusive-create random-suffix temp + rename carrying the caller-stated permissions (writeFileAtomic)",
-  "version": "1.0.20261209",
+  "version": "1.0.20261210",
   "publishConfig": {
     "access": "public"
   },
