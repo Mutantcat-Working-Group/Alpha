@@ -29,7 +29,7 @@ Mount this plugin alongside `ui-conversation` and the commands package; the comp
 
 ### Model and effort
 
-Models stay grouped by provider. The composer menu shows model and effort names only. The `/model` popup shows provider names and catalog descriptions; a description whose text matches a catalog entry Alpha ships gets that entry's translation, and every other provider description stays verbatim. The popup applies the selected model's default effort; the composer can then choose any advertised effort. An adapter without reasoning metadata leaves the Effort row absent; there is no arbitrary effort input.
+Models stay grouped by provider. The composer menu shows model and effort names only. The `/model` popup shows provider names and catalog descriptions; a description whose text matches a catalog entry Alpha ships gets that entry's translation, and every other provider description stays verbatim. The popup applies the selected model's default effort; the composer can then choose any advertised effort. When a catalog refresh no longer advertises a saved effort, both surfaces omit it from the current selection; routes absent from the advisory catalog remain unchanged. An adapter without reasoning metadata leaves the Effort row absent; there is no arbitrary effort input.
 
 ### Unroutable sessions
 

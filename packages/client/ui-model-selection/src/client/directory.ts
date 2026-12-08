@@ -250,7 +250,9 @@ export class ModelDirectory {
     const catalogValue = catalog.value
     const routableProviders = new Set(catalogValue.routableProviders)
     const durable = confirmed ?? projected.next ?? catalogValue.default
-    const current = durable !== null && routableProviders.has(durable.provider) ? durable : null
+    const current = durable !== null && routableProviders.has(durable.provider)
+      ? currentWithCatalogReasoning(durable, catalogValue.groups)
+      : null
     const status = this.store.getSnapshot().status === 'selecting' ? 'selecting' : 'ready'
     this.resolved = true
     this.store.set({
@@ -299,4 +301,26 @@ function sameSelection(left: ModelSelection | null, right: ModelSelection | null
     && left.provider === right.provider
     && left.model === right.model
     && left.reasoningEffort === right.reasoningEffort)
+}
+
+/**
+ * Drop a saved effort when the advertised model capabilities no longer accept it.
+ * @param selection - routable selection from the Host.
+ * @param groups - advisory catalog groups from the same Host load.
+ * @returns the selection without a stale effort; unlisted routes stay unchanged.
+ */
+function currentWithCatalogReasoning(
+  selection: ModelSelection,
+  groups: readonly ModelProviderGroup[],
+): ModelSelection {
+  const model = groups.find(group => group.id === selection.provider)
+    ?.models.find(entry => entry.id === selection.model)
+  if (model === undefined || selection.reasoningEffort === undefined
+    || model.reasoning?.efforts.some(effort => effort.id === selection.reasoningEffort) === true) {
+    return selection
+  }
+  return {
+    provider: selection.provider,
+    model: selection.model,
+  }
 }

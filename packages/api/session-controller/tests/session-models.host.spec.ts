@@ -649,6 +649,69 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('drops a logged reasoning effort when the model no longer advertises reasoning', async () => {
+    const { ctx, agent } = await harness({
+      provider: 'mutantcat',
+      model: 'super',
+      reasoningEffort: ReasoningEffortId('high'),
+    })
+    ctx.llm.registerAdapter(['mutantcat'], new CatalogAdapter(
+      'Mutantcat',
+      [{ provider: 'mutantcat', id: 'super', name: 'Super' }],
+    ))
+    createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'mutantcat', model: 'super' }),
+      cwd: '/tmp',
+    })
+    const controller = new ApiSessionAgentController(ctx)
+    controller.selectionFor(agent)
+    expect((await ctx.llm.resolveModelInfo('mutantcat', 'super')).reasoning).toBeUndefined()
+    await ctx.systemPrompt.assemble()
+    const config = await agentEvents(ctx, agent).waterfall(
+      'agent/request',
+      { turn: 1, step: 0, signal: new AbortController().signal },
+      () => Promise.resolve({ provider: 'seed', model: 'seed' }),
+    )
+
+    expect(config).toEqual({ provider: 'mutantcat', model: 'super' })
+    await expect(ctx.llm.prepareCall(config)).resolves.toMatchObject({
+      config: { provider: 'mutantcat', model: 'super' },
+    })
+    expect(controller.selectionFor(agent).current)
+      .toEqual({ provider: 'mutantcat', model: 'super' })
+    await ctx.fiber.dispose()
+  })
+
+  it('drops an unsupported effort without rewriting a selection for another route', async () => {
+    const { ctx, agent } = await harness()
+    ctx.llm.registerAdapter(['mutantcat'], new CatalogAdapter(
+      'Mutantcat',
+      [{ provider: 'mutantcat', id: 'super', name: 'Super' }],
+    ))
+    createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const controller = new ApiSessionAgentController(ctx)
+    controller.selectionFor(agent)
+    ctx.on('agent/request', async (): Promise<LlmCallConfig> => ({
+      provider: 'mutantcat',
+      model: 'super',
+      reasoningEffort: ReasoningEffortId('high'),
+    }))
+
+    const config = await agentEvents(ctx, agent).waterfall(
+      'agent/request',
+      { turn: 1, step: 0, signal: new AbortController().signal },
+      () => Promise.resolve({ provider: 'seed', model: 'seed' }),
+    )
+
+    expect(config).toEqual({ provider: 'mutantcat', model: 'super' })
+    expect(controller.selectionFor(agent).current)
+      .toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
+    await ctx.fiber.dispose()
+  })
+
   it('saves an accepted selection as the default and survives a storage failure', async () => {
     const { ctx, sessionId } = await harness()
     const saved: unknown[] = []

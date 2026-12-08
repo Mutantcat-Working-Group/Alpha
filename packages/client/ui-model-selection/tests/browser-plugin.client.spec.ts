@@ -15,7 +15,9 @@ import type { SessionId } from '@mutantcat/dsh-session/types'
 import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@mutantcat/dsh-client-store'
 import { RemoteError, TestRemote } from '@mutantcat/dsh-client-test-runtime'
-import type { ModelSelection, ModelSelectionProjection } from '@mutantcat/dsh-api-session-controller/types'
+import type {
+  ModelProviderGroup, ModelSelection, ModelSelectionProjection,
+} from '@mutantcat/dsh-api-session-controller/types'
 import type { CommandContribution, PopupSelectSpec, SelectOption } from '@mutantcat/dsh-client-ui-commands/client'
 import type { ModelSelectInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
@@ -69,6 +71,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   const ctx = new Context()
   let defaultSelection: ModelSelection | null = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   let selected = defaultSelection
+  let catalogGroups: readonly ModelProviderGroup[] = GROUPS
   const calls = { models: 0, select: 0 }
   const projections = new Map<SessionId, SnapshotStore<ModelSelectionProjection | undefined>>()
   // Whether the Host reports an adapter for the current route; the composer
@@ -85,8 +88,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
         ok: true as const,
         value: {
           default: defaultSelection,
-          routableProviders: routable ? ['deepseek-official'] : [],
-          groups: GROUPS,
+          routableProviders: routable ? catalogGroups.map(group => group.id) : [],
+          groups: catalogGroups,
           failures: [],
         },
       })
@@ -202,6 +205,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       selectionFailure = new RemoteError('session/writer-held', 'writer held', { sessionId: sid('owned') })
     },
     setHostCurrent: (selection: ModelSelection | null) => { defaultSelection = selection },
+    setCatalogGroups: (groups: readonly ModelProviderGroup[]) => { catalogGroups = groups },
     setProjected: (id: SessionId, value: ModelSelectionProjection) => { projections.get(id)?.set(value) },
     address: (id: SessionId) => { addressed.add(id) },
     setRoutable: (next: boolean) => { routable = next },
@@ -418,6 +422,32 @@ describe('ui-model-selection dual entry', () => {
       expect(snapshot.routable).toBe(true)
     })
     expect(b.blockOf('s1')).toBeUndefined()
+  })
+
+  it('clears a projected reasoning effort when its model no longer advertises reasoning', async () => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    b.setCatalogGroups([{
+      id: 'mutantcat',
+      name: 'Mutantcat',
+      models: [{ id: 'super', name: 'Super' }],
+    }])
+    b.setHostCurrent({ provider: 'mutantcat', model: 'super', reasoningEffort: 'high' })
+    b.setProjected(sid('s1'), {
+      lastUsed: null,
+      next: { provider: 'mutantcat', model: 'super', reasoningEffort: 'high' },
+    })
+    b.setRoutable(true)
+    b.remote.emit('settings/document-updated', ['llm-deepseek', 1])
+
+    await vi.waitFor(() => {
+      expect(face.directory.getSnapshot()).toMatchObject({
+        current: { provider: 'mutantcat', model: 'super' },
+        routable: true,
+        status: 'ready',
+      })
+    })
   })
 
   it('drops a stale projected selection whose provider no adapter serves', async () => {

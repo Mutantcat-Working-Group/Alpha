@@ -47,6 +47,8 @@ Fork copies history through the selected completed turn, including its `turn/end
 
 A resume blocked by an existing write handle returns `session/writer-held` with the Session id; other resume failures retain `gateway/internal`.
 
+When model metadata resolves, the Host drops a stale reasoning effort before calling the provider and clears the matching installed selection. Explicit `session.selectModel` choices still reject an effort the model does not advertise; a metadata lookup failure leaves the request unchanged.
+
 <a id="client-references"></a>
 ## Client references
 

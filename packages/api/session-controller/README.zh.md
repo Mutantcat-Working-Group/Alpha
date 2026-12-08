@@ -47,6 +47,8 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
 
+模型元数据解析成功后，Host 会在调用提供方前删除陈旧的推理强度，并清除该路由对应的已安装选择中的同一强度。显式的 `session.selectModel` 选择仍会拒绝模型未公布的强度；元数据查询失败时，请求保持不变。
+
 <a id="client-references"></a>
 ## Client 引用
 

@@ -9,6 +9,7 @@ import type {
 import type {} from '@mutantcat/dsh-agent-default-model'
 import type {} from '@mutantcat/dsh-agent-presets'
 import { ReasoningEffortId } from '@mutantcat/dsh-llm'
+import type { LlmCallConfig } from '@mutantcat/dsh-llm'
 import type { Session, SessionId } from '@mutantcat/dsh-session'
 import type { SessionInspection } from '@mutantcat/dsh-session-persistence'
 import { SessionQueryError, type SessionObservation } from '@mutantcat/dsh-session-query'
@@ -68,6 +69,7 @@ export type ApiSessionAgentResult =
 type InstalledSelection = ModelSelectionRef & {
   current: AgentModelSelection | undefined
   consume(provider: string, model: string, reasoningEffort: string | undefined): boolean
+  normalize: (config: LlmCallConfig) => Promise<LlmCallConfig>
 }
 
 /**
@@ -291,7 +293,8 @@ export class ApiSessionAgentController {
       ? undefined
       : agentModelSelection(projectionState.pending)
     const defaultModel = this.ctx.agentDefaultModel
-    const selection: InstalledSelection = {
+    const ctx = this.ctx
+    const installedSelection: InstalledSelection = {
       get current(): AgentModelSelection | undefined {
         if (picked !== undefined) return picked
         const loggedHeader = agent.session.requestHeader()
@@ -318,8 +321,33 @@ export class ApiSessionAgentController {
         picked = undefined
         return true
       },
+      async normalize(config: LlmCallConfig): Promise<LlmCallConfig> {
+        const effort = config.reasoningEffort
+        if (effort === undefined) return config
+        let reasoning
+        try {
+          reasoning = (await ctx.llm.resolveModelInfo(config.provider, config.model)).reasoning
+        } catch {
+          return config
+        }
+        if (reasoning?.efforts.some(level => level.id === effort) === true) return config
+        const { reasoningEffort: _staleEffort, ...withoutStaleEffort } = config
+        if (installedSelection.current?.provider === config.provider
+          && installedSelection.current.model === config.model
+          && installedSelection.current.reasoningEffort === effort) {
+          installedSelection.current = {
+            provider: config.provider,
+            model: config.model,
+          }
+        }
+        return withoutStaleEffort
+      },
       assembled: undefined,
     }
+    const selection = installedSelection
+    agent.ctx.on('agent/request', async (_payload, next): Promise<LlmCallConfig> => {
+      return selection.normalize(await next())
+    }, { prepend: true })
     installModelSelection(agent.ctx, selection)
     this.selections.set(agent, selection)
     return selection
