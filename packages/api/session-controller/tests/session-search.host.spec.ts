@@ -104,7 +104,7 @@ describe('session.search', () => {
     await ctx.fiber.dispose()
   })
 
-  it('searches only list-visible ids and current conversation-message events', async () => {
+  it('searches all list-visible ids, including sessions without cwd, and current conversation-message events', async () => {
     const ctx = await baseContext()
     const live = ctx.sessions.create(sid('live'), { meta: header('live', '/live') })
     live.append('user/message', createUserMessage({
@@ -132,7 +132,7 @@ describe('session.search', () => {
             type: 'user/message' as const,
             time: 190,
             surface: 'current' as const,
-            snippet: 'must remain hidden',
+            snippet: 'matching without cwd',
           },
         },
         {
@@ -159,7 +159,10 @@ describe('session.search', () => {
     expect(response).toEqual({
       ok: true,
       value: {
-        items: [{ sessionId: 'cold', snippet: 'the matching answer' }],
+        items: [
+          { sessionId: 'legacy', snippet: 'matching without cwd' },
+          { sessionId: 'cold', snippet: 'the matching answer' },
+        ],
         hasMore: false,
       },
     })
