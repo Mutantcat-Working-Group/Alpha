@@ -1,8 +1,9 @@
 /**
  * Headless state of one Session's feedback dialog and its acknowledgement and
  * failure toasts. One form serves two targets: the Session itself (a bare `/feedback`)
- * and one assistant message (Like or Dislike). The overlay view renders from
- * the store and raises the acknowledgement after a successful submission.
+ * when the optional Host command is enabled, and one assistant message (Like
+ * or Dislike). The overlay view renders from the store and raises the
+ * acknowledgement after a successful submission.
  * @module @mutantcat/dsh-client-ui-message-feedback/client/dialog
  */
 

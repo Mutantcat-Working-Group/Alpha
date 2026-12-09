@@ -53,12 +53,12 @@ function stubAgent(ctx: Context, id: string): { agent: Agent; session: Session }
   return { agent, session }
 }
 
-async function harness(): Promise<Harness> {
+async function harness(config?: commandFeedback.Config): Promise<Harness> {
   const ctx = new Context()
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(SessionStore)
-  const plugin = await ctx.plugin(commandFeedback)
+  const plugin = await ctx.plugin(commandFeedback, config)
   const { agent, session } = stubAgent(ctx, `command-feedback-${Math.random()}`)
   await ctx.agents.register(agent)
   return { ctx, agent, session, plugin }
@@ -107,6 +107,22 @@ describe('@mutantcat/dsh-command-feedback registration', () => {
 
     await test.plugin.dispose()
     expect(test.ctx.commands.find(test.agent, 'feedback')).toBeUndefined()
+  })
+
+  it('can omit the slash command while keeping Session feedback available', async () => {
+    const test = await harness({ command: false })
+    expect(test.ctx.commands.find(test.agent, 'feedback')).toBeUndefined()
+    expect(test.ctx.commands.list(test.agent).some(command => command.name === 'feedback')).toBe(false)
+    expect(test.ctx.get('sessionFeedback')).toBeDefined()
+
+    await expect(test.ctx.sessionFeedback.record({
+      sessionId: test.session.id,
+      text: 'recorded without the command',
+      category: 'product-interaction',
+    })).resolves.toEqual({ ok: true, value: { recorded: true } })
+    expect(feedbackRecords(test.session)).toEqual([
+      { text: 'recorded without the command', category: 'product-interaction' },
+    ])
   })
 })
 

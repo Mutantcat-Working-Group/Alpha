@@ -476,6 +476,22 @@ export interface Config {
 
 Source: [`packages/client/ui-sidebar-documentpreview/src/config.ts:5`](../packages/client/ui-sidebar-documentpreview/src/config.ts)
 
+<a id="mutantcatdsh-command-feedback"></a>
+
+## `@mutantcat/dsh-command-feedback`
+
+Requires: `commands`
+
+```ts config-catalog
+/** Session feedback composition options. */
+export interface Config {
+  /** Register the human-facing `/feedback` command; defaults to true. */
+  readonly command?: boolean
+}
+```
+
+Source: [`packages/feedback/command-feedback/src/index.ts:45`](../packages/feedback/command-feedback/src/index.ts)
+
 <a id="mutantcatdsh-compaction-basic"></a>
 
 ## `@mutantcat/dsh-compaction-basic`
@@ -3867,7 +3883,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@mutantcat/dsh-client-ui-workflow-run` ([`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts))
 - `@mutantcat/dsh-client-ui-workspace` ([`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts))
 - `@mutantcat/dsh-command-compact` — requires `commands` · `compaction` ([`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts))
-- `@mutantcat/dsh-command-feedback` — requires `commands` ([`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts))
 - `@mutantcat/dsh-command-goal` — requires `commands` · `goals` ([`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts))
 - `@mutantcat/dsh-commands` ([`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts))
 - `@mutantcat/dsh-compaction-image-offload` — requires `agents` · `sessions` ([`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts))

@@ -397,7 +397,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'command-feedback',
     title: 'Session-level feedback recorder',
     mode: 'core',
-    note: 'Records one Session-level remark with its category as a log-only feedback/record event on a live Session through the Host unary Remote contract; the /feedback command shares the same producer.',
+    note: 'Records one Session-level remark with its category as a log-only feedback/record event on a live Session through the Host unary Remote contract; the optional /feedback command shares the same producer.',
   },
   {
     key: 'workspaceRegistry',

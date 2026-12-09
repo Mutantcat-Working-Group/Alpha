@@ -478,6 +478,22 @@ export interface Config {
 
 来源：[`packages/client/ui-sidebar-documentpreview/src/config.ts:5`](../packages/client/ui-sidebar-documentpreview/src/config.ts)
 
+<a id="mutantcatdsh-command-feedback"></a>
+
+## `@mutantcat/dsh-command-feedback`
+
+需要：`commands`
+
+```ts config-catalog
+/** Session feedback composition options. */
+export interface Config {
+  /** Register the human-facing `/feedback` command; defaults to true. */
+  readonly command?: boolean
+}
+```
+
+来源：[`packages/feedback/command-feedback/src/index.ts:45`](../packages/feedback/command-feedback/src/index.ts)
+
 <a id="mutantcatdsh-compaction-basic"></a>
 
 ## `@mutantcat/dsh-compaction-basic`
@@ -3869,7 +3885,6 @@ export interface Config {
 - `@mutantcat/dsh-client-ui-workflow-run`（[`packages/client/ui-workflow-run/src/index.ts`](../packages/client/ui-workflow-run/src/index.ts)）
 - `@mutantcat/dsh-client-ui-workspace`（[`packages/client/ui-workspace/src/index.ts`](../packages/client/ui-workspace/src/index.ts)）
 - `@mutantcat/dsh-command-compact` — 需要 `commands` · `compact`（[`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts)）
-- `@mutantcat/dsh-command-feedback` — 需要 `commands`（[`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts)）
 - `@mutantcat/dsh-command-goal` — 需要 `commands` · `goals`（[`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts)）
 - `@mutantcat/dsh-commands`（[`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts)）
 - `@mutantcat/dsh-compaction-image-offload`，需要 `agents` 和 `sessions`（[`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts)）

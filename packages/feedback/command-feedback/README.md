@@ -1,5 +1,5 @@
 ---
-description: "Session feedback: the `/feedback` command, the `sessionFeedback` Host Remote behind the Web feedback dialog, and the fixed category taxonomy; for users and maintainers choosing, composing, or debugging feedback capture."
+description: "Session feedback: the `sessionFeedback` Host Remote behind the Web feedback dialog, an optional `/feedback` command, and the fixed category taxonomy; for users and maintainers choosing, composing, or debugging feedback capture."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-command-feedback` lets a user tell the harness what they think of a session. Typing `/feedback` plus a remark records it and acknowledges the session and anonymous user ids; the Web feedback dialog records a category and an optional description through the `sessionFeedback` Host Remote. Recording is immediate and never starts model work: the model neither sees the remark nor is interrupted by it. The package also owns the fixed category taxonomy every feedback surface files under. It ships with the standard `alpha` base and needs no configuration; headless, ACP, and JSON-RPC entry points provide no slash commands.
+`dsh-command-feedback` lets a user tell the harness what they think of a session. The Web feedback dialog records a category and an optional description through the `sessionFeedback` Host Remote; an optional `/feedback` command records a typed remark and acknowledges the session and anonymous user ids. Recording is immediate and never starts model work: the model neither sees the remark nor is interrupted by it. The package also owns the fixed category taxonomy every feedback surface files under. The standard `alpha` composition mounts the recorder and dialog but disables the command; custom applications get the command by default.
 
 ## Table of Contents
 
@@ -25,9 +25,9 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Users can record feedback from the Web client out of the box: the `/feedback` command ships with the standard `alpha` base, needs no configuration, and works in any conversation. A custom app gets the same command by mounting the Session store, command registry, and this plugin together.
+Users can record feedback from the Web client out of the box through Like/Dislike and the feedback dialog. The standard `alpha` base sets `command: false`, so the composer does not list `/feedback`. A custom app that mounts the Session store, command registry, and this plugin gets the command by default; set `command: false` to keep only the recorder and Remote.
 
-### The `/feedback` command
+### The optional `/feedback` command
 
 Type `/feedback` followed by your remark and send it. A successful entry is acknowledged with the receiving session id and the anonymous user id:
 
@@ -41,7 +41,7 @@ Surrounding whitespace is trimmed, but the remark is otherwise kept exactly as t
 <a id="the-web-feedback-dialog"></a>
 ### The Web feedback dialog
 
-In the Web client a bare `/feedback` — picked from the composer menu or typed and sent without text — opens the feedback dialog instead of the usage error. The dialog offers the seven categories below and a free-text box; every field is optional and an empty submission is accepted, and the conversation log travels with the recorded event as with every feedback event. It records through `sessionFeedback.record`, which appends the same `feedback/record` event without command bookkeeping and without an acknowledgement row; the dialog shows a toast instead.
+In a Web client where the Host command is enabled, a bare `/feedback` — picked from the composer menu or typed and sent without text — opens the feedback dialog instead of the usage error. The dialog offers the seven categories below and a free-text box; every field is optional and an empty submission is accepted, and the conversation log travels with the recorded event as with every feedback event. It records through `sessionFeedback.record`, which appends the same `feedback/record` event without command bookkeeping and without an acknowledgement row; the dialog shows a toast instead. Standard Alpha reaches the same dialog through Like/Dislike, which remain available when the command is disabled.
 
 | Category id | Meaning |
 |---|---|
@@ -66,9 +66,11 @@ Feedback does not have to come from the slash command or the dialog: any UI, hoo
   name: '@mutantcat/dsh-commands'
 - id: command-feedback
   name: '@mutantcat/dsh-command-feedback'
+  config:
+    command: true
 ```
 
-The Web client ships the command. Headless mode, ACP automation, and JSON-RPC provide no slash commands, so `/feedback` is unavailable there.
+The standard Alpha base overrides this with `command: false`. Headless mode, ACP automation, and JSON-RPC provide no slash commands, so `/feedback` is unavailable there even when the plugin default is enabled.
 
 -----
 
@@ -90,7 +92,7 @@ The producer trims the text, records blank text as absent, and writes one event 
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: `recordFeedback` producer, the `sessionFeedback` Remote service, `/feedback` command registration |
+| [`src/index.ts`](src/index.ts) | Plugin entry: `recordFeedback` producer, the `sessionFeedback` Remote service, optional `/feedback` command registration |
 | [`src/types.ts`](src/types.ts) | `feedback/record` event declaration, the category taxonomy, and the Remote request and result types |
 | — | No runtime invariant companion is published; each `feedback/record` is an independent append-only fact with no cross-event or mutable-data relationship. |
 
@@ -140,8 +142,8 @@ These limits define where session feedback is a poor fit or behaves differently 
 - **Live Sessions only through the Remote** — `sessionFeedback.record` answers `session-not-found` for a Session no live owner carries; the Web dialog reports that failure when its Session retires while it is open.
 - **No amend or withdraw** — the session log is append-only and this package adds no tombstone, so a mistaken entry stays recorded and can only be superseded by a later one.
 - **No explicit durability barrier** — the acknowledgement follows the append, not a flush, so an entry recorded immediately before a crash can be lost with any other unflushed tail. A consumer that needs a barrier awaits `ctx.sessions.flush(session)`.
-- **No visible acknowledgement on a fresh session** — the web transcript renders command rows only once a session is active, so a typed `/feedback <text>` on a still-blank session records the event but shows no acknowledgement row; the dialog's toast does not depend on the transcript.
-- **Web only among the shipped entry points** — headless mode, ACP automation, and JSON-RPC provide no command adapter, so `/feedback` is unavailable there.
+- **No visible command acknowledgement on a fresh session** — when the command is enabled, the web transcript renders command rows only once a session is active, so a typed `/feedback <text>` on a still-blank session records the event but shows no acknowledgement row; the dialog's toast does not depend on the transcript.
+- **No command in the standard Alpha composition** — the base sets `command: false`; headless mode, ACP automation, and JSON-RPC also provide no command adapter.
 
 <a id="dev-note"></a>
 ### Dev Note

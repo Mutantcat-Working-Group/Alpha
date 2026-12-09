@@ -1,0 +1,3 @@
+- id: command-feedback
+  config:
+    command: true

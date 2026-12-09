@@ -1,9 +1,10 @@
 /**
  * Feedback surface plugin, browser half: the Like/Dislike entry in the
  * conversation.chat.assistant-actions strip, the feedback dialog and its
- * acknowledgement and failure toasts in conversation.input.overlay, and the `/feedback`
- * decoration that opens the dialog from the composer menu or a bare typed
- * command. One FeedbackSurface per Session backs every entry in that Session.
+ * acknowledgement and failure toasts in conversation.input.overlay, and an
+ * optional `/feedback` decoration that opens the dialog from the composer menu
+ * or a bare typed command when the Host command exists. One FeedbackSurface per
+ * Session backs every entry in that Session.
  * @module @mutantcat/dsh-client-ui-message-feedback/client
  */
 
@@ -45,7 +46,7 @@ export const inject = ['slots', 'remote', 'remote.messageFeedback', 'remote.sess
 
 /**
  * Client plugin body: the per-message feedback entry, the Session's dialog
- * entry, the `/feedback` decoration, and their per-session surfaces.
+ * entry, the optional `/feedback` decoration, and their per-session surfaces.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
@@ -108,8 +109,8 @@ export function apply(ctx: ClientContext): void {
     },
   }, FeedbackDialog))
 
-  // The Host keeps `/feedback <text>` for a typed remark; a bare invocation
-  // from the menu or the composer opens the dialog instead.
+  // When enabled, the Host keeps `/feedback <text>` for a typed remark; a bare
+  // invocation from the menu or the composer opens the dialog instead.
   ctx.inject(['commandUi'], (scope: ClientContext) => {
     scope.effect(() => scope.commandUi.decorate({
       name: 'feedback',

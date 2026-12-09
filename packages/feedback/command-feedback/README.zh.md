@@ -1,5 +1,5 @@
 ---
-description: "会话反馈：`/feedback` 命令、Web 反馈弹窗背后的 `sessionFeedback` Host Remote，以及固定的分类表；供用户与维护者选择、组合或排查反馈采集。"
+description: "会话反馈：Web 反馈弹窗背后的 `sessionFeedback` Host Remote、可选的 `/feedback` 命令，以及固定的分类表；供用户与维护者选择、组合或排查反馈采集。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-command-feedback` 让用户告诉 harness 他们对会话的看法。输入 `/feedback` 加一条评价，评价即被记录，并以会话 id 与匿名用户 id 确认；Web 反馈弹窗通过 `sessionFeedback` Host Remote 记录分类与可选描述。记录是即时的，绝不会启动模型工作：模型既看不到这条评价，也不会被打断。本包同时拥有所有反馈界面共用的固定分类表。它随标准 `alpha` 基础组合交付，无需任何配置；无头模式、ACP（Agent Client Protocol）与 JSON-RPC 入口不提供斜杠命令。
+`dsh-command-feedback` 让用户告诉 harness 他们对会话的看法。Web 反馈弹窗通过 `sessionFeedback` Host Remote 记录分类与可选描述；可选的 `/feedback` 命令记录一条键入的评价，并以会话 id 与匿名用户 id 确认。记录是即时的，绝不会启动模型工作：模型既看不到这条评价，也不会被打断。本包同时拥有所有反馈界面共用的固定分类表。标准 `alpha` 组合挂载记录服务与弹窗，但关闭该命令；自定义应用默认启用命令。
 
 ## 目录
 
@@ -25,9 +25,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-用户可以直接在 Web 客户端中记录反馈：`/feedback` 命令随标准 `alpha` 基础组合交付，无需配置，可在任何对话中使用。自定义应用必须把 Session 服务、命令注册表与本插件组合在一起，才能提供同样的命令。
+用户可以直接在 Web 客户端中通过点赞、点踩与反馈弹窗记录反馈。标准 `alpha` 基础组合设置 `command: false`，因此输入框菜单不会列出 `/feedback`。自定义应用把 Session 服务、命令注册表与本插件组合在一起后，默认会获得该命令；设置 `command: false` 可只保留记录服务与 Remote。
 
-### `/feedback` 命令
+### 可选的 `/feedback` 命令
 
 输入 `/feedback` 加你的评价并发送。成功时会以接收会话 id 与匿名用户 id 确认：
 
@@ -41,7 +41,7 @@ kind: "package-reference"
 <a id="the-web-feedback-dialog"></a>
 ### Web 反馈弹窗
 
-在 Web 客户端中，不带文本的 `/feedback`（从输入框菜单选中，或直接输入后发送）会打开反馈弹窗，而不是返回用法错误。弹窗提供下表的七个分类和一个自由文本框；每一项都可不填，空提交也会被接受，对话日志和其他反馈事件一样随记录的事件一起投递。弹窗通过 `sessionFeedback.record` 记录，追加的是同一个 `feedback/record` 事件，但没有命令簿记，也没有确认行；弹窗改用 toast 提示。
+在启用了宿主命令的 Web 客户端中，不带文本的 `/feedback`（从输入框菜单选中，或直接输入后发送）会打开反馈弹窗，而不是返回用法错误。弹窗提供下表的七个分类和一个自由文本框；每一项都可不填，空提交也会被接受，对话日志和其他反馈事件一样随记录的事件一起投递。弹窗通过 `sessionFeedback.record` 记录，追加的是同一个 `feedback/record` 事件，但没有命令簿记，也没有确认行；弹窗改用 toast 提示。标准 Alpha 仍通过点赞、点踩打开同一个弹窗，关闭命令不会影响这些控件。
 
 | 分类 id | 含义 |
 |---|---|
@@ -66,9 +66,11 @@ kind: "package-reference"
   name: '@mutantcat/dsh-commands'
 - id: command-feedback
   name: '@mutantcat/dsh-command-feedback'
+  config:
+    command: true
 ```
 
-Web 客户端随附该命令。无头模式、ACP 自动化和 JSON-RPC 不提供斜杠命令，因此 `/feedback` 在那里不可用。
+标准 Alpha 基础组合会将其覆盖为 `command: false`。无头模式、ACP 自动化和 JSON-RPC 不提供斜杠命令，因此即使插件默认启用命令，`/feedback` 在那里也不可用。
 
 -----
 
@@ -90,7 +92,7 @@ Web 客户端随附该命令。无头模式、ACP 自动化和 JSON-RPC 不提�
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：`recordFeedback` 生产方、`sessionFeedback` Remote 服务、`/feedback` 命令注册 |
+| [`src/index.ts`](src/index.ts) | 插件入口：`recordFeedback` 生产方、`sessionFeedback` Remote 服务、可选的 `/feedback` 命令注册 |
 | [`src/types.ts`](src/types.ts) | `feedback/record` 事件声明、分类表，以及 Remote 请求与结果类型 |
 | — | 未发布配套的运行时不变式；每个 `feedback/record` 都是独立的仅追加事实，不涉及跨事件关系或与可变数据的关系。 |
 
@@ -140,8 +142,8 @@ Web 客户端随附该命令。无头模式、ACP 自动化和 JSON-RPC 不提�
 - **Remote 只服务 live Session**——没有 live 持有者的 Session，`sessionFeedback.record` 回答 `session-not-found`；弹窗打开期间 Session 退役时，Web 弹窗会报告该失败。
 - **不支持修改或撤回**——会话日志是仅追加的，本包也不新增 tombstone，因此错误的条目会一直保留在记录中，只能由后续条目取代。
 - **没有显式持久化屏障**——确认文本紧随追加而非 flush，因此紧临崩溃前记录的条目可能与其他未 flush 的尾部一同丢失。需要该保证的消费方可自行等待 `ctx.sessions.flush(session)`。
-- **新会话上没有可见的确认**——Web transcript（文本记录）只在会话激活后渲染命令行，因此在仍为空白的新会话上输入 `/feedback <text>` 会记录事件但不会显示确认行；弹窗的 toast 不依赖文本记录。
-- **随附的产品入口中只有 Web 使用此命令**——无头模式、ACP 自动化和 JSON-RPC 不提供命令适配器，因此 `/feedback` 在那里不可用。
+- **新会话上没有可见的命令确认**——启用命令时，Web transcript（文本记录）只在会话激活后渲染命令行，因此在仍为空白的新会话上输入 `/feedback <text>` 会记录事件但不会显示确认行；弹窗的 toast 不依赖文本记录。
+- **标准 Alpha 组合不提供该命令**——基础组合设置 `command: false`；无头模式、ACP 自动化和 JSON-RPC 也不提供命令适配器。
 
 <a id="dev-note"></a>
 ### 开发备注

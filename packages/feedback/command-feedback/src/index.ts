@@ -1,14 +1,15 @@
 /**
  * Session feedback: the `feedback/record` event, its command-independent
  * producer, the `sessionFeedback` Host Remote a product surface records
- * through, and the human-facing `/feedback` command. Recording appends one
- * authoritative log-only event and does not start model work. The append is
- * eager but unflushed, so acknowledgement reports that the entry is logged,
+ * through, and an optional human-facing `/feedback` command. Recording appends
+ * one authoritative log-only event and does not start model work. The append
+ * is eager but unflushed, so acknowledgement reports that the entry is logged,
  * not that it reached disk.
  * @module @mutantcat/dsh-command-feedback
  */
 
 import type { Context } from '@mutantcat/cordis'
+import z from '@mutantcat/schemastery'
 import { CommandDefinitionId } from '@mutantcat/dsh-commands/brand'
 import type { CommandInvocation, CommandResult } from '@mutantcat/dsh-commands'
 import type { Session } from '@mutantcat/dsh-session'
@@ -39,6 +40,17 @@ export const FEEDBACK_CATEGORIES = [
 
 export const name = 'command-feedback'
 export const inject = ['commands']
+
+/** Session feedback composition options. */
+export interface Config {
+  /** Register the human-facing `/feedback` command; defaults to true. */
+  readonly command?: boolean
+}
+
+/** Schemastery config for the optional `/feedback` command. */
+export const Config: z<Config> = z.object({
+  command: z.boolean().default(true),
+})
 
 const USAGE = 'Usage: /feedback <text>'
 
@@ -110,18 +122,21 @@ export class SessionFeedbackService extends TypertRemoteService {
 }
 
 /**
- * Register the global `/feedback` command for every composed command adapter
- * and mount the `sessionFeedback` Remote.
+ * Mount the `sessionFeedback` Remote and, unless disabled by configuration,
+ * register the global `/feedback` command for every composed command adapter.
  * @param ctx - Host context.
+ * @param config - optional command registration policy.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config): void {
   ctx.plugin(SessionFeedbackService)
-  ctx.commands.register({
-    definitionId: CommandDefinitionId('@mutantcat/dsh-command-feedback'),
-    name: 'feedback',
-    description: 'Record feedback about this session',
-    input: { hint: '<text>' },
-    recordInput: false,
-    handler: executeFeedbackCommand,
-  })
+  if (config.command !== false) {
+    ctx.commands.register({
+      definitionId: CommandDefinitionId('@mutantcat/dsh-command-feedback'),
+      name: 'feedback',
+      description: 'Record feedback about this session',
+      input: { hint: '<text>' },
+      recordInput: false,
+      handler: executeFeedbackCommand,
+    })
+  }
 }

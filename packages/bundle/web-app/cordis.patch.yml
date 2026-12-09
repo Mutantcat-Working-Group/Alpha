@@ -357,7 +357,7 @@
       name: '@mutantcat/dsh-client-ui-goal'
 
     # The feedback surface: Like/Dislike in the assistant-message action
-    # strip, the feedback dialog behind Dislike and /feedback with its
+    # strip, the feedback dialog behind Like/Dislike with its
     # acknowledgement toast, over the messageFeedback and sessionFeedback Remotes.
     - id: ui-message-feedback
       name: '@mutantcat/dsh-client-ui-message-feedback'

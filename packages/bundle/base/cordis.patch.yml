@@ -255,6 +255,8 @@
 
     - id: command-feedback
       name: '@mutantcat/dsh-command-feedback'
+      config:
+        command: false
 
     - id: goal
       name: '@mutantcat/dsh-goal'

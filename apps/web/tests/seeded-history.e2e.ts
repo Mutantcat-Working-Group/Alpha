@@ -10,8 +10,9 @@
 // fixture under the same record discipline as every other: DSH_SNAPSHOT=record drives the turn
 // live through the composer (real read tool against seeded workspace files)
 // and harvests session.v3.jsonl; replay/refresh seed it cold and only render.
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
@@ -214,11 +215,20 @@ describe('web e2e: seeded history renders through cold resume', () => {
   let page: Page
   let tripwire: ReturnType<typeof watchConsole>
   let seededThroughSeq = -1
+  let extraOverlayDirectory: string | undefined
 
   beforeAll(async () => {
-    scaffold = await launchWebScaffold(process.platform === 'win32' ? {} : {
-      extraOverlayPath: fileURLToPath(new URL('./fixtures/sidebar-terminal.patch.yml', import.meta.url)),
-    })
+    const feedbackOverlayPath = fileURLToPath(new URL('./fixtures/feedback-command.patch.yml', import.meta.url))
+    let extraOverlayPath = feedbackOverlayPath
+    if (process.platform !== 'win32') {
+      extraOverlayDirectory = await mkdtemp(join(tmpdir(), 'dsh-seeded-history-overlay-'))
+      extraOverlayPath = join(extraOverlayDirectory, 'cordis.patch.yml')
+      await writeFile(extraOverlayPath, [
+        await readFile(feedbackOverlayPath, 'utf8'),
+        await readFile(fileURLToPath(new URL('./fixtures/sidebar-terminal.patch.yml', import.meta.url)), 'utf8'),
+      ].join('\n'))
+    }
+    scaffold = await launchWebScaffold({ extraOverlayPath })
     // Composer recording uses a child workspace; seedSession owns the scaffold root.
     const sessionCwd = MODE === 'record' ? join(scaffold.workspaceCwd, 'workspace') : scaffold.workspaceCwd
     await mkdir(sessionCwd, { recursive: true })
@@ -245,6 +255,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
   afterAll(async () => {
     await browser?.close()
     await scaffold?.close()
+    if (extraOverlayDirectory !== undefined) await rm(extraOverlayDirectory, { recursive: true, force: true })
   })
 
   it.skipIf(MODE !== 'record')('records the seed turn live through the composer', async () => {

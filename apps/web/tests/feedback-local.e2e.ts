@@ -69,6 +69,7 @@ describe.each(MODE === 'record' ? ['deepseek-official'] : ['deepseek-official', 
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({
+      extraOverlayPath: fileURLToPath(new URL('./fixtures/feedback-command.patch.yml', import.meta.url)),
       replayProviders: [
         { id: 'deepseek-official', name: 'DeepSeek', models: [
           { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 128_000 },
