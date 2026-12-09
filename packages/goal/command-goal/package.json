@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-command-goal",
   "description": "Human-facing slash command for persisted same-session goals",
-  "version": "1.0.20261210",
+  "version": "1.0.20261211",
   "publishConfig": {
     "access": "public"
   },

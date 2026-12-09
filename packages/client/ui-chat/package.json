@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-client-ui-chat",
   "description": "Chat Conversation target, node definitions, renderers, and details surface",
-  "version": "1.0.20261210",
+  "version": "1.0.20261211",
   "publishConfig": {
     "access": "public"
   },

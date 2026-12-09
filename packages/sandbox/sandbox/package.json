@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-sandbox",
   "description": "Abstract process-sandbox seam (ctx.sandbox) for the Alpha: same-world confinement vocabulary and the SandboxProvider contract",
-  "version": "1.0.20261210",
+  "version": "1.0.20261211",
   "publishConfig": {
     "access": "public"
   },
