@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-cordis",
   "description": "Read-only runtime API inspection for Harness plugin development",
-  "version": "1.0.20261211",
+  "version": "1.0.20261212",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-pwsh",
   "description": "Model-facing pwsh tool over the bash executor seam",
-  "version": "1.0.20261211",
+  "version": "1.0.20261212",
   "publishConfig": {
     "access": "public"
   },

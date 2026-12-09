@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-typert-registry",
   "description": "Runtime registry for generated package reflection and Zod schemas",
-  "version": "1.0.20261211",
+  "version": "1.0.20261212",
   "publishConfig": {
     "access": "public"
   },

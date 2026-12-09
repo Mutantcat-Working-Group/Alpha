@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-host-directory-picker",
   "description": "Abstract workspace-directory picking seam (ctx.directoryPicker) for the Alpha web GUI host",
-  "version": "1.0.20261211",
+  "version": "1.0.20261212",
   "publishConfig": {
     "access": "public"
   },
