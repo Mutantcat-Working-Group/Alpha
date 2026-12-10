@@ -244,7 +244,8 @@ export async function revealNativePath(
       if (windowsPath === '') throw new Error('wslpath returned no Windows path')
     }
     try {
-      await run('explorer.exe', ['/select,', windowsPath], signal)
+      // SW_HIDE also hides Explorer's folder window.
+      await run('explorer.exe', ['/select,', windowsPath], signal, 'visible')
     } catch (error) {
       signal.throwIfAborted()
       // Explorer can exit 1 after delegating to the existing desktop process.

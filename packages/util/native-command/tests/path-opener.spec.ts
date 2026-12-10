@@ -338,7 +338,12 @@ describe('native file manager', () => {
     const internals = { platform, env: {}, osRelease: 'generic', run }
     expect(nativeFileManager(internals)).toBe(manager)
     await revealNativePath(path, signal(), internals)
-    expect(run).toHaveBeenCalledExactlyOnceWith(command, args, expect.any(AbortSignal))
+    expect(run.mock.calls).toEqual([[
+      command,
+      args,
+      expect.any(AbortSignal),
+      ...manager === 'explorer' ? ['visible'] : [],
+    ]])
   })
 
   it('selects a translated WSL path in Explorer and never starts a Linux file manager', async () => {
@@ -346,8 +351,9 @@ describe('native file manager', () => {
     const internals = { platform: 'linux' as const, env: { WSL_DISTRO_NAME: 'Ubuntu' }, run }
     expect(nativeFileManager(internals)).toBe('explorer')
     await revealNativePath('/mnt/c/work/报告.txt', signal(), internals)
-    expect(run.mock.calls.map(([cmd, args]) => [cmd, args])).toEqual([
-      ['wslpath', ['-w', '/mnt/c/work/报告.txt']], ['explorer.exe', ['/select,', 'C:\\work\\报告.txt']],
+    expect(run.mock.calls.map(([cmd, args, _signal, window]) => [cmd, args, window])).toEqual([
+      ['wslpath', ['-w', '/mnt/c/work/报告.txt'], undefined],
+      ['explorer.exe', ['/select,', 'C:\\work\\报告.txt'], 'visible'],
     ])
   })
 
@@ -374,9 +380,15 @@ describe('native file manager', () => {
 
 
 it('uses the native runner for a file-manager handoff when none is injected', async () => {
+  execFileMock.mockClear()
   execFileMock.mockImplementation((_command, _args, _options, callback) => { callback(null, '', '') })
-  await revealNativePath('/tmp/report.txt', signal())
-  expect(execFileMock).toHaveBeenCalled()
+  await revealNativePath('C:\\work\\report.txt', signal(), { platform: 'win32' })
+  expect(execFileMock).toHaveBeenCalledExactlyOnceWith(
+    'explorer.exe',
+    ['/select,', 'C:\\work\\report.txt'],
+    expect.objectContaining({ windowsHide: false }),
+    expect.any(Function),
+  )
 })
 
 
@@ -411,5 +423,7 @@ it.each([
 ])('preserves special characters in the Explorer target %s', async (path) => {
   const run = vi.fn<PathOpenerRunner>().mockResolvedValue({ stdout: '', stderr: '' })
   await revealNativePath(path, signal(), { platform: 'win32', run })
-  expect(run).toHaveBeenCalledWith('explorer.exe', ['/select,', path], expect.any(AbortSignal))
+  expect(run).toHaveBeenCalledWith(
+    'explorer.exe', ['/select,', path], expect.any(AbortSignal), 'visible',
+  )
 })
