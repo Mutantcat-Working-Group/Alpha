@@ -1,5 +1,6 @@
 import type {
-  SessionAssistantSettlementEntry, SessionEventLikeEntry, SessionTransientEventEntry,
+  SessionAssistantBoundary, SessionAssistantSettlementEntry, SessionEventLikeEntry,
+  SessionTransientEventEntry,
 } from '@mutantcat/dsh-api-session-controller/client'
 import type { LlmAttemptId } from '@mutantcat/dsh-llm/brand'
 import type {
@@ -246,11 +247,13 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
    * Retire one Assistant attempt's transient matches and apply its optional durable settlement.
    * @param attemptId - process-local attempt whose transient presentation ended.
    * @param entry - durable message or attempt event committed for the stream.
+   * @param boundary - Step or Turn boundary that closed the stream.
    * @returns highest requested publication cadence.
    */
   settleAssistant(
     attemptId: LlmAttemptId,
     entry?: SessionAssistantSettlementEntry,
+    boundary?: SessionAssistantBoundary,
   ): ConversationPublication {
     this.revised.clear()
     const retired = [...this.inputs.values()].filter((candidate): candidate is SessionTransientEventEntry => (
@@ -267,14 +270,47 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     for (const context of affected) {
       context.matches = context.matches.filter(match => !retiredSeqs.has(match.event.seq))
     }
-    this.locationIndex.removeAssistantTransients(retired.map(candidate => candidate.event))
+    const fresh: SessionEventLikeEntry[] = []
+    if (entry !== undefined && !this.inputs.has(entry.event.seq)) fresh.push(entry)
+    if (boundary !== undefined && !this.inputs.has(boundary.seq)) {
+      fresh.push({ type: 'event', event: boundary })
+    }
+    fresh.sort((left, right) => left.event.seq - right.event.seq)
+    const tailSeq = [...this.inputs.values()].reduce(
+      (tail, input) => Math.max(tail, input.event.seq),
+      -1,
+    )
+    for (const input of fresh) this.inputs.set(input.event.seq, input)
 
-    let publication: ConversationPublication = retired.length === 0 ? 'none' : 'immediate'
-    if (entry !== undefined && !this.inputs.has(entry.event.seq)) {
-      this.inputs.set(entry.event.seq, entry)
-      this.locationIndex.insertAssistantSettlement(entry.event)
+    let publication: ConversationPublication = retired.length === 0 && fresh.length === 0
+      ? 'none'
+      : 'immediate'
+    const rebuildLocations = boundary !== undefined && boundary.seq <= tailSeq
+    if (fresh.length === 0 || !rebuildLocations) {
+      this.locationIndex.removeAssistantTransients(retired.map(candidate => candidate.event))
+      if (!rebuildLocations) {
+        const changedLocations = new Set<number>()
+        for (const input of fresh) {
+          const event = input.event
+          if (event.type === 'step/end' || event.type === 'turn/end') {
+            for (const seq of this.locationIndex.appendBoundary(event)) changedLocations.add(seq)
+          } else if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+            this.locationIndex.insertAssistantSettlement(event)
+          }
+        }
+        for (const context of this.refreshMatchLocations(changedLocations)) affected.add(context)
+      }
+    } else {
+      const previousTimeline = this.locationIndex.snapshot()
+      const changedLocations = this.locationIndex.rebuild(this.sortedInputs())
+      if (this.locationIndex.snapshot() !== previousTimeline) this.timelineDirty = true
+      for (const context of this.refreshMatchLocations(changedLocations)) affected.add(context)
+    }
+    if (fresh.length > 0) {
       const pending = new Map<string, PendingMatch[]>()
-      publication = maximumPublication(publication, this.collectInput(entry, pending))
+      for (const input of fresh) {
+        publication = maximumPublication(publication, this.collectInput(input, pending))
+      }
       this.applyPendingMatches(pending, affected)
     }
     this.replayContexts(affected)

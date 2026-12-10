@@ -58,6 +58,7 @@ export type {
 export { MutableSessionEventSource } from './contract/events.ts'
 export type {
   AssistantLiveChunkEvent,
+  SessionAssistantBoundary,
   SessionAssistantSettlementEntry,
   SessionEventChange,
   SessionEventLike,

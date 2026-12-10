@@ -720,9 +720,9 @@ export class Session implements SessionFace {
       })
       return
     }
-    if (result?.type === 'settlement') {
-      this.eventSource.settleAssistant(result.attemptId, result.entry)
-      this.observeSubmissionEvent(result.entry.event)
+    if (result?.type === 'closure') {
+      this.eventSource.settleAssistant(result.attemptId, result.entry, result.boundary)
+      if (result.entry !== undefined) this.observeSubmissionEvent(result.entry.event)
       this.notifier.markDirty()
       return
     }

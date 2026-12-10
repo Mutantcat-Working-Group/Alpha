@@ -521,6 +521,7 @@ describe('ConversationNodeAssembler', () => {
         if (event.type === 'assistant/live-chunk'
           || event.type === 'assistant/message'
           || event.type === 'assistant/attempt'
+          || event.type === 'step/end'
           || event.type === 'llm/retry') {
           return { id: `${String(event.data.turn)}:${String(event.data.step)}`, role: 'update' }
         }
@@ -575,6 +576,27 @@ describe('ConversationNodeAssembler', () => {
     expect([...testSnapshot(assembler)?.nodes.values() ?? []]
       .find(candidate => candidate.id === '2:3')?.data)
       .toEqual(['assistant/message', 'llm/retry'])
+
+    assembler.append(transientChunk(13.5, 2, 3, { type: 'text-delta', index: 0, text: 'late' }))
+    assembler.flush()
+    const boundaryEvent = at(SessionSeq(14), 'step/end', { turn: 2, step: 3 })
+    if (boundaryEvent.type !== 'step/end') {
+      throw new Error('expected Step boundary')
+    }
+    expect(assembler.settleAssistant(
+      LlmAttemptId('test-attempt'),
+      undefined,
+      boundaryEvent,
+    ))
+      .toBe('immediate')
+    assembler.flush()
+    const closed = [...testSnapshot(assembler)?.nodes.values() ?? []]
+    expect(closed.find(candidate => candidate.id === '2:3')?.data)
+      .toEqual(['assistant/message', 'llm/retry', 'step/end'])
+    expect(closed.find(candidate => candidate.id === '2:4')).toMatchObject({
+      key: unaffected?.key,
+      data: unaffected?.data,
+    })
   })
 
   it('replays one pending transient Match after prepend supplies its durable start', () => {

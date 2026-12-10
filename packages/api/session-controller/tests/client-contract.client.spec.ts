@@ -167,4 +167,38 @@ describe('Client Session contracts', () => {
     })
   })
 
+  it('publishes an Assistant boundary delta without duplicating an existing seq', () => {
+    const feed = new MutableSessionEventSource()
+    const opening = entry(SessionSeq(1))
+    const live = transient('attempt-one')
+    const later = entry(SessionSeq(3))
+    const boundary = {
+      type: 'event' as const,
+      event: {
+        type: 'step/end' as const,
+        seq: SessionSeq(2),
+        time: 2,
+        data: { turn: 1, step: 1 },
+      },
+    }
+    feed.replace([opening, live, later], false)
+
+    feed.settleAssistant(LlmAttemptId('attempt-one'), undefined, boundary.event)
+
+    expect(feed.getSnapshot()).toEqual({
+      entries: [opening, boundary, later],
+      hasMore: false,
+      revision: 2,
+      change: {
+        kind: 'settle-assistant',
+        attemptId: 'attempt-one',
+        boundary: boundary.event,
+      },
+    })
+
+    feed.settleAssistant(LlmAttemptId('attempt-one'), undefined, boundary.event)
+    expect(feed.getSnapshot().entries).toEqual([opening, boundary, later])
+    expect(feed.getSnapshot().revision).toBe(3)
+  })
+
 })

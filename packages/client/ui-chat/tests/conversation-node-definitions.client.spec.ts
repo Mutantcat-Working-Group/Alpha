@@ -946,6 +946,42 @@ describe('built-in conversation node Definitions', () => {
     })
   })
 
+  it('keeps the same Assistant key hidden when a boundary retires its last transient', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+    ])
+    const attemptId = LlmAttemptId('closed-empty-attempt')
+    value.append({
+      type: 'transient',
+      event: {
+        type: 'assistant/live-chunk',
+        seq: 2.5,
+        time: 1_700_000_000_002,
+        data: {
+          attemptId,
+          turn: 1,
+          step: 1,
+          chunk: { type: 'text-delta', index: 0, text: 'partial' },
+        },
+      },
+    })
+    value.flush()
+    const running = node(snapshot(value), 'assistant-step')
+    expect(running?.visibility).toBe('visible')
+    expect(running?.data).toMatchObject({ status: 'running' })
+
+    const boundaryEntry = at(3, 'step/end', { turn: 1, step: 1 })
+    if (boundaryEntry.event.type !== 'step/end') throw new Error('expected Step boundary')
+    value.settleAssistant(attemptId, undefined, boundaryEntry.event)
+    value.flush()
+
+    const closed = node(snapshot(value), 'assistant-step')
+    expect(closed?.key).toBe(running?.key)
+    expect(closed?.visibility).toBe('hidden')
+    expect(closed?.data).toMatchObject({ status: 'interrupted' })
+  })
+
   it('omits first-token metrics after live settlement and after reopening the same history', () => {
     const attemptId = LlmAttemptId('settled-chat-timing')
     const starts = [
@@ -1053,6 +1089,8 @@ describe('built-in conversation node Definitions', () => {
       ],
     })
     expect(snapshot(packed).legacy.partial).toBeNull()
+    expect(snapshot(packed).timeline.turns.get(1)?.steps.find(step => step.step === 1)?.data.get('assistant-step'))
+      .toMatchObject({ status: 'interrupted' })
     expect(node(snapshot(packed), 'assistant-step')).toBeUndefined()
 
     for (const value of [scalar, packed]) {

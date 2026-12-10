@@ -203,7 +203,9 @@ describe('scope tree', () => {
     b.mock.streams.push(FOLLOW, durableMessage)
     await b.mock.streams.drained(FOLLOW)
     await Promise.resolve()
-    expect(binding.eventSource.getSnapshot().entries).toHaveLength(1)
+    expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
+      .toEqual(['assistant/message'])
+    const settledRevision = binding.eventSource.getSnapshot().revision
 
     b.mock.streams.push(FOLLOW, {
       type: 'assistant-stream',
@@ -216,6 +218,7 @@ describe('scope tree', () => {
     await vi.waitFor(() => {
       expect(binding.eventSource.getSnapshot().entries).toHaveLength(1)
     })
+    expect(binding.eventSource.getSnapshot().revision).toBe(settledRevision)
 
     expect(publications).toEqual([
       ['assistant/live-chunk'],
@@ -271,7 +274,7 @@ describe('scope tree', () => {
     ))).toEqual(['a', 'b'])
   })
 
-  it('stages a post-opening assistant settlement behind its exact active attempt', async ({ bench }) => {
+  it('publishes a post-opening assistant settlement immediately and ignores its late end frame', async ({ bench }) => {
     const b = bench()
     const attemptId = LlmAttemptId('reconnect-settlement-attempt')
     const priorMessage = {
@@ -343,7 +346,11 @@ describe('scope tree', () => {
     await b.mock.streams.drained(FOLLOW)
     await Promise.resolve()
     expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
-      .toEqual(['assistant/message', 'assistant/live-chunk'])
+      .toEqual(['assistant/message', 'assistant/message'])
+    expect(binding.eventSource.getSnapshot().change).toEqual({
+      kind: 'settle-assistant', attemptId: String(attemptId), entry: currentMessage,
+    })
+    const settledRevision = binding.eventSource.getSnapshot().revision
 
     b.mock.streams.push(FOLLOW, {
       type: 'assistant-stream',
@@ -353,16 +360,12 @@ describe('scope tree', () => {
       },
     })
     await b.mock.streams.drained(FOLLOW)
-    await vi.waitFor(() => {
-      expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
-        .toEqual(['assistant/message', 'assistant/message'])
-    })
-    expect(binding.eventSource.getSnapshot().change).toEqual({
-      kind: 'settle-assistant', attemptId: String(attemptId), entry: currentMessage,
-    })
+    expect(binding.eventSource.getSnapshot().revision).toBe(settledRevision)
+    expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
+      .toEqual(['assistant/message', 'assistant/message'])
   })
 
-  it('replaces an invalid settlement with the authoritative post-end baseline', async ({ bench }) => {
+  it('keeps a durable settlement when a late end frame has an invalid index', async ({ bench }) => {
     const b = bench()
     const attemptId = LlmAttemptId('reconnect-end-index-attempt')
     const prior = {
@@ -387,8 +390,8 @@ describe('scope tree', () => {
         surfaceOp: 'append' as const,
       },
     }
-    let records = [prior] as never[]
-    let assistantStreamBaseline: SessionAssistantStreamBaseline = {
+    const records = [prior] as never[]
+    const assistantStreamBaseline: SessionAssistantStreamBaseline = {
       revision: 2,
       activeAttempt: {
         attemptId,
@@ -418,9 +421,9 @@ describe('scope tree', () => {
     await b.mock.streams.drained(FOLLOW)
     await Promise.resolve()
     expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
-      .toEqual(['turn/start', 'assistant/live-chunk'])
-    records = [prior, message] as never[]
-    assistantStreamBaseline = { revision: 3 }
+      .toEqual(['turn/start', 'assistant/message'])
+    expect(binding.eventSource.getSnapshot().revision).toBeGreaterThan(openingRevision)
+    const settledRevision = binding.eventSource.getSnapshot().revision
     b.mock.streams.push(FOLLOW, {
       type: 'assistant-stream',
       frame: {
@@ -429,13 +432,10 @@ describe('scope tree', () => {
       },
     })
     await b.mock.streams.drained(FOLLOW)
-    await vi.waitFor(() => {
-      expect(b.mock.log.requests(FOLLOW)).toHaveLength(2)
-      expect(b.mock.log.streams(FOLLOW).filter(stream => stream.state === 'open')).toHaveLength(1)
-      expect(binding.eventSource.getSnapshot().revision).toBeGreaterThan(openingRevision)
-      expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
-        .toEqual(['turn/start', 'assistant/message'])
-    })
+    expect(b.mock.log.requests(FOLLOW)).toHaveLength(1)
+    expect(binding.eventSource.getSnapshot().revision).toBe(settledRevision)
+    expect(binding.eventSource.getSnapshot().entries.map(entry => entry.event.type))
+      .toEqual(['turn/start', 'assistant/message'])
   })
 
   it('holds a Host-addressed Context across an empty catalog baseline', async ({ bench }) => {

@@ -31,6 +31,8 @@ export interface SessionAssistantSettlementEntry {
   readonly type: 'event'
   readonly event: SessionEvent<'assistant/message'> | SessionEvent<'assistant/attempt'>
 }
+/** Durable Step or Turn boundary that closes one live Assistant attempt. */
+export type SessionAssistantBoundary = SessionEvent<'step/end'> | SessionEvent<'turn/end'>
 /** Client-only Assistant frame admitted outside durable cursor algebra. */
 export type SessionTransientEventEntry = Extract<SessionEventLikeEntry, { readonly type: 'transient' }>
 
@@ -103,6 +105,7 @@ export type SessionEventChange =
     readonly kind: 'settle-assistant'
     readonly attemptId: LlmAttemptId
     readonly entry?: SessionAssistantSettlementEntry
+    readonly boundary?: SessionAssistantBoundary
   }
 
 /** Current contiguous event window and its latest synchronous delta. */
@@ -177,21 +180,32 @@ export class MutableSessionEventSource implements SessionEventSource {
    * Replace one attempt's transient rows with its committed durable settlement.
    * @param attemptId - process-local attempt whose live rows are now redundant.
    * @param entry - durable settlement committed for that attempt.
+   * @param boundary - Step or Turn boundary that closed the attempt.
    */
-  settleAssistant(attemptId: LlmAttemptId, entry?: SessionAssistantSettlementEntry): void {
+  settleAssistant(
+    attemptId: LlmAttemptId,
+    entry?: SessionAssistantSettlementEntry,
+    boundary?: SessionAssistantBoundary,
+  ): void {
     const entries = materialize(this.window).filter(candidate => (
       candidate.type !== 'transient' || candidate.event.data.attemptId !== attemptId
     ))
-    if (entry !== undefined) {
-      const index = entries.findIndex(candidate => candidate.event.seq > entry.event.seq)
-      if (index < 0) entries.push(entry)
-      else entries.splice(index, 0, entry)
+    const additions: SessionEventLikeEntry[] = []
+    if (entry !== undefined) additions.push(entry)
+    if (boundary !== undefined) additions.push({ type: 'event', event: boundary })
+    additions.sort((left, right) => left.event.seq - right.event.seq)
+    for (const addition of additions) {
+      if (entries.some(candidate => candidate.event.seq === addition.event.seq)) continue
+      const index = entries.findIndex(candidate => candidate.event.seq > addition.event.seq)
+      if (index < 0) entries.push(addition)
+      else entries.splice(index, 0, addition)
     }
     this.window = leaf(entries)
     this.publish(this.snapshot.hasMore, {
       kind: 'settle-assistant',
       attemptId,
       ...(entry === undefined ? {} : { entry }),
+      ...(boundary === undefined ? {} : { boundary }),
     })
   }
 

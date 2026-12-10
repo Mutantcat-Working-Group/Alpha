@@ -59,6 +59,9 @@ export class SessionHistoryController {
       }
       stream.accept(frame, cursorBeforeNext(agent.session.seq))
     }, { global: true })
+    ctx.on('session/event', (session, event) => {
+      this.assistantStreams.get(session.id)?.acceptDurable(event)
+    }, { global: true })
     ctx.on('agent/disposed', ({ agent }) => {
       this.assistantStreams.delete(agent.session.id)
     }, { global: true })

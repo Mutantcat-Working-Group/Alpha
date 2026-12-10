@@ -3,6 +3,7 @@
 import type { AssistantStreamFrame } from '@mutantcat/dsh-agent'
 import { AssistantStreamAccumulator } from '@mutantcat/dsh-llm'
 import type { SessionSeqCursor } from '@mutantcat/dsh-session'
+import type { SessionEvent } from '@mutantcat/dsh-session/types'
 import type { JsonValue } from '@mutantcat/dsh-util-values'
 import type {
   SessionAssistantStreamAttempt,
@@ -74,6 +75,31 @@ export class SessionAssistantStreamAccumulator {
         this.activeAttempt = undefined
         break
     }
+    this.dirty = true
+  }
+
+  /**
+   * Close an active attempt when its durable settlement or Step/Turn boundary
+   * arrives without changing the dense frame revision.
+   * @param event - newly committed Session event.
+   */
+  acceptDurable(event: SessionEvent): void {
+    const attempt = this.activeAttempt
+    if (attempt === undefined || event.seq <= attempt.startedAfterSeq) return
+    let closes = false
+    if (event.type === 'step/end') {
+      closes = event.data.turn === attempt.turn && event.data.step === attempt.step
+    } else if (event.type === 'turn/end') {
+      closes = event.data.turn === attempt.turn
+    } else if (event.type === 'assistant/attempt') {
+      closes = event.data.turn === attempt.turn && event.data.step === attempt.step
+    } else if (event.type === 'assistant/message') {
+      closes = event.surfaceOp === 'append'
+        && event.data.turn === attempt.turn
+        && event.data.step === attempt.step
+    }
+    if (!closes) return
+    this.activeAttempt = undefined
     this.dirty = true
   }
 

@@ -22,13 +22,19 @@ interface ActiveAttempt {
   nextIndex: number
 }
 
+type AssistantBoundary = Extract<
+  SessionEventLikeEntry['event'],
+  { readonly type: 'step/end' | 'turn/end' }
+>
+
 /** One Web publication decision from the assistant stream fold. */
 export type ClientAssistantStreamResult =
   | { readonly type: 'publish'; readonly entry: SessionLiveEventEntry }
   | {
-    readonly type: 'settlement'
+    readonly type: 'closure'
     readonly attemptId: LlmAttemptId
-    readonly entry: SessionAssistantSettlementEntry
+    readonly entry?: SessionAssistantSettlementEntry
+    readonly boundary?: AssistantBoundary
   }
   | { readonly type: 'abandonment'; readonly attemptId: LlmAttemptId }
   | { readonly type: 'transient'; readonly entry: SessionTransientEventEntry }
@@ -38,7 +44,6 @@ export type ClientAssistantStreamResult =
 /** Keeps transient Assistant presentation behind one settlement-aware interface. */
 export class ClientAssistantStream {
   private activeAttempt: ActiveAttempt | undefined
-  private readonly pending = new Map<number, SessionAssistantSettlementEntry>()
   private publishedSeqs = new Set<number>()
   private durableCursor = -1
   private transientInGap = 0
@@ -55,7 +60,6 @@ export class ClientAssistantStream {
     entries: readonly SessionEventLikeEntry[],
     baseline?: SessionAssistantStreamBaseline,
   ): readonly SessionEventLikeEntry[] {
-    this.pending.clear()
     this.transientInGap = 0
     this.activeAttempt = undefined
     const opening = baseline?.activeAttempt
@@ -68,10 +72,20 @@ export class ClientAssistantStream {
         nextIndex: opening.nextIndex,
       }
     }
+    if (opening !== undefined) {
+      for (const entry of entries) {
+        if (entry.type !== 'event') continue
+        const closure = this.closureForDurable(entry)
+        if (closure !== undefined) {
+          this.activeAttempt = undefined
+          break
+        }
+      }
+    }
     const visible: SessionEventLikeEntry[] = [...entries]
     this.publishedSeqs = new Set(visible.map(entry => entry.event.seq))
     this.durableCursor = visible.reduce((cursor, entry) => Math.max(cursor, entry.event.seq), -1)
-    if (opening !== undefined) {
+    if (opening !== undefined && this.activeAttempt !== undefined) {
       // The opening prefix is process-local presentation state written by the
       // Host's own accumulator, and one Web bundle can outlive the Host build it
       // was served beside. Expand one compact record at a time so a record this
@@ -112,7 +126,8 @@ export class ClientAssistantStream {
   }
 
   /**
-   * Stage one durable v2 settlement while its matching live attempt is open.
+   * Accept one durable entry, closing an active attempt at its authoritative
+   * settlement or Step/Turn boundary.
    * @param entry - newly followed durable entry.
    * @returns a publication decision, or `undefined` when no entry becomes visible.
    */
@@ -120,11 +135,15 @@ export class ClientAssistantStream {
     const event = entry.event
     this.durableCursor = Math.max(this.durableCursor, event.seq)
     this.transientInGap = 0
-    const settlement = assistantSettlementEntry(entry)
-    if (settlement !== undefined && this.attemptForSettlement(settlement.event) !== undefined) {
-      if (this.pending.has(event.seq)) return { type: 'rebaseline' }
-      this.pending.set(event.seq, settlement)
-      return undefined
+    if (assistantSettlementEntry(entry) !== undefined && this.publishedSeqs.has(event.seq)) {
+      return { type: 'rebaseline' }
+    }
+    const closure = this.closureForDurable(entry)
+    if (closure !== undefined) {
+      if (closure.entry !== undefined) this.publishedSeqs.add(closure.entry.event.seq)
+      if (closure.boundary !== undefined) this.publishedSeqs.add(closure.boundary.seq)
+      this.activeAttempt = undefined
+      return closure
     }
     return this.publish(entry)
   }
@@ -137,8 +156,7 @@ export class ClientAssistantStream {
   acceptFrame(frame: SessionAssistantStreamFrame): ClientAssistantStreamResult {
     switch (frame.type) {
       case 'start':
-        if (this.activeAttempt !== undefined || this.pending.size > 0) return { type: 'rebaseline' }
-        this.pending.clear()
+        if (this.activeAttempt !== undefined) return { type: 'rebaseline' }
         this.activeAttempt = {
           attemptId: frame.attemptId,
           startedAfterSeq: frame.startedAfterSeq,
@@ -182,21 +200,35 @@ export class ClientAssistantStream {
         this.activeAttempt = undefined
         if (frame.index !== attempt.nextIndex) return { type: 'rebaseline' }
         if (frame.outcome.kind === 'abandoned') {
-          return this.pending.size === 0
-            ? { type: 'abandonment', attemptId: attempt.attemptId }
-            : { type: 'rebaseline' }
+          return { type: 'abandonment', attemptId: attempt.attemptId }
         }
         if (this.publishedSeqs.has(frame.outcome.seq)) return undefined
-        const entry = this.pending.get(frame.outcome.seq)
-        if (entry === undefined
-          || entry.event.type !== frame.outcome.eventType) {
-          return { type: 'rebaseline' }
-        }
-        this.pending.delete(frame.outcome.seq)
-        this.publishedSeqs.add(entry.event.seq)
-        return { type: 'settlement', attemptId: attempt.attemptId, entry }
+        return { type: 'rebaseline' }
       }
     }
+  }
+
+  private closureForDurable(entry: SessionLiveEventEntry): Extract<
+    ClientAssistantStreamResult,
+    { readonly type: 'closure' }
+  > | undefined {
+    const attempt = this.activeAttempt
+    if (attempt === undefined) return undefined
+    const event = entry.event
+    if (event.seq <= attempt.startedAfterSeq) return undefined
+    const settlement = assistantSettlementEntry(entry)
+    if (settlement !== undefined && this.attemptForSettlement(settlement.event) !== undefined) {
+      return { type: 'closure', attemptId: attempt.attemptId, entry: settlement }
+    }
+    if (event.type === 'step/end'
+      && event.data.turn === attempt.turn
+      && event.data.step === attempt.step) {
+      return { type: 'closure', attemptId: attempt.attemptId, boundary: event }
+    }
+    if (event.type === 'turn/end' && event.data.turn === attempt.turn) {
+      return { type: 'closure', attemptId: attempt.attemptId, boundary: event }
+    }
+    return undefined
   }
 
   private attemptForSettlement(

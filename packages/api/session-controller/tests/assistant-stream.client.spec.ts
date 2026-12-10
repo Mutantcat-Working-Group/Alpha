@@ -27,6 +27,19 @@ function attemptEvent(seq: number, turn = 1, step = 1): SessionLiveEventEntry {
   })
 }
 
+function stepEnd(seq: number, turn = 1, step = 1): SessionLiveEventEntry {
+  return entry({ type: 'step/end', seq: SessionSeq(seq), time: seq, data: { turn, step } })
+}
+
+function turnEnd(seq: number, turn = 1): SessionLiveEventEntry {
+  return entry({
+    type: 'turn/end',
+    seq: SessionSeq(seq),
+    time: seq,
+    data: { turn, reason: { kind: 'completed' } },
+  })
+}
+
 function messageEvent(
   seq: number,
   turn = 1,
@@ -155,24 +168,57 @@ describe('ClientAssistantStream', () => {
     ]) {
       expect(stream.acceptDurable(durable)).toEqual({ type: 'publish', entry: durable })
     }
+    expect(stream.acceptDurable(stepEnd(5))).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), boundary: stepEnd(5).event,
+    })
   })
 
-  it('stages one owned settlement and releases it from the matching end frame', () => {
-    const stream = opened()
+  it('publishes one owned settlement immediately and ignores its late end frame', () => {
+    const duplicate = opened()
     const durable = messageEvent(2)
-    expect(stream.acceptDurable(durable)).toBeUndefined()
-    expect(stream.acceptFrame(chunkFrame(0))).toEqual(expect.objectContaining({ type: 'transient' }))
-    expect(stream.acceptFrame(end(1, {
+    expect(duplicate.acceptDurable(durable)).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), entry: durable,
+    })
+    expect(duplicate.acceptFrame(chunkFrame(0))).toBeUndefined()
+    expect(duplicate.acceptFrame(end(1, {
       kind: 'committed', eventType: 'assistant/message', seq: 2,
-    }))).toEqual({ type: 'settlement', attemptId: String(ATTEMPT), entry: durable })
+    }))).toBeUndefined()
   })
 
-  it('rebaselines duplicate durable settlements or starts', () => {
+  it('rebases duplicate durable settlements and active starts, but accepts a start after closure', () => {
     const duplicate = opened()
     const durable = attemptEvent(2)
-    expect(duplicate.acceptDurable(durable)).toBeUndefined()
+    expect(duplicate.acceptDurable(durable)).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), entry: durable,
+    })
     expect(duplicate.acceptDurable(durable)).toEqual({ type: 'rebaseline' })
-    expect(duplicate.acceptFrame(start(LlmAttemptId('session:2')))).toEqual({ type: 'rebaseline' })
+    expect(duplicate.acceptFrame(start(LlmAttemptId('session:2')))).toBeUndefined()
+
+    const active = opened()
+    expect(active.acceptFrame(start(LlmAttemptId('session:3')))).toEqual({ type: 'rebaseline' })
+  })
+
+  it('closes immediately on matching Step and Turn boundaries', () => {
+    const step = opened()
+    const stepBoundary = stepEnd(2)
+    expect(step.acceptDurable(stepBoundary)).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), boundary: stepBoundary.event,
+    })
+    expect(step.acceptFrame(end(0, { kind: 'abandoned' }))).toBeUndefined()
+
+    const turn = opened()
+    const turnBoundary = turnEnd(2)
+    expect(turn.acceptDurable(turnBoundary)).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), boundary: turnBoundary.event,
+    })
+  })
+
+  it('does not reconstruct an opening baseline after its closure is in the replacement window', () => {
+    const step = new ClientAssistantStream()
+    expect(step.replace([ordinary(1), stepEnd(2)], baseline(1))).toEqual([ordinary(1), stepEnd(2)])
+
+    const turn = new ClientAssistantStream()
+    expect(turn.replace([ordinary(1), turnEnd(2)], baseline(1))).toEqual([ordinary(1), turnEnd(2)])
 
     const clean = new ClientAssistantStream()
     expect(clean.acceptFrame(start())).toBeUndefined()
@@ -199,19 +245,21 @@ describe('ClientAssistantStream', () => {
     expect(endMismatch.acceptFrame(end(1, { kind: 'abandoned' }))).toEqual({ type: 'rebaseline' })
   })
 
-  it('settles abandonment only when no durable settlement remains pending', () => {
+  it('settles abandonment when no durable settlement closed the attempt first', () => {
     const empty = opened()
     expect(empty.acceptFrame(end(0, { kind: 'abandoned' }))).toEqual({
       type: 'abandonment',
       attemptId: String(ATTEMPT),
     })
 
-    const pending = opened()
-    expect(pending.acceptDurable(attemptEvent(2))).toBeUndefined()
-    expect(pending.acceptFrame(end(0, { kind: 'abandoned' }))).toEqual({ type: 'rebaseline' })
+    const settled = opened()
+    expect(settled.acceptDurable(attemptEvent(2))).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), entry: attemptEvent(2),
+    })
+    expect(settled.acceptFrame(end(0, { kind: 'abandoned' }))).toBeUndefined()
   })
 
-  it('rebaselines committed outcomes without one exact staged settlement', () => {
+  it('ignores committed outcomes already published and rebaselines missing outcomes', () => {
     const published = new ClientAssistantStream()
     published.replace([attemptEvent(2)], baseline(0))
     expect(published.acceptFrame(end(0, {
@@ -224,9 +272,12 @@ describe('ClientAssistantStream', () => {
     }))).toEqual({ type: 'rebaseline' })
 
     const wrongType = opened()
-    expect(wrongType.acceptDurable(messageEvent(2))).toBeUndefined()
+    const durable = messageEvent(2)
+    expect(wrongType.acceptDurable(durable)).toEqual({
+      type: 'closure', attemptId: String(ATTEMPT), entry: durable,
+    })
     expect(wrongType.acceptFrame(end(0, {
       kind: 'committed', eventType: 'assistant/attempt', seq: 2,
-    }))).toEqual({ type: 'rebaseline' })
+    }))).toBeUndefined()
   })
 })

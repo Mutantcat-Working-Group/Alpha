@@ -123,6 +123,7 @@ class BoundConversation implements ConversationBinding {
         this.publish(this.assembler.settleAssistant(
           window.change.attemptId,
           window.change.entry,
+          window.change.boundary,
         ))
         return
     }

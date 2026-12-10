@@ -29,12 +29,12 @@ declare module '@mutantcat/dsh-client-ui-conversation/client' {
 interface AssistantState {
   readonly turn: number
   readonly step: number
+  readonly closed: boolean
   readonly blocks: readonly (AssistantBlock | undefined)[]
   readonly visibleBlocks: number
   readonly firstVisibleSeq: number | undefined
   readonly firstVisibleTime: number | undefined
   readonly firstTokenTime: number | undefined
-  readonly hidden: boolean
   readonly final: ConversationMatch | undefined
   readonly usage: unknown
 }
@@ -43,12 +43,12 @@ function initialState(turn: number, step: number): AssistantState {
   return {
     turn,
     step,
+    closed: false,
     blocks: [],
     visibleBlocks: 0,
     firstVisibleSeq: undefined,
     firstVisibleTime: undefined,
     firstTokenTime: undefined,
-    hidden: false,
     final: undefined,
     usage: undefined,
   }
@@ -85,7 +85,6 @@ function resetForRetry(state: AssistantState): AssistantState {
   return {
     ...initialState(state.turn, state.step),
     firstTokenTime: state.firstTokenTime,
-    hidden: true,
   }
 }
 
@@ -151,7 +150,6 @@ function updateChunk(
     ...state,
     blocks,
     visibleBlocks,
-    hidden: visibleBlocks > 0 ? false : state.hidden,
     ...visibleBlocks > 0 && state.firstVisibleSeq === undefined
       ? { firstVisibleSeq: seq, firstVisibleTime: time }
       : {},
@@ -171,9 +169,9 @@ function settleMessage(
     ...state,
     blocks,
     visibleBlocks: countVisibleBlocks(blocks),
-    hidden: false,
     final: match,
     usage: event.data.usage,
+    closed: true,
   }
 }
 
@@ -241,6 +239,11 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
       state = settleMessage(state, match, match.event)
       continue
     }
+    if (match.event.type === 'assistant/attempt') {
+      state ??= initialState(match.event.data.turn, match.event.data.step)
+      state = { ...state, closed: true }
+      continue
+    }
     if (match.event.type === 'llm/retry' && state !== undefined) {
       state = resetForRetry(state)
     }
@@ -261,9 +264,11 @@ function projectAssistant(context: ConversationNodeContext<AssistantState>): Ass
   const settled = finalNode(state, context)
   const blocks = settled?.blocks ?? compactBlocks(state.blocks)
   const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(blocks)
+  const location = context.start?.location ?? context.matches.at(-1)?.location
+  const closed = state.closed || (location !== undefined && closedBoundary(location) !== undefined)
   const status = settled?.interrupted === true
     ? 'interrupted'
-    : settled === undefined ? 'running' : 'settled'
+    : settled === undefined ? closed ? 'interrupted' : 'running' : 'settled'
   const anchorSeq = settled?.seq ?? state.firstVisibleSeq ?? context.matches[0]?.event.seq ?? 0
   const time = settled?.time ?? state.firstVisibleTime ?? context.matches[0]?.event.time ?? 0
   return {
@@ -296,7 +301,11 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
   match: (event) => {
     if (event.type === 'step/start') return { id: `${event.data.turn}:${event.data.step}`, role: 'start' }
     if (event.type === 'assistant/live-chunk'
-      || (event.type === 'assistant/message' && event.surfaceOp === 'append')) {
+      || (event.type === 'assistant/message' && event.surfaceOp === 'append')
+      || event.type === 'assistant/attempt') {
+      return { id: `${event.data.turn}:${event.data.step}`, role: 'update' }
+    }
+    if (event.type === 'step/end') {
       return { id: `${event.data.turn}:${event.data.step}`, role: 'update' }
     }
     if (event.type === 'llm/retry') {
@@ -313,6 +322,9 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
       return updateChunk(context.state, match.event.data.chunk, match.event.seq, match.event.time)
     }
     if (match.event.type === 'assistant/message') return settleMessage(context.state, match, match.event)
+    if (match.event.type === 'assistant/attempt' || match.event.type === 'step/end') {
+      return { ...context.state, closed: true }
+    }
     if (match.event.type === 'llm/retry') {
       return resetForRetry(context.state)
     }
@@ -345,7 +357,7 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
     const visible = settled === undefined ? state.visibleBlocks > 0 : hasVisibleContent(data.blocks)
     if (settled === undefined && !visible) {
       const current = context.current.get('chat')
-      if (!state.hidden || current === undefined || current === null) return null
+      if (current === undefined || current === null) return null
     }
     const anchorSeq = settled?.seq ?? state.firstVisibleSeq ?? context.matches[0]?.event.seq ?? 0
     return chatNode(context, 'assistant-step', anchorSeq, data, {
