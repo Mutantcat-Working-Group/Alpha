@@ -29,7 +29,6 @@ describe('dsh-sdk-minimal bundle', () => {
       ['sdk-app-startup', '@mutantcat/dsh-sdk-app'],
       ['sdk-jsonrpc-server', '@mutantcat/dsh-sdk-jsonrpc-server'],
       ['deepseek-llm-api-extensions', '@mutantcat/dsh-deepseek-llm-api-extensions'],
-      ['session-log-deepseek', '@mutantcat/dsh-session-log-deepseek'],
       ['plugin-package-inventory-deepseek', '@mutantcat/dsh-plugin-package-inventory-deepseek'],
       ['llm-deepseek', '@mutantcat/dsh-llm-deepseek'],
       ['sandbox', '@mutantcat/dsh-sandbox-local'],

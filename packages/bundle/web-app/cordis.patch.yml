@@ -356,11 +356,12 @@
     - id: ui-goal
       name: '@mutantcat/dsh-client-ui-goal'
 
-    # The feedback surface: Like/Dislike in the assistant-message action
-    # strip, the feedback dialog behind Like/Dislike with its
-    # acknowledgement toast, over the messageFeedback and sessionFeedback Remotes.
+    # Optional feedback surface: Like/Dislike in the assistant-message action
+    # strip and the dialog behind them. Alpha keeps this browser plugin
+    # disabled by default; a deployment can enable it in a later overlay.
     - id: ui-message-feedback
       name: '@mutantcat/dsh-client-ui-message-feedback'
+      disabled: true
 
     # Model selection: the /model popupSelect + composer seat over session.models.
     - id: ui-model-selection

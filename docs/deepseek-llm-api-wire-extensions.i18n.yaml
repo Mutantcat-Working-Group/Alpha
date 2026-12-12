@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/deepseek-llm-api-wire-extensions.md
-deepseek-llm-api-wire-extensions.md: 9dc0ca1fe5e19d095b3493b68fe5d1668fcc68dc
-deepseek-llm-api-wire-extensions.zh.md: 6cf3f9b928eec9c478ab1295cb8253877e6089d2
+deepseek-llm-api-wire-extensions.md: 5b82de706d4779069c9d3f3172bcf748ab675248
+deepseek-llm-api-wire-extensions.zh.md: 3f447f6188ff5098ca735b648bec0719b543c223

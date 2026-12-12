@@ -235,6 +235,10 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     const copyButtons = page.getByRole('button', { name: 'Copy' })
     await expect.poll(() => copyButtons.count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(4)
     await copyButtons.first().focus()
+    for (const name of ['Good response', 'Bad response', 'Remove rating']) {
+      await expect.poll(() => page.getByRole('button', { name, exact: true }).count(), { timeout: 5_000 }).toBe(0)
+    }
+    await expect.poll(() => page.getByRole('dialog', { name: 'Submit feedback' }).count(), { timeout: 5_000 }).toBe(0)
     const branchButtons = page.getByRole('button', { name: 'Branch into a new conversation' })
     await expect.poll(() => branchButtons.count(), { timeout: 5_000 }).toBe(3)
     await expect.poll(

@@ -36,6 +36,8 @@ alpha --profile sdk-minimal
 
 使用 `alpha plugin --profile sdk-minimal` 管理持久外部依赖。Profile、home 与有序 `--patch` 文件可以替换完整默认配置树中的配置项，或在该配置树上方插入 bundle。随附模板只在启动时应用 patch。
 
+默认 profile 不挂载 [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.zh.md)，因此不会发送 `dsh_session_log` 字段。自定义部署可以安装并插入该包以选择启用；挂载后，插件的 `enabled` 默认值为 `true`。
+
 该 profile 只挂载一套持久 shell：Linux 和 macOS 使用 Bash，Windows 使用 PowerShell。两套配置都使用 300 秒超时与一个 agent 自有终端；另一平台的配置项保持禁用。
 
 与其他随附 profile 一样，它统一挂载 [MCP 资源](../../mcp/mcp-resources/README.zh.md)一次。只需配置 [MCP 客户端条目](../../mcp/mcp-client/README.zh.md)即可添加服务器。其他提供方挂载的客户端也属于已配置状态。调用方作用域中未配置服务器时，MCP 不贡献提示词文本或工具，默认仍只有一个 shell 工具。

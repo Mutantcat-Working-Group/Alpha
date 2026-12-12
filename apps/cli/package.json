@@ -135,7 +135,6 @@
     "@mutantcat/dsh-sandbox-policy": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
     "@mutantcat/dsh-session-checkpoint-policy": "workspace:^",
-    "@mutantcat/dsh-session-log-deepseek": "workspace:^",
     "@mutantcat/dsh-session-persistence-jsonl": "workspace:^",
     "@mutantcat/dsh-session-query": "workspace:^",
     "@mutantcat/dsh-shell-env": "workspace:^",

@@ -7,17 +7,20 @@
 
 import { EventEmitter } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
+import { entryListSchema } from '@mutantcat/cordis-plugin-include'
 import Loader from '@mutantcat/cordis-plugin-loader'
 import * as AppBoot from '@mutantcat/dsh-app-boot'
 import { createLaunchEnvironmentSnapshot, DSH_LAUNCH_ENVIRONMENT_KEY } from '@mutantcat/dsh-launch-environment'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import type { WebServer } from '@mutantcat/dsh-host-webserver'
+import * as yaml from 'js-yaml'
 import { apply, Config, internals } from '../src/index.ts'
 
 vi.mock('node:child_process', async importOriginal => ({
@@ -110,6 +113,29 @@ interface BashContribution {
   variables: Record<string, { description: string }>
   resolve: () => Record<string, string>
 }
+
+describe('dsh-web-app bundle patch', () => {
+  it('keeps response feedback opt-in while retaining the Host service', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const parsed = yaml.load(
+      readFileSync(resolve(root, 'cordis.patch.yml'), 'utf8'),
+      { schema: entryListSchema },
+    )
+    if (!Array.isArray(parsed)) throw new TypeError('web-app patch must parse to a patch list')
+    const rows = parsed.flatMap((patch): Record<string, unknown>[] =>
+      typeof patch === 'object' && patch !== null
+        ? (patch as { insert?: Record<string, unknown>[] }).insert ?? []
+        : [],
+    )
+    expect(rows.find(row => row.id === 'message-feedback')).toMatchObject({
+      name: '@mutantcat/dsh-message-feedback',
+    })
+    expect(rows.find(row => row.id === 'ui-message-feedback')).toMatchObject({
+      name: '@mutantcat/dsh-client-ui-message-feedback',
+      disabled: true,
+    })
+  })
+})
 
 describe('web-app runtime glue', () => {
   it('mounts dist serving, prompt section, bash variables, and publishes the URL with the LAN snapshot', async () => {

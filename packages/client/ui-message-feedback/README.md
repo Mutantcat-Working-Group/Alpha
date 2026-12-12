@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package is the Web GUI's feedback surface: the Like/Dislike pair in the finalized assistant message's action strip, the feedback dialog with its acknowledgement and failure toasts, and a decoration that opens the dialog from a bare `/feedback` when the Host command exists. Like and Dislike both open the dialog, which collects a category and an optional description before recording the selected rating. One surface per Session backs every entry, so a single list read seeds the transcript and one dialog serves the Session and its messages. Ratings, categories, and notes are log-only Session events that never enter model context.
+This package provides the Web GUI's response feedback: Like/Dislike controls, a dialog with acknowledgement and failure toasts, and a bare `/feedback` dialog action when the Host command exists. Both ratings open the dialog to collect an optional category and description before recording. One surface per Session backs every entry, so one list read seeds the transcript and one dialog serves the Session and its messages. Ratings, categories, and notes remain local Session events and never enter model context. Standard Alpha disables this Browser plugin by default.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ This package is the Web GUI's feedback surface: the Like/Dislike pair in the fin
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin alongside `ui-conversation` and `ui-commands`; the Like/Dislike pair then appears in the action row of each turn's closing assistant message, between copy and branch. A recorded rating shows the filled glyph and stays visible without hover. Like and Dislike both open the dialog: seven category chips and a detail box are optional, and Submit records the selected judgment with whatever was filled in before the toast thanks the user; the conversation log travels with every feedback event. Clicking the recorded rating retracts it without opening the dialog. When the Host `/feedback` command exists, its composer menu row and a bare invocation open the same dialog for the Session, while `/feedback <text>` keeps the Host command path and its acknowledgement row. Standard Alpha disables that command, so only the rating entry points remain.
+Mount this plugin alongside `ui-conversation` and `ui-commands`; the Like/Dislike pair then appears in the action row of each turn's closing assistant message, between copy and branch. A recorded rating shows the filled glyph and stays visible without hover. Like and Dislike both open the dialog: seven category chips and a detail box are optional, and Submit records the selected judgment with whatever was filled in before the toast thanks the user; the conversation log travels with every feedback event. Clicking the recorded rating retracts it without opening the dialog. When the Host `/feedback` command exists, its composer menu row and a bare invocation open the same dialog for the Session, while `/feedback <text>` keeps the Host command path and its acknowledgement row. Standard Alpha disables the entire Browser feedback UI with `ui-message-feedback.disabled: true`; a custom overlay can set it to `false`. The standard composition also disables the Host `/feedback` command.
 
 ### Failures
 

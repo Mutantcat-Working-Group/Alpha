@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-deepseek/README.md
-README.md: c10065fc398b12d6cf6ee5fd6dd9659ce03ac5a2
-README.zh.md: 7d4652c395fba2de3e0475259325f8b33f0b798e
+README.md: 5ed5b682317784334f87a78f8f0d3cd79ca3efeb
+README.zh.md: ec1b5b7f0544197d1e25b1169238f64ec3ef7951

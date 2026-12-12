@@ -24,7 +24,3 @@
 - insert:
     - id: llm-replay
       name: '@mutantcat/dsh-llm-replay'
-
-- id: session-log-deepseek
-  config:
-    enabled: false

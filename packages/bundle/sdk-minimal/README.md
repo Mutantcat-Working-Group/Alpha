@@ -36,6 +36,8 @@ alpha --profile sdk-minimal
 
 Use `alpha plugin --profile sdk-minimal` to manage persistent external dependencies. Profile, home, and ordered `--patch` files can replace rows or insert bundles above the complete default tree. The shipped template applies patches only at startup.
 
+The default profile does not mount [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.md), so it does not send the `dsh_session_log` field. A custom deployment can install and insert that package to opt in; once mounted, the plugin's `enabled` default is `true`.
+
 The profile mounts exactly one persistent shell stack: Bash on Linux and macOS, or PowerShell on Windows. Both stacks use a 300-second timeout and one owner-scoped terminal; the other platform's rows remain disabled.
 
 Like every shipped profile, it mounts [MCP resources](../../mcp/mcp-resources/README.md) once. Configure only [MCP client entries](../../mcp/mcp-client/README.md) to add servers. Clients mounted by another provider also count as configured. With no server configured in the caller's scope, MCP contributes no prompt text or tools and the default remains one shell tool.

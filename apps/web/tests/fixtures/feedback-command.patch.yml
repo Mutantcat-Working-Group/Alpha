@@ -1,3 +1,6 @@
 - id: command-feedback
   config:
     command: true
+
+- id: ui-message-feedback
+  disabled: false

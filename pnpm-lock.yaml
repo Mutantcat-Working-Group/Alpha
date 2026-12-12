@@ -475,9 +475,6 @@ importers:
       '@mutantcat/dsh-session-checkpoint-policy':
         specifier: workspace:^
         version: link:../../packages/session/session-checkpoint-policy
-      '@mutantcat/dsh-session-log-deepseek':
-        specifier: workspace:^
-        version: link:../../packages/session/session-log-deepseek
       '@mutantcat/dsh-session-persistence-jsonl':
         specifier: workspace:^
         version: link:../../packages/session/session-persistence-jsonl
@@ -1988,9 +1985,6 @@ importers:
       '@mutantcat/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
-      '@mutantcat/dsh-session-log-deepseek':
-        specifier: workspace:^
-        version: link:../../session/session-log-deepseek
       '@mutantcat/dsh-session-persistence-jsonl':
         specifier: workspace:^
         version: link:../../session/session-persistence-jsonl
@@ -12823,9 +12817,6 @@ importers:
       '@mutantcat/dsh-session-checkpoint-policy':
         specifier: workspace:^
         version: link:../../packages/session/session-checkpoint-policy
-      '@mutantcat/dsh-session-log-deepseek':
-        specifier: workspace:^
-        version: link:../../packages/session/session-log-deepseek
       '@mutantcat/dsh-session-persistence':
         specifier: workspace:^
         version: link:../../packages/session/session-persistence

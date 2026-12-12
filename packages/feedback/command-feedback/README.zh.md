@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-command-feedback` 让用户告诉 harness 他们对会话的看法。Web 反馈弹窗通过 `sessionFeedback` Host Remote 记录分类与可选描述；可选的 `/feedback` 命令记录一条键入的评价，并以会话 id 与匿名用户 id 确认。记录是即时的，绝不会启动模型工作：模型既看不到这条评价，也不会被打断。本包同时拥有所有反馈界面共用的固定分类表。标准 `alpha` 组合挂载记录服务与弹窗，但关闭该命令；自定义应用默认启用命令。
+`dsh-command-feedback` 让用户记录会话反馈。Web 弹窗通过 `sessionFeedback` 存储可选分类与描述；可选的 `/feedback` 命令记录一条键入的评价，并以会话 id 与匿名用户 id 确认。记录绝不会启动模型工作、进入模型上下文或打断智能体。本包拥有共用的分类表。标准 Alpha 保留 Host 记录服务，但禁用命令与浏览器界面；自定义应用挂载后即可启用它们。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-用户可以直接在 Web 客户端中通过点赞、点踩与反馈弹窗记录反馈。标准 `alpha` 基础组合设置 `command: false`，因此输入框菜单不会列出 `/feedback`。自定义应用把 Session 服务、命令注册表与本插件组合在一起后，默认会获得该命令；设置 `command: false` 可只保留记录服务与 Remote。
+标准 Alpha 的 Web 客户端不显示反馈控件：基础组合设置 `command: false`，Web bundle 禁用 `ui-message-feedback`。Host 记录服务与 Remote 仍可供集成使用。自定义应用挂载 Session 服务、命令注册表、本插件与浏览器 UI 后，默认会获得命令与弹窗；设置 `command: false` 可只保留记录服务与 Remote。
 
 ### 可选的 `/feedback` 命令
 
@@ -41,7 +41,7 @@ kind: "package-reference"
 <a id="the-web-feedback-dialog"></a>
 ### Web 反馈弹窗
 
-在启用了宿主命令的 Web 客户端中，不带文本的 `/feedback`（从输入框菜单选中，或直接输入后发送）会打开反馈弹窗，而不是返回用法错误。弹窗提供下表的七个分类和一个自由文本框；每一项都可不填，空提交也会被接受，对话日志和其他反馈事件一样随记录的事件一起投递。弹窗通过 `sessionFeedback.record` 记录，追加的是同一个 `feedback/record` 事件，但没有命令簿记，也没有确认行；弹窗改用 toast 提示。标准 Alpha 仍通过点赞、点踩打开同一个弹窗，关闭命令不会影响这些控件。
+在同时启用宿主命令与浏览器反馈界面的 Web 客户端中，不带文本的 `/feedback`（从输入框菜单选中，或直接输入后发送）会打开反馈弹窗，而不是返回用法错误。弹窗提供下表的七个分类和一个自由文本框；每一项都可不填，空提交也会被接受，对话日志和其他反馈事件一样随记录的事件一起投递。弹窗通过 `sessionFeedback.record` 记录，追加的是同一个 `feedback/record` 事件，但没有命令簿记，也没有确认行；弹窗改用 toast 提示。标准 Alpha 禁用这两个入口；自定义 overlay 可以分别启用它们。
 
 | 分类 id | 含义 |
 |---|---|
@@ -143,7 +143,7 @@ kind: "package-reference"
 - **不支持修改或撤回**——会话日志是仅追加的，本包也不新增 tombstone，因此错误的条目会一直保留在记录中，只能由后续条目取代。
 - **没有显式持久化屏障**——确认文本紧随追加而非 flush，因此紧临崩溃前记录的条目可能与其他未 flush 的尾部一同丢失。需要该保证的消费方可自行等待 `ctx.sessions.flush(session)`。
 - **新会话上没有可见的命令确认**——启用命令时，Web transcript（文本记录）只在会话激活后渲染命令行，因此在仍为空白的新会话上输入 `/feedback <text>` 会记录事件但不会显示确认行；弹窗的 toast 不依赖文本记录。
-- **标准 Alpha 组合不提供该命令**——基础组合设置 `command: false`；无头模式、ACP 自动化和 JSON-RPC 也不提供命令适配器。
+- **标准 Alpha 组合不显示反馈界面**——基础组合设置 `command: false`，Web bundle 禁用 `ui-message-feedback`；无头模式、ACP 自动化和 JSON-RPC 也不提供命令适配器。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -17,9 +17,6 @@
     - id: deepseek-llm-api-extensions
       name: '@mutantcat/dsh-deepseek-llm-api-extensions'
 
-    - id: session-log-deepseek
-      name: '@mutantcat/dsh-session-log-deepseek'
-
     - id: plugin-package-inventory-deepseek
       name: '@mutantcat/dsh-plugin-package-inventory-deepseek'
 
