@@ -4,7 +4,7 @@ import { createUserMessage, freezeMessage } from '@mutantcat/dsh-llm'
 import SessionStore, { Session, SessionId } from '@mutantcat/dsh-session'
 import type { UserMessage } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { inboxProjectionDefinition, ReactLoopInbox } from '../src/inbox.ts'
 
 function unsupportedInbox(): Agent['inbox'] {
@@ -12,7 +12,7 @@ function unsupportedInbox(): Agent['inbox'] {
     throw new Error('this test Agent does not support Inbox mutations')
   }
   return {
-    nextTurn: [], nextStep: [], clear: rejectMutation, append: rejectMutation,
+    nextTurn: [], nextStep: [], hasPending: false, clear: rejectMutation, append: rejectMutation,
     prepend: rejectMutation, replace: rejectMutation, remove: rejectMutation,
     raise: rejectMutation, splice: rejectMutation,
   }
@@ -37,6 +37,7 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
     ...overrides,
@@ -319,5 +320,228 @@ describe('ReactLoopInbox', () => {
 
     agent.inbox.clear()
     expect(session.snapshotEvents()).toHaveLength(beforeClear + 2)
+  })
+
+  it('clear remains atomic when a discard listener tries to insert more work', async () => {
+    const { ctx, session, agent } = await inboxAgent('clear-inbox-reentrant')
+    const nextTurn = createUserMessage({ content: [{ type: 'text', text: 'turn' }], source: { kind: 'user' } })
+    const nextStep = createUserMessage({ content: [{ type: 'text', text: 'step' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', nextTurn)
+    agent.inbox.append('next-step', nextStep)
+    const inserted: UserMessage[] = []
+    const discarded: UserMessage[] = []
+    ctx.on('agent/inbox/inserted', ({ message }) => {
+      inserted.push(message)
+    })
+    ctx.on('agent/inbox/discarded', ({ message }) => {
+      discarded.push(message)
+      const reentrant = createUserMessage({
+        content: [{ type: 'text', text: 'must stay cleared' }],
+        source: { kind: 'user' },
+      })
+      agent.inbox.append('next-turn', reentrant)
+      agent.inbox.prepend('next-step', reentrant)
+    })
+    const beforeClear = session.snapshotEvents().length
+
+    agent.inbox.clear()
+
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(agent.inbox.nextStep).toEqual([])
+    expect(inserted).toEqual([])
+    expect(discarded).toEqual([nextStep, nextTurn])
+    expect(session.snapshotEvents().slice(beforeClear).map(event => event.type === 'agent/inbox/spliced'
+      ? event.data
+      : event.type)).toEqual([
+      { target: 'next-step', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' },
+      { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' },
+    ])
+  })
+
+  it('still clears next-turn when clearing next-step fails', async () => {
+    const { session, agent } = await inboxAgent('clear-inbox-next-step-failure')
+    const nextTurn = createUserMessage({ content: [{ type: 'text', text: 'turn' }], source: { kind: 'user' } })
+    const nextStep = createUserMessage({ content: [{ type: 'text', text: 'step' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', nextTurn)
+    agent.inbox.append('next-step', nextStep)
+    const failure = new Error('next-step clear failed')
+    const append = vi.spyOn(session, 'append').mockImplementationOnce(() => { throw failure })
+    onTestFinished(() => { append.mockRestore() })
+
+    expect(() => { agent.inbox.clear() }).toThrow(failure)
+
+    expect(append).toHaveBeenCalledTimes(2)
+    expect(agent.inbox.nextStep).toEqual([nextStep])
+    expect(agent.inbox.nextTurn).toEqual([])
+  })
+
+  it('preserves both inbox lists when their clear operations fail', async () => {
+    const { session, agent } = await inboxAgent('clear-inbox-two-failures')
+    const nextTurn = createUserMessage({ content: [{ type: 'text', text: 'turn' }], source: { kind: 'user' } })
+    const nextStep = createUserMessage({ content: [{ type: 'text', text: 'step' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', nextTurn)
+    agent.inbox.append('next-step', nextStep)
+    const stepFailure = new Error('next-step clear failed')
+    const turnFailure = new Error('next-turn clear failed')
+    const append = vi.spyOn(session, 'append')
+      .mockImplementationOnce(() => { throw stepFailure })
+      .mockImplementationOnce(() => { throw turnFailure })
+    onTestFinished(() => { append.mockRestore() })
+
+    let thrown: unknown
+    try {
+      agent.inbox.clear()
+    } catch (error: unknown) {
+      thrown = error
+    }
+
+    expect(thrown).toBeInstanceOf(AggregateError)
+    expect((thrown as AggregateError).message).toBe('failed to clear agent inbox')
+    expect((thrown as AggregateError).errors).toEqual([stepFailure, turnFailure])
+    expect(agent.inbox.nextStep).toEqual([nextStep])
+    expect(agent.inbox.nextTurn).toEqual([nextTurn])
+  })
+
+  it('clears pending input once on disposal and ignores every later mutation', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    const unregister = ctx.sessionProjections.register(inboxProjectionDefinition)
+    const session = ctx.sessions.create(SessionId('disposed-inbox'))
+    const agent = stubAgent('disposed-inbox', { ctx, session })
+    let disposed = false
+    const inbox = new ReactLoopInbox(
+      ctx.sessionProjections,
+      session,
+      agentEvents(ctx, agent),
+      () => disposed,
+    )
+    const original = createUserMessage({
+      content: [{ type: 'text', text: 'original' }],
+      source: { kind: 'user' },
+    })
+    const second = createUserMessage({
+      content: [{ type: 'text', text: 'second' }],
+      source: { kind: 'user' },
+    })
+    const inserted = createUserMessage({
+      content: [{ type: 'text', text: 'inserted' }],
+      source: { kind: 'user' },
+    })
+    inbox.append('next-turn', original)
+    inbox.append('next-turn', second)
+    const insertedEvents: string[] = []
+    const discardedEvents: string[] = []
+    let reentrant: UserMessage | undefined
+    ctx.on('agent/inbox/inserted', ({ message }) => void insertedEvents.push(message.id))
+    ctx.on('agent/inbox/discarded', ({ message }) => {
+      discardedEvents.push(message.id)
+      reentrant ??= createUserMessage({
+        content: [{ type: 'text', text: 'reentrant' }],
+        source: { kind: 'user' },
+      })
+      inbox.append('next-turn', reentrant)
+    })
+
+    disposed = true
+    inbox.dispose()
+    expect(inbox.hasPending).toBe(false)
+    expect(inbox.nextTurn).toEqual([])
+    expect(inbox.nextStep).toEqual([])
+    expect(discardedEvents).toEqual([original.id, second.id])
+    const events = session.snapshotEvents()
+    const projection = ctx.sessionProjections.snapshot(session)
+    inbox.dispose()
+    expect(inbox.claim('next-turn', 1)).toEqual([])
+    inbox.append('next-turn', inserted)
+    inbox.prepend('next-step', inserted)
+    expect(inbox.splice('next-turn', 0, 1, [inserted])).toEqual([])
+    inbox.clear()
+    expect(inbox.replace(original.id, inserted)).toBe(false)
+    expect(inbox.remove(original.id)).toBe(false)
+    expect(inbox.raise(second.id)).toBe(false)
+
+    expect(inbox.nextTurn).toEqual([])
+    expect(inbox.nextStep).toEqual([])
+    expect(session.snapshotEvents()).toEqual(events)
+    expect(ctx.sessionProjections.snapshot(session)).toEqual(projection)
+    expect(insertedEvents).toEqual([])
+    expect(discardedEvents).toEqual([original.id, second.id])
+
+    const replayed = new ReactLoopInbox(ctx.sessionProjections, session, agentEvents(ctx, agent))
+    expect(replayed.hasPending).toBe(false)
+    expect(replayed.nextTurn).toEqual([])
+    expect(replayed.nextStep).toEqual([])
+
+    unregister()
+    expect(inbox.hasPending).toBe(false)
+    expect(() => {
+      inbox.append('next-turn', inserted)
+      inbox.prepend('next-step', inserted)
+      inbox.splice('next-turn', 0, 1, [inserted])
+      inbox.clear()
+      inbox.replace(original.id, inserted)
+      inbox.remove(original.id)
+      inbox.raise(second.id)
+      inbox.claim('next-turn', 1)
+    }).not.toThrow()
+  })
+
+  it('retries disposal clearing after a durable append fails', async () => {
+    const { ctx, session, inbox } = await inboxAgent('disposed-inbox-clear-retry')
+    const original = createUserMessage({
+      content: [{ type: 'text', text: 'discard after retry' }],
+      source: { kind: 'user' },
+    })
+    inbox.append('next-turn', original)
+    const failure = new Error('inbox disposal append failed')
+    const append = vi.spyOn(session, 'append').mockImplementationOnce(() => { throw failure })
+    onTestFinished(() => { append.mockRestore() })
+
+    expect(() => { inbox.dispose() }).toThrow(failure)
+    expect(ctx.sessionProjections.stateOf(session, 'inbox')).toEqual({
+      'next-turn': [original],
+      'next-step': [],
+    })
+
+    expect(() => { inbox.dispose() }).not.toThrow()
+    expect(ctx.sessionProjections.stateOf(session, 'inbox')).toEqual({
+      'next-turn': [],
+      'next-step': [],
+    })
+    expect(append).toHaveBeenCalledTimes(2)
+
+    expect(() => { inbox.dispose() }).not.toThrow()
+    expect(append).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reenter durable clearing from a discard listener during disposal', async () => {
+    const { ctx, session, inbox } = await inboxAgent('disposed-inbox-reentrant')
+    const nextTurn = createUserMessage({
+      content: [{ type: 'text', text: 'turn' }],
+      source: { kind: 'user' },
+    })
+    const nextStep = createUserMessage({
+      content: [{ type: 'text', text: 'step' }],
+      source: { kind: 'user' },
+    })
+    inbox.append('next-turn', nextTurn)
+    inbox.append('next-step', nextStep)
+    const append = vi.spyOn(session, 'append')
+    onTestFinished(() => { append.mockRestore() })
+    let reentered = false
+    ctx.on('agent/inbox/discarded', () => {
+      if (reentered) return
+      reentered = true
+      inbox.dispose()
+    })
+
+    inbox.dispose()
+
+    expect(reentered).toBe(true)
+    expect(append).toHaveBeenCalledTimes(2)
+    expect(inbox.nextTurn).toEqual([])
+    expect(inbox.nextStep).toEqual([])
   })
 })

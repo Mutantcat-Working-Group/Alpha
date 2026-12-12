@@ -39,6 +39,7 @@ function stubAgent(ctx: Context, id: string): { agent: Agent; session: Session }
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle() { return Promise.resolve() },
   }

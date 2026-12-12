@@ -10,7 +10,7 @@ import type { Scoped } from '@mutantcat/dsh-scope'
 import type {
   LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
 } from '@mutantcat/dsh-llm'
-import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@mutantcat/dsh-session'
+import type { AgentCancelCause, Session, SessionId, SessionSeq, UserMessage } from '@mutantcat/dsh-session'
 export type { AgentCancelCause } from '@mutantcat/dsh-session'
 import type { Agent, InboxTarget } from './types.ts'
 export type { Agent } from './types.ts'
@@ -50,6 +50,8 @@ export interface Inbox {
   readonly nextTurn: readonly UserMessage[]
   /** Input awaiting the next step boundary. */
   readonly nextStep: readonly UserMessage[]
+  /** Whether either pending-message list contains work. */
+  readonly hasPending: boolean
 
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void
@@ -119,6 +121,30 @@ export interface Inbox {
  */
 export type AgentStatus = 'idle' | 'running' | 'paused'
 
+/** Rejection raised when work is submitted after an Agent has begun disposal. */
+export class AgentDisposedError extends Error {
+  override readonly name = 'AgentDisposedError'
+
+  /**
+   * @param agentId - exact Agent lifecycle that rejected the work.
+   */
+  constructor(readonly agentId: SessionId) {
+    super(`agent "${agentId}" is disposed`)
+  }
+}
+
+/** Rejection raised when active work or inbox clearing prevents a synchronous Agent operation. */
+export class AgentBusyError extends Error {
+  override readonly name = 'AgentBusyError'
+
+  /**
+   * @param agentId - exact Agent lifecycle that owns active work or is clearing its inbox.
+   */
+  constructor(readonly agentId: SessionId) {
+    super(`agent "${agentId}" already has active work or is clearing its inbox`)
+  }
+}
+
 /** Whether and with which messages the loop enters a proposed step. */
 export type PreStepDecision =
   | { kind: 'reject' }
@@ -128,6 +154,33 @@ export type PreStepDecision =
     /** Start a distinct model-message series before this step's admitted messages. */
     startsRequestSeries?: true
   }
+
+/** Final step-admission facts presented after every `agent/pre-step` listener has returned. */
+export interface StepDecisionFinalization {
+  /** Agent whose proposed step is being finalized. */
+  readonly agent: Agent
+  /** Messages claimed from the inbox before the pre-step waterfall ran. */
+  readonly messages: readonly UserMessage[]
+  /** Decision returned by the outermost pre-step listener, or a rejection after failure. */
+  readonly decision: PreStepDecision
+  /** Turn that will own the proposed step. */
+  readonly turn: number
+  /** Step proposed by the loop. */
+  readonly step: number
+  /** Current turn cancellation signal. */
+  readonly signal: AbortSignal
+  /** Whether the winning cancellation preserved the inbox and no later cancellation cleared it. */
+  readonly inboxPreserved: boolean
+  /** Assembly or waterfall failure that caused finalization to run with a rejected decision. */
+  readonly failure?: { readonly error: unknown }
+}
+
+/**
+ * Validate the final pre-step decision after all waterfall listeners have run.
+ * @param payload - final claimed input, decision, cancellation, and optional failure facts.
+ * @returns `false` to reject the step, or `true`/`undefined` to preserve the current decision.
+ */
+export type StepDecisionFinalizer = (payload: StepDecisionFinalization) => boolean | void
 
 /** Action returned by a listener that owns model-request recovery. */
 export type RequestErrorAction = { kind: 'retry' } | undefined
@@ -185,22 +238,22 @@ declare module './types.ts' {
     readonly ctx: Context
 
     /**
-   * Clear queued and steering work — unless `keepInbox` — and abort the active
-   * turn or between-turn task. The first cause wins for that activity. With no
-   * active activity, cancellation is a no-op and does not arm later work.
-   * @param cause - the stable caller intent carried by the active operation signal.
-   * @param options - cancellation options; `keepInbox` preserves pending work.
-   */
+     * Clear queued and steering work — unless `keepInbox` — and abort the active
+     * turn or between-turn task. The first cause wins for that activity. With no
+     * active activity, cancellation is a no-op and does not arm later work.
+     * @param cause - the stable caller intent carried by the active operation signal.
+     * @param options - cancellation options; `keepInbox` preserves pending work.
+     */
     cancel(cause: AgentCancelCause, options?: CancelOptions): void
 
     /**
-   * Cut the in-flight model step short without ending its turn. The delivered
-   * prefix is settled as an interrupted assistant message and the loop admits
-   * the next step, whose request assembles from whatever selection is
-   * installed by then — one way a mid-turn model switch applies immediately.
-   * @returns true when a model step was waiting on its provider; false when
-   * none is in flight (idle, maintenance, or a step running tools).
-   */
+     * Cut the in-flight model step short without ending its turn. The delivered
+     * prefix is settled as an interrupted assistant message and the loop admits
+     * the next step, whose request assembles from whatever selection is
+     * installed by then — one way a mid-turn model switch applies immediately.
+     * @returns true when a model step was waiting on its provider; false when
+     * none is in flight (idle, maintenance, or a step running tools).
+     */
     interruptModelStep(): boolean
 
     /**
@@ -216,68 +269,90 @@ declare module './types.ts' {
     /**
      * Continue a parked turn from the pause point. The loop resumes between
      * steps and reassembles its next request from the log; queued input sent
-     * while parked is claimed by that step. No-op outside a paused turn.
+     * while parked is claimed by that step. The first follow-up submitted
+     * while parked leads older queued turns; later follow-ups append. No-op
+     * outside a paused turn.
      */
     resume(): void
 
     /**
-   * Resolve after the current whole-agent activity reaches quiescence. This
-   * follows replacement work started before the observed driver retires,
-   * but does not identify the settlement of any particular message.
-   * @returns fulfillment after no active driver or maintenance task remains.
-   */
+     * Wake the driver to consume existing pending input without adding a
+     * message. An idle agent starts only when its inbox is non-empty; a running
+     * or maintenance agent latches the wake until its current activity settles.
+     * Disposed agents ignore the wake.
+     */
+    wake(): void
+
+    /**
+     * Resolve after the current whole-agent activity reaches quiescence. This
+     * follows replacement work started before the observed driver retires,
+     * but does not identify the settlement of any particular message.
+     * @returns fulfillment after no active driver or maintenance task remains.
+     */
     whenIdle(): Promise<void>
 
     /**
-   * Run one non-turn maintenance task from the true idle phase. The task starts
-   * synchronously after claiming that phase; later waking input remains in the
-   * inbox until the task settles, while public status stays `idle`.
-   * `whenIdle()` follows both the task and any waking work released behind it.
-   * @param task - operation whose fulfillment or rejection is preserved, with a signal aborted by {@link cancel}.
-   * @throws synchronously when turn-driving or another maintenance task already owns the agent.
-   * @returns the task promise.
-   */
+     * Run one non-turn maintenance task from the true idle phase. The task starts
+     * synchronously after claiming that phase; later waking input remains in the
+     * inbox until the task settles, while public status stays `idle`.
+     * `whenIdle()` follows both the task and any waking work released behind it.
+     * @param task - operation whose fulfillment or rejection is preserved, with a signal aborted by {@link cancel}.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} when turn-driving or another maintenance task already owns the agent.
+     * @returns the task promise.
+     */
     runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>
 
     /**
-   * Route identified input to an inbox boundary and optionally wake the driver.
-   * Waking input submitted after active cancellation is queued for the next
-   * turn and runs when the aborted activity converges to idle; a `disposed`
-   * cancel leaves it parked. A wake submitted while already idle always opens
-   * its turn boundary, even when its message is cleared before the driver
-   * claims ([cancel-convergence wake latch](../../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md)).
-   * @param message - identified content and the source that supplied it.
-   * @param target - the preferred next-turn or next-step inbox boundary.
-   * @param wakeup - whether delivery may wake the driver.
-   */
+     * Route identified input to an inbox boundary and optionally wake the driver.
+     * This low-level operation preserves FIFO order within each target. Waking
+     * input submitted while cancellation or failure is unwinding is routed to
+     * the next turn and runs when the activity converges to idle; a `disposed`
+     * cancel leaves it parked. A wake submitted while already idle always opens
+     * its turn boundary, even when its message is cleared before the driver
+     * claims ([cancel-convergence wake latch](../../../../.agents/notes/implemented/bug-fix/2026-08-07-cancel-convergence-wake-latch.md)).
+     * @param message - identified content and the source that supplied it.
+     * @param target - the preferred next-turn or next-step inbox boundary.
+     * @param wakeup - whether delivery may wake the driver.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} while the inbox is being cleared.
+     */
     send(message: UserMessage, target: InboxTarget, wakeup: boolean): void
 
     /**
-   * Queue an ordinary follow-up turn and wake the driver. The item becomes the
-   * sole ordinary message of its own turn. The first follow-up after cancellation
-   * leads preserved next-turn work, even before the aborted driver reaches idle.
-   * Later follow-ups append; preserved messages keep their relative order.
-   * @param message - identified prompt content and the source that supplied it.
-   */
+     * Queue an ordinary follow-up turn and wake the driver. The first follow-up
+     * after cancellation, failure, or pause is claimed before older queued step
+     * or turn input, even before an aborted driver reaches idle. Later follow-ups
+     * append; preserved messages keep their relative order.
+     * @param message - identified prompt content and the source that supplied it.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} while the inbox is being cleared.
+     */
     followup(message: UserMessage): void
 
     /**
-   * Submit steering for the nearest step. An idle driver starts a turn;
-   * a running driver consumes it at its next step boundary.
-   * A rejected step leaves steering parked in the inbox until the next
-   * wake; cancellation or disposal may discard pending steering.
-   * @param message - identified steering content and the source that supplied it.
-   */
+     * Submit steering for the nearest step. An idle driver starts a turn;
+     * a running driver consumes it at its next step boundary.
+     * The first steering submitted after cancellation, failure, or pause has the
+     * same priority over older queued input as the first follow-up.
+     * A rejected step leaves steering parked in the inbox until the next
+     * wake; cancellation or disposal may discard pending steering.
+     * @param message - identified steering content and the source that supplied it.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} while the inbox is being cleared.
+     */
     steer(message: UserMessage): void
 
     /**
-   * Queue model-facing context for the next pre-step without waking the
-   * driver. A running driver claims it at the nearest later step boundary;
-   * idle drivers leave it pending until follow-up or steering
-   * wakes them. It may miss a request whose pre-step already claimed its
-   * batch. Cancellation or disposal may discard pending context.
-   * @param message - identified injected context and the source that supplied it.
-   */
+     * Queue model-facing context for the next pre-step without waking the
+     * driver. A running driver claims it at the nearest later step boundary;
+     * idle drivers leave it pending until follow-up or steering
+     * wakes them. It may miss a request whose pre-step already claimed its
+     * batch. Cancellation or disposal may discard pending context.
+     * @param message - identified injected context and the source that supplied it.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} while the inbox is being cleared.
+     */
     inject(message: UserMessage): void
   }
 }
@@ -354,10 +429,11 @@ declare module '@mutantcat/cordis' {
      * @param payload.turn - the turn that will own the step.
      * @param payload.step - the step proposed by the loop.
      * @param payload.signal - the current turn's cancellation signal.
+     * @param payload.inboxPreserved - whether the winning cancellation preserved the inbox and no later cancellation cleared it.
      * Scope-filtered dispatch (`@mutantcat/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; readonly inboxPreserved: boolean }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Replace the frozen call configuration. `await next()` yields the config
      * the machine would use (agent options on the first request, the logged

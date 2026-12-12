@@ -53,6 +53,7 @@ async function liveAgent(ctx: Context, session: Session): Promise<Agent> {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle() { return Promise.resolve() },
   }

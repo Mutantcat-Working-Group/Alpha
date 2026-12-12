@@ -744,6 +744,59 @@ describe('normalizeSessionSnapshot', () => {
     ])
   })
 
+  it('normalizes machine-local Skill catalogs without changing message structure or neighboring content', () => {
+    const log = (catalog: string, entries: object[]): string => [
+      { type: 'session', id: '11111111-2222-3333-4444-555555555555', createdAt: 0 },
+      {
+        type: 'user/message',
+        data: {
+          content: [
+            { type: 'text', text: catalog },
+            { type: 'image', data: 'keep-image' },
+            { type: 'text', text: 'keep-tail' },
+          ],
+          source: { kind: 'skill-catalog', form: 'catalog', entries, marker: 'keep-source' },
+          role: 'user',
+          id: 'catalog-message',
+        },
+      },
+      {
+        type: 'custom/event',
+        data: { content: [{ type: 'text', text: catalog }], source: { kind: 'skill-catalog', entries } },
+        ignorable: true,
+      },
+    ].map(record => JSON.stringify(record)).join('\n') + '\n'
+
+    const [normalized] = normalizeSessionSnapshots([
+      log('local catalog A', [{ name: 'local-a' }]),
+      log('local catalog B', [{ name: 'local-b' }]),
+    ], { sessionIds: [], cwd: '/unused' })
+    const [, catalog, lookalike] = normalized
+      ?.trimEnd()
+      .split('\n')
+      .map(line => JSON.parse(line) as Record<string, unknown>) ?? []
+
+    expect(catalog?.data).toEqual({
+      content: [
+        { type: 'text', text: '{{skillCatalog}}' },
+        { type: 'image', data: 'keep-image' },
+        { type: 'text', text: '{{skillCatalog}}' },
+      ],
+      source: {
+        kind: 'skill-catalog',
+        form: 'catalog',
+        entries: '{{skillCatalogEntries}}',
+        marker: 'keep-source',
+      },
+      role: 'user',
+      id: 'catalog-message',
+    })
+    expect(lookalike?.data).toEqual({
+      content: [{ type: 'text', text: 'local catalog A' }],
+      source: { kind: 'skill-catalog', entries: [{ name: 'local-a' }] },
+    })
+  })
+
   it('rejects an empty snapshot before classifying its released format', () => {
     expect(() => normalizeSessionSnapshots(['\n'], { sessionIds: [], cwd: '/unused' }))
       .toThrow('session snapshot must start with a session header')
@@ -1156,6 +1209,27 @@ describe('scrubModelRequestBulk', () => {
 })
 
 describe('scrubSessionSnapshot', () => {
+  it('tokenizes machine-local Skill catalogs in committed fixtures', () => {
+    const input = [
+      { type: 'session', id: 's' },
+      {
+        type: 'user/message',
+        data: {
+          content: [{ type: 'text', text: 'local Skill catalog' }],
+          source: { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'local-skill' }] },
+          role: 'user',
+          id: 'catalog-message',
+        },
+      },
+    ].map(record => JSON.stringify(record)).join('\n')
+    const output = scrubSessionSnapshot(input)
+    expect(output).toContain('"text":"{{skillCatalog}}"')
+    expect(output).toContain('"entries":"{{skillCatalogEntries}}"')
+    expect(output).not.toContain('local Skill catalog')
+    expect(output).not.toContain('local-skill')
+    expect(scrubSessionSnapshot(output)).toBe(output)
+  })
+
   it('writes stable feedback clocks while retaining notes and version identity', () => {
     const input = [
       { type: 'session', id: 's' },

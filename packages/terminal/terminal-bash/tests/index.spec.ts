@@ -63,6 +63,7 @@ function agent(ctx: Context, cwd?: string): Agent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
@@ -668,6 +669,7 @@ describe('terminal-bash plugin shape', () => {
       interruptModelStep: () => false,
       pause: () => {},
       resume: () => {},
+      wake: () => {},
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
@@ -721,6 +723,7 @@ describe('terminal-bash plugin shape', () => {
       interruptModelStep: () => false,
       pause: () => {},
       resume: () => {},
+      wake: () => {},
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }

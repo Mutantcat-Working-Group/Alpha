@@ -128,6 +128,7 @@ export function agentFor(ctx: Context, id = 'original'): HarnessAgent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     whenIdle: async () => {}, runMaintenance: operation => operation(new AbortController().signal),
   }
 }

@@ -15,8 +15,13 @@ import type {
   PreStepDecision,
   RequestErrorAction,
 } from '@mutantcat/dsh-agent'
-import { agentEvents, assembleContextFor } from '@mutantcat/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@mutantcat/dsh-llm'
+import {
+  AgentBusyError,
+  AgentDisposedError,
+  agentEvents,
+  assembleContextFor,
+} from '@mutantcat/dsh-agent'
+import type { GenerateOptions, LlmCallConfig, Message, MessageId, PreparedLlmCall } from '@mutantcat/dsh-llm'
 import {
   LlmError,
   createAssistantMessage,
@@ -45,8 +50,21 @@ type Phase =
     abort: AbortController
     lastTurn: number
     wakeRequested: boolean
+    abortKeepInbox: boolean
+    inboxPreserved: boolean
+    cancelStarted: boolean
   }
-  | { kind: 'running'; abort: AbortController; turn: number; step: number; wakeRequested: boolean; paused: boolean }
+  | {
+    kind: 'running'
+    abort: AbortController
+    turn: number
+    step: number
+    wakeRequested: boolean
+    paused: boolean
+    abortKeepInbox: boolean
+    inboxPreserved: boolean
+    cancelStarted: boolean
+  }
 
 type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }>
 
@@ -103,11 +121,14 @@ export class ReactLoopAgent implements Agent {
   private readonly systemPrompt: SystemPromptProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
-  /**
-   * The first follow-up after cancellation leads preserved next-turn work,
-   * including while the aborted driver is still unwinding.
-   */
+  /** The first follow-up after cancellation, failure, or pause leads older queued work. */
   private leftoverQueueLeads = false
+  /** The one newly submitted message that must be claimed before older queued work. */
+  private leftoverQueueLeadId: MessageId | undefined
+  /** A failed driver is publishing its error before its turn settles and the loop converges to idle. */
+  private failureUnwinding = false
+  /** Disposal permanently closes this driver's wake path. */
+  private disposed = false
 
   constructor(
     private loopCtx: Context,
@@ -119,11 +140,22 @@ export class ReactLoopAgent implements Agent {
     this.dispatch = agentEvents(loopCtx, this)
     this.scope = createScope(loopCtx, this)
     this.ctx = this.scope.ctx
-    this.inbox = new ReactLoopInbox(this.ctx.sessionProjections, session, this.dispatch)
-    if (this.inbox.nextTurn.length > 0) {
+    this.inbox = new ReactLoopInbox(
+      this.ctx.sessionProjections,
+      session,
+      this.dispatch,
+      () => this.disposed,
+      (replacedId, replacement) => {
+        if (this.leftoverQueueLeadId !== replacedId) return
+        const pending = this.inbox.nextTurn.some(message => message.id === replacement.id)
+          || this.inbox.nextStep.some(message => message.id === replacement.id)
+        this.leftoverQueueLeadId = pending ? replacement.id : undefined
+      },
+    )
+    if (this.inbox.hasPending) {
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const lastEnd = session.snapshotEvents().findLast(event => event.type === 'turn/end')
-      this.leftoverQueueLeads = lastEnd?.data.reason.kind === 'aborted'
+      this.leftoverQueueLeads = lastEnd?.data.reason.kind === 'aborted' || lastEnd?.data.reason.kind === 'error'
     }
     /* v8 ignore next -- the loop registers its own turnBoundary unit, so the key is always present */
     const lastTurn = this.loopCtx.sessionProjections.stateOf(session, 'turnBoundary')?.lastTurn ?? 0
@@ -148,15 +180,19 @@ export class ReactLoopAgent implements Agent {
   }
 
   send(message: UserMessage, target: InboxTarget, wakeup: boolean): void {
-    // Waking input cannot join an aborted activity, so it starts the next turn.
+    this.assertNotDisposed()
+    if (!this.inbox.acceptsMutations) throw new AgentBusyError(this.id)
+    // Waking input cannot join a stopping activity, so it starts the next turn.
     // Captured before the insertion so a reentrant cancel from a splice observer cannot reclassify it.
-    const wakingAfterAbort = wakeup && this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
-    const resolvedTarget = wakingAfterAbort ? 'next-turn' : target
+    const wakingAfterStop = wakeup && this.phase.kind !== 'idle'
+      && (this.phase.abort.signal.aborted || this.failureUnwinding)
+    const resolvedTarget = wakingAfterStop ? 'next-turn' : target
     this.inbox.splice(resolvedTarget, Infinity, 0, [message])
-    if (wakeup) this.wakeDriver(wakingAfterAbort)
+    if (wakeup) this.wakeDriver(wakingAfterStop)
   }
 
   followup(input: UserMessage): void {
+    this.assertNotDisposed()
     // Read the phase before the insertion: a splice observer may reenter
     // cancel(), which clears the queue this decision was taken from.
     const leadsLeftovers = this.leftoverQueueLeads
@@ -164,14 +200,47 @@ export class ReactLoopAgent implements Agent {
       this.send(input, 'next-turn', true)
       return
     }
-    const wakingAfterAbort = this.phase.kind !== 'idle' && this.phase.abort.signal.aborted
+    this.submitLeading(input, 'next-turn')
+  }
+
+  /** Claim one newly submitted message before any older queued step or turn. */
+  private submitLeading(input: UserMessage, target: InboxTarget): void {
+    const wakingAfterStop = this.phase.kind !== 'idle'
+      && (this.phase.abort.signal.aborted || this.failureUnwinding)
     // Consume priority before observers can submit another follow-up.
     this.leftoverQueueLeads = false
-    this.inbox.prepend('next-turn', input)
-    this.wakeDriver(wakingAfterAbort)
+    this.leftoverQueueLeadId = input.id
+    let inserted = false
+    try {
+      inserted = this.inbox.prepend(wakingAfterStop ? 'next-turn' : target, input)
+    } catch (error: unknown) {
+      this.restoreQueueLead(input)
+      throw error
+    }
+    if (!inserted) {
+      this.restoreQueueLead(input)
+      if (this.disposed) throw new AgentDisposedError(this.id)
+      throw new AgentBusyError(this.id)
+    }
+    this.wakeDriver(wakingAfterStop)
+  }
+
+  /** Keep the next submission eligible to lead after a rejected priority insert. */
+  private restoreQueueLead(input: UserMessage): void {
+    // A rejected durable append leaves no queued message. Restore priority
+    // unless a reentrant lifecycle operation already replaced this state.
+    if (this.leftoverQueueLeadId === input.id) {
+      this.leftoverQueueLeadId = undefined
+      this.leftoverQueueLeads = true
+    }
   }
 
   steer(input: UserMessage): void {
+    if (this.leftoverQueueLeads) {
+      this.assertNotDisposed()
+      this.submitLeading(input, 'next-step')
+      return
+    }
     this.send(input, 'next-step', true)
   }
 
@@ -180,18 +249,59 @@ export class ReactLoopAgent implements Agent {
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
-    if (!options.keepInbox) {
-      this.leftoverQueueLeads = false
-      this.inbox.clear()
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
-    } else if (this.phase.kind !== 'idle' && !this.phase.abort.signal.aborted) {
-      this.leftoverQueueLeads = this.inbox.nextTurn.length > 0
+    const disposing = cause.kind === 'disposed'
+    if (this.disposed && !disposing) return
+    const failures: unknown[] = []
+    if (disposing) {
+      this.disposed = true
     }
-    // Wake a parked loop so it observes the abort; a paused turn ends aborted.
-    const gate = this.pauseGate
-    this.pauseGate = null
-    gate?.resolve()
-    if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
+    const ownsAbort = this.phase.kind !== 'idle'
+      && !this.phase.abort.signal.aborted && !this.phase.cancelStarted
+    if (this.phase.kind !== 'idle') {
+      const keepInbox = options.keepInbox === true
+      if (ownsAbort) {
+        this.phase.cancelStarted = true
+        this.phase.abortKeepInbox = keepInbox
+        this.phase.inboxPreserved = keepInbox
+      } else {
+        // Later cancellations may revoke preservation, never restore input
+        // that an earlier cancellation in this abort generation cleared.
+        this.phase.inboxPreserved = this.phase.inboxPreserved && keepInbox
+      }
+    }
+    try {
+      if (disposing) {
+        try {
+          this.inbox.dispose()
+        } catch (error: unknown) {
+          failures.push(error)
+        }
+      }
+      if (disposing || !options.keepInbox) {
+        this.leftoverQueueLeads = false
+        this.leftoverQueueLeadId = undefined
+        if (!disposing) {
+          try {
+            this.inbox.clear()
+          } catch (error: unknown) {
+            failures.push(error)
+          }
+        }
+        if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
+      } else if (ownsAbort) {
+        this.leftoverQueueLeads = this.inbox.hasPending
+      }
+    } finally {
+      if (this.phase.kind !== 'idle' && ownsAbort) {
+        // Wake a parked loop so it observes the abort; a paused turn ends aborted.
+        const gate = this.pauseGate
+        this.pauseGate = null
+        gate?.resolve()
+        this.phase.abort.abort(cause)
+      }
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, `agent "${this.id}" cancellation cleanup failed`)
   }
 
   interruptModelStep(): boolean {
@@ -211,6 +321,7 @@ export class ReactLoopAgent implements Agent {
    */
   pause(): void {
     if (this.phase.kind !== 'running' || this.phase.paused) return
+    this.leftoverQueueLeads = true
     // The gate is installed before the flag so a loop reaching the park always
     // finds a gate to await.
     this.pauseGate = Promise.withResolvers<void>()
@@ -226,6 +337,7 @@ export class ReactLoopAgent implements Agent {
    */
   resume(): void {
     if (this.phase.kind !== 'running' || !this.phase.paused) return
+    if (!this.phase.abort.signal.aborted) this.leftoverQueueLeads = false
     this.phase.paused = false
     const gate = this.pauseGate
     this.pauseGate = null
@@ -233,14 +345,28 @@ export class ReactLoopAgent implements Agent {
     this.dispatch.emit('agent/status', { status: 'running' })
   }
 
+  /** Consume already-pending input without creating another inbox message. */
+  wake(): void {
+    if (this.disposed || !this.inbox.hasPending) return
+    if (this.phase.kind !== 'idle') {
+      this.phase.wakeRequested = true
+      return
+    }
+    this.wakeDriver()
+  }
+
   runMaintenance<T>(job: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    if (this.phase.kind !== 'idle') throw new Error(`agent "${this.id}" already has active work`)
+    this.assertNotDisposed()
+    if (this.phase.kind !== 'idle') throw new AgentBusyError(this.id)
     const done = Promise.withResolvers<void>()
     const maintenance: Phase = {
       kind: 'maintenance',
       abort: new AbortController(),
       lastTurn: this.phase.lastTurn,
       wakeRequested: false,
+      abortKeepInbox: false,
+      inboxPreserved: false,
+      cancelStarted: false,
     }
     this.setPhase(maintenance)
     this.activityDone = done.promise
@@ -256,21 +382,27 @@ export class ReactLoopAgent implements Agent {
     })()
   }
 
+  /** Reject new work before it can mutate a disposed Agent's inbox or lifecycle. */
+  private assertNotDisposed(): void {
+    if (this.disposed) throw new AgentDisposedError(this.id)
+  }
+
   /**
-   * Start one driver, or latch its wake behind maintenance or an aborted
+   * Start one driver, or latch its wake behind maintenance or a stopping
    * activity. A wake sent while idle always opens its turn boundary, even
    * when its message was cleared; only a latched replay is suppressed when
    * the queue no longer holds the wake.
-   * @param wakeAfterAbort - the {@link send} classification, captured before
+   * @param wakeAfterStop - the {@link send} classification, captured before
    *   the inbox insertion so a reentrant cancel cannot reclassify it.
    */
-  private wakeDriver(wakeAfterAbort = false): void {
+  private wakeDriver(wakeAfterStop = false): void {
+    if (this.disposed) return
     if (this.phase.kind !== 'idle') {
-      // Maintenance and aborted drivers cannot deliver the wake: latch it for
+      // Maintenance and stopping drivers cannot deliver the wake: latch it for
       // replay at convergence. Live drivers claim queued work themselves;
       // disposal never latches, so teardown waits on no model turn.
       const reason = this.phase.abort.signal.reason as AgentCancelCause | undefined
-      if (reason?.kind !== 'disposed' && (this.phase.kind === 'maintenance' || wakeAfterAbort)) {
+      if (reason?.kind !== 'disposed' && (this.phase.kind === 'maintenance' || wakeAfterStop)) {
         this.phase.wakeRequested = true
       }
       return
@@ -285,6 +417,9 @@ export class ReactLoopAgent implements Agent {
       step: 0,
       wakeRequested: false,
       paused: false,
+      abortKeepInbox: false,
+      inboxPreserved: false,
+      cancelStarted: false,
     })
     this.loopCtx.agents.withInitiator(this, () => this.kick()).then(driver.resolve, driver.reject)
   }
@@ -298,8 +433,10 @@ export class ReactLoopAgent implements Agent {
 
   /** Report one failure at its live boundary, then preserve it for driver containment. */
   private throwError(error: unknown): never {
+    this.failureUnwinding = true
     const turn = this.phase.kind === 'running' ? this.phase.turn : this.phase.lastTurn
     const step = this.phase.kind === 'running' ? this.phase.step : 0
+    if (this.phase.kind === 'running') this.leftoverQueueLeads = true
     this.dispatch.emit('agent/error', { turn, step, error })
     throw error
   }
@@ -310,6 +447,7 @@ export class ReactLoopAgent implements Agent {
     } catch (_error) {
       // Reported failures and cancellation are contained at the driver boundary.
     } finally {
+      this.failureUnwinding = false
       /* v8 ignore next -- kick owns a running phase until this driver boundary */
       if (this.phase.kind === 'running') {
         const { turn, wakeRequested } = this.phase
@@ -322,19 +460,102 @@ export class ReactLoopAgent implements Agent {
   private async preStep(target: InboxTarget, position: { turn: number; step: number }): Promise<PreparedStep> {
     /* v8 ignore next -- private callers establish the running phase before proposing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
-    const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
-    const assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal))
-    signal.throwIfAborted()
-    const sections = renderContextSections(assembly)
-    const context = this.runtimeContext.project(joinContextSections(sections), sections)
-    const decision = await this.dispatch.waterfall(
-      'agent/pre-step', { messages: claimed, ...position, signal },
-      (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
-        kind: 'enter',
-        messages: context === undefined ? claimed : [...claimed, context],
-      }),
-    )
+    const phase = this.phase
+    const signal = phase.abort.signal
+    let claimed: UserMessage[]
+    let claimedTurn: UserMessage | undefined
+    if (this.leftoverQueueLeadId === undefined) {
+      claimedTurn = target === 'next-turn' ? this.inbox.nextTurn[0] : undefined
+      claimed = this.inbox.claim(target, position.turn)
+    } else {
+      const leadId = this.leftoverQueueLeadId
+      claimedTurn = this.inbox.nextTurn.find(message => message.id === leadId)
+      claimed = this.inbox.claim(target, position.turn, leadId)
+      this.leftoverQueueLeadId = undefined
+      if (claimed.length === 0) {
+        claimedTurn = target === 'next-turn' ? this.inbox.nextTurn[0] : undefined
+        claimed = this.inbox.claim(target, position.turn)
+      }
+    }
+    const restoreClaimed = (): void => {
+      const canRestore = (): boolean => phase.abortKeepInbox && phase.inboxPreserved
+      if (!canRestore()) return
+      const retained = claimed.filter(message => message.id !== claimedTurn?.id)
+      for (const message of retained.toReversed()) {
+        if (!canRestore()) return
+        if (this.inbox.nextTurn.some(candidate => candidate.id === message.id)) {
+          this.inbox.remove(message.id)
+        }
+        if (!canRestore()) return
+        if (!this.inbox.nextStep.some(candidate => candidate.id === message.id)) {
+          this.inbox.prepend('next-step', message)
+        }
+      }
+    }
+    let assembly: PromptAssembly
+    let decision: PreStepDecision
+    try {
+      assembly = await this.loopCtx.systemPrompt.assemble(assembleContextFor(this, signal))
+      signal.throwIfAborted()
+      const sections = renderContextSections(assembly)
+      const context = this.runtimeContext.project(joinContextSections(sections), sections)
+      decision = await this.dispatch.waterfall(
+        'agent/pre-step', {
+          messages: claimed,
+          ...position,
+          signal,
+          get inboxPreserved(): boolean {
+            return phase.abortKeepInbox && phase.inboxPreserved
+          },
+        },
+        (): Promise<PreStepDecision> => Promise.resolve<PreStepDecision>({
+          kind: 'enter',
+          messages: context === undefined ? claimed : [...claimed, context],
+        }),
+      )
+    } catch (error: unknown) {
+      try {
+        this.loopCtx.agents.finalizeStepDecision({
+          agent: this,
+          messages: claimed,
+          decision: { kind: 'reject' },
+          ...position,
+          signal,
+          get inboxPreserved(): boolean {
+            return phase.abortKeepInbox && phase.inboxPreserved
+          },
+          failure: { error },
+        })
+      } catch (finalizerError: unknown) {
+        this.loopCtx.logger.warn(`agent "${this.id}": step finalizer failed after pre-step error: ${String(finalizerError)}`)
+      }
+      try {
+        restoreClaimed()
+      } catch (restoreError: unknown) {
+        this.loopCtx.logger.warn(`agent "${this.id}": could not restore claimed input after pre-step error: ${String(restoreError)}`)
+      }
+      throw error
+    }
+    try {
+      decision = this.loopCtx.agents.finalizeStepDecision({
+        agent: this,
+        messages: claimed,
+        decision,
+        ...position,
+        signal,
+        get inboxPreserved(): boolean {
+          return phase.abortKeepInbox && phase.inboxPreserved
+        },
+      })
+    } catch (error: unknown) {
+      try {
+        restoreClaimed()
+      } catch (restoreError: unknown) {
+        this.loopCtx.logger.warn(`agent "${this.id}": could not restore claimed input after finalizer error: ${String(restoreError)}`)
+      }
+      throw error
+    }
+    restoreClaimed()
     signal.throwIfAborted()
     if (decision.kind === 'reject') return decision
     return { ...decision, assembly }
@@ -431,6 +652,9 @@ export class ReactLoopAgent implements Agent {
     }
     if (!this.inbox.hasPending) return false
     phase.abort = new AbortController()
+    phase.cancelStarted = false
+    phase.abortKeepInbox = false
+    phase.inboxPreserved = false
     // A fresh controller makes a latch set on the old one stale: the live driver claims the queue itself.
     phase.wakeRequested = false
     phase.step = 0

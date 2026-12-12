@@ -90,6 +90,7 @@ function agentForCwd(cwd: string): Agent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
@@ -111,6 +112,7 @@ function sessionAgent(session: Session, id = 'tool-skill-agent'): Agent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
@@ -129,7 +131,7 @@ async function fireStep(ctx: Context, agent: Agent, turn: number, step: number):
   const signal = new AbortController().signal
   const decision = await agentEvents(ctx, agent).waterfall(
     'agent/pre-step',
-    { messages: [], turn, step, signal },
+    { messages: [], turn, step, signal, inboxPreserved: false },
     () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
   )
   if (decision.kind === 'enter') {
@@ -147,7 +149,7 @@ async function proposeStep(
   const signal = new AbortController().signal
   return await agentEvents(ctx, agent).waterfall(
     'agent/pre-step',
-    { messages, turn: 1, step: 1, signal },
+    { messages, turn: 1, step: 1, signal, inboxPreserved: false },
     () => Promise.resolve({ kind: 'enter' as const, messages }),
   )
 }
@@ -179,7 +181,7 @@ async function composePrefix(ctx: Context, cwd: string, signal = new AbortContro
 async function composePrefixForAgent(ctx: Context, agent: Agent, signal = new AbortController().signal): Promise<Message[]> {
   const decision = await agentEvents(ctx, agent).waterfall(
     'agent/pre-step',
-    { messages: [], turn: 1, step: 1, signal },
+    { messages: [], turn: 1, step: 1, signal, inboxPreserved: false },
     () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
   )
   if (decision.kind === 'enter') {
@@ -1127,7 +1129,7 @@ describe('user-explicit invocation injection', () => {
     const signal = new AbortController().signal
     const decision = await agentEvents(ctx, agent).waterfall(
       'agent/pre-step',
-      { messages: [gesture('/hidden-demo blocked step')], turn: 1, step: 1, signal },
+      { messages: [gesture('/hidden-demo blocked step')], turn: 1, step: 1, signal, inboxPreserved: false },
       () => Promise.resolve({ kind: 'reject' as const }),
     )
     expect(decision).toEqual({ kind: 'reject' })

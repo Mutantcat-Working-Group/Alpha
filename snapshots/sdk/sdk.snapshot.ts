@@ -11,6 +11,7 @@
 
 import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -61,6 +62,7 @@ import {
   type RunResult,
   type SdkPromptContentBlock,
 } from '@mutantcat/dsh-sdk-client'
+import { resolvePwshPath } from '@mutantcat/dsh-pwsh-local'
 import { SESSION_FORMAT_VERSION } from '@mutantcat/dsh-session'
 
 const corpusRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -202,6 +204,11 @@ const scenarioByKey = new Map(corpus.map(scenario => [scenario.key, scenario]))
 const sdkScenarios = corpus
   .filter(scenario => scenario.manifest.profile === 'sdk')
   .sort((left, right) => left.name.localeCompare(right.name))
+const hasPwsh = spawnSync(
+  resolvePwshPath(),
+  ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$true'],
+  { encoding: 'utf8' },
+).status === 0
 const compositionOwners = new Map<string, CorpusScenario>()
 const headerPins = new Map<string, CorpusScenario>()
 for (const scenario of corpus) {
@@ -344,9 +351,20 @@ async function fixtureFiles(scenario: CorpusScenario): Promise<string[]> {
 async function hydrateReplayFixtures(scenario: CorpusScenario, cwd: string): Promise<string[]> {
   const root = join(cwd, '.replay-fixtures')
   await mkdir(root, { recursive: true })
+  const replaceCwd = (value: unknown): unknown => {
+    if (typeof value === 'string') return value.replaceAll('{{cwd}}', cwd)
+    if (Array.isArray(value)) return value.map(replaceCwd)
+    if (value !== null && typeof value === 'object') {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceCwd(item)]))
+    }
+    return value
+  }
   return Promise.all((await fixtureFiles(scenario)).map(async (source) => {
     const destination = join(root, basename(source))
-    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+    const content = await readFile(source, 'utf8')
+    const hydrated = content.split(/\r?\n/).map((line) =>
+      line === '' ? '' : JSON.stringify(replaceCwd(JSON.parse(line)))).join('\n')
+    await writeFile(destination, hydrated)
     return destination
   }))
 }
@@ -814,10 +832,11 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
   })
 
   for (const scenario of sdkScenarios) {
-    const scenarioTest = recording
+    const skipped = scenario.manifest.platform === 'posix' && process.platform === 'win32'
+      || scenario.manifest.platform === 'pwsh' && !hasPwsh
+      || recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
-      ? it.skip
-      : it
+    const scenarioTest = skipped ? it.skip : it
     scenarioTest(`${mode}s ${scenario.name} through dsh --profile sdk`, async () => {
       const scenarioDir = scenario.dir
       const retained = scenario.manifest.sessionFormat !== undefined

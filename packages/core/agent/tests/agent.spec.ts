@@ -10,7 +10,9 @@ import type {
   AgentFactory,
   AgentStatus,
   CreateAgentOptions,
+  PreStepDecision,
   ResumeAgentOptions,
+  StepDecisionFinalization,
 } from '@mutantcat/dsh-agent'
 
 function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
@@ -34,6 +36,7 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
     ...overrides,
@@ -42,6 +45,21 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
 }
 
 describe('AgentRegistry', () => {
+  function finalization(
+    agent: Agent,
+    decision: PreStepDecision = { kind: 'enter', messages: [] },
+  ): StepDecisionFinalization {
+    return {
+      agent,
+      messages: [],
+      decision,
+      turn: 1,
+      step: 1,
+      signal: new AbortController().signal,
+      inboxPreserved: false,
+    }
+  }
+
   it('contributes Agent lookup and scoped Context providers while Typert is live', async () => {
     const ctx = new Context()
     const agentFiber = ctx.plugin(AgentRegistry)
@@ -225,6 +243,162 @@ describe('AgentRegistry', () => {
     expect(order).toEqual(['first:true', 'after-detach:true', 'second:true', 'disposed'])
     expect(ctx.agents.get(agent.id)).toBeUndefined()
   })
+
+  it('runs step decision finalizers in registration order with the final decision', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-order')
+    const order: string[] = []
+    const payload = finalization(agent)
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer((received) => {
+      order.push('first')
+      expect(received).toEqual(payload)
+    })
+    const disposeSecond = ctx.agents.registerStepDecisionFinalizer(() => { order.push('second') })
+
+    expect(ctx.agents.finalizeStepDecision(payload)).toBe(payload.decision)
+    expect(order).toEqual(['first', 'second'])
+    disposeFirst()
+    disposeSecond()
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps finalizer inbox preservation live across the pass', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-live-inbox')
+    let preserved = false
+    const observed: boolean[] = []
+    const payload: StepDecisionFinalization = {
+      ...finalization(agent),
+      get inboxPreserved(): boolean {
+        return preserved
+      },
+    }
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(({ inboxPreserved }) => {
+      observed.push(inboxPreserved)
+      preserved = true
+    })
+    const disposeSecond = ctx.agents.registerStepDecisionFinalizer(({ inboxPreserved }) => {
+      observed.push(inboxPreserved)
+    })
+
+    ctx.agents.finalizeStepDecision(payload)
+    expect(observed).toEqual([false, true])
+    disposeFirst()
+    disposeSecond()
+    await ctx.fiber.dispose()
+  })
+
+  it('makes finalizer rejection sticky while later cleanup finalizers still run', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-rejection')
+    const observed: PreStepDecision[] = []
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(() => false)
+    const disposeSecond = ctx.agents.registerStepDecisionFinalizer(({ decision }) => {
+      observed.push(decision)
+    })
+
+    expect(ctx.agents.finalizeStepDecision(finalization(agent))).toEqual({ kind: 'reject' })
+    expect(observed).toEqual([{ kind: 'reject' }])
+    disposeFirst()
+    disposeSecond()
+    await ctx.fiber.dispose()
+  })
+
+  it('disposes duplicate finalizer registrations independently', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-duplicate')
+    let calls = 0
+    const finalizer = (): void => { calls += 1 }
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(finalizer)
+    const disposeSecond = ctx.agents.registerStepDecisionFinalizer(finalizer)
+
+    disposeFirst()
+    ctx.agents.finalizeStepDecision(finalization(agent))
+    expect(calls).toBe(1)
+    disposeSecond()
+    ctx.agents.finalizeStepDecision(finalization(agent))
+    expect(calls).toBe(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('runs remaining finalizers after throws and rethrows the first error', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-throw')
+    const first = new Error('first finalizer failed')
+    const second = new Error('second finalizer failed')
+    const observed: PreStepDecision[] = []
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(() => { throw first })
+    const disposeSecond = ctx.agents.registerStepDecisionFinalizer(({ decision }) => {
+      observed.push(decision)
+      throw second
+    })
+    const disposeThird = ctx.agents.registerStepDecisionFinalizer(({ decision }) => {
+      observed.push(decision)
+    })
+
+    let caught: unknown
+    try {
+      ctx.agents.finalizeStepDecision(finalization(agent))
+    } catch (error: unknown) {
+      caught = error
+    }
+    expect(caught).toBe(first)
+    expect(observed).toEqual([{ kind: 'reject' }, { kind: 'reject' }])
+    disposeFirst()
+    disposeSecond()
+    disposeThird()
+    await ctx.fiber.dispose()
+  })
+
+  it('defers finalizers registered during a pass until the next pass', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-reentrant-registration')
+    const order: string[] = []
+    let disposeSecond: () => void = () => {}
+    let registered = false
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(() => {
+      order.push('first')
+      if (registered) return
+      registered = true
+      disposeSecond = ctx.agents.registerStepDecisionFinalizer(() => { order.push('second') })
+    })
+
+    const payload = finalization(agent)
+    ctx.agents.finalizeStepDecision(payload)
+    expect(order).toEqual(['first'])
+    ctx.agents.finalizeStepDecision(payload)
+    expect(order).toEqual(['first', 'first', 'second'])
+    disposeFirst()
+    disposeSecond()
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps a finalizer disposed during a pass in that pass snapshot', async () => {
+    const ctx = new Context()
+    await ctx.plugin(AgentRegistry)
+    const agent = stubAgent('finalizer-reentrant-disposal')
+    const order: string[] = []
+    let disposeSecond: () => void = () => {}
+    const disposeFirst = ctx.agents.registerStepDecisionFinalizer(() => {
+      order.push('first')
+      disposeSecond()
+    })
+    disposeSecond = ctx.agents.registerStepDecisionFinalizer(() => { order.push('second') })
+
+    const payload = finalization(agent)
+    ctx.agents.finalizeStepDecision(payload)
+    expect(order).toEqual(['first', 'second'])
+    ctx.agents.finalizeStepDecision(payload)
+    expect(order).toEqual(['first', 'second', 'first'])
+    disposeFirst()
+    await ctx.fiber.dispose()
+  })
 })
 
 describe('agentEvents()', () => {
@@ -275,6 +449,54 @@ describe('agentEvents()', () => {
     agentEvents(ctx, agent).emit('agent/status', payload)
 
     expect(heard).toEqual([agent])
+  })
+
+  it('preserves lazy payload accessors through subject injection', async () => {
+    const ctx = new Context()
+    const agent = stubAgent('lazy-event')
+    const signal = new AbortController().signal
+    let preserved = false
+    let reads = 0
+    const heard: boolean[] = []
+    ctx.on('agent/pre-step', (_payload, next) => {
+      preserved = true
+      return next()
+    })
+    ctx.on('agent/pre-step', ({ inboxPreserved }, next) => {
+      reads++
+      heard.push(inboxPreserved)
+      return next()
+    })
+
+    await agentEvents(ctx, agent).waterfall('agent/pre-step', {
+      messages: [],
+      turn: 1,
+      step: 1,
+      signal,
+      get inboxPreserved(): boolean {
+        reads++
+        return preserved
+      },
+    }, () => Promise.resolve({ kind: 'enter', messages: [] }))
+
+    expect(reads).toBe(2)
+    expect(heard).toEqual([true])
+  })
+
+  it('copies only own enumerable payload properties', () => {
+    const ctx = new Context()
+    const agent = stubAgent('enumerable-event')
+    const heard: PropertyKey[][] = []
+    ctx.on('agent/status', (payload) => {
+      heard.push(Reflect.ownKeys(payload))
+    })
+    const payload = { status: 'running' as const }
+    Object.defineProperty(payload, 'hidden', { value: true })
+    Object.setPrototypeOf(payload, { inherited: true })
+
+    agentEvents(ctx, agent).emit('agent/status', payload)
+
+    expect(heard).toEqual([['status', 'agent']])
   })
 })
 

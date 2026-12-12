@@ -42,12 +42,14 @@ interface StepHeaders {
 }
 
 function headerFor(
-  request: AssistantRequest,
+  turn: number,
+  step: number,
+  referenceSeq: number,
   headersByStep: ReadonlyMap<string, StepHeaders>,
   previous: TrajectoryRequestHeaderState | undefined,
 ): StepHeaders | undefined {
-  return headersByStep.get(stepKey(request.turn, request.step))
-    ?? (previous !== undefined && previous.seq < request.startSeq
+  return headersByStep.get(stepKey(turn, step))
+    ?? (previous !== undefined && previous.seq < referenceSeq
       ? {
         latest: previous,
         ...(previous.change === undefined ? {} : { change: previous.change }),
@@ -236,9 +238,16 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
         continue
       }
       if (data.kind === 'assistant') {
-        const header = data.request === undefined
+        const referenceSeq = data.request?.startSeq ?? data.node?.seq
+        const header = referenceSeq === undefined
           ? undefined
-          : headerFor(data.request, headersByStep, previousHeader)
+          : headerFor(
+            data.request?.turn ?? data.node?.turn ?? 0,
+            data.request?.step ?? data.node?.step ?? 0,
+            referenceSeq,
+            headersByStep,
+            previousHeader,
+          )
         if (data.node !== undefined) finalized.push(withRequestConfig(data.node, header?.latest.prompt))
         if (data.partial !== null) partial = data.partial
         if (data.request !== undefined) {

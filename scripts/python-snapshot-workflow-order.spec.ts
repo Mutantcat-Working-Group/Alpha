@@ -43,7 +43,7 @@ async function harness() {
     runId: WorkflowRunId('run'), seq: 1, label: 'workflow-child', childId,
   })
   const step = (overrides = {}) => agentEvents(ctx, agent).waterfall('agent/pre-step', {
-    turn: 1, step: 1, messages, signal: controller.signal, ...overrides,
+    turn: 1, step: 1, messages, signal: controller.signal, inboxPreserved: false, ...overrides,
   }, next)
   return { ctx, fiber, parent, other, session, agent, controller, decision, next, start, step }
 }

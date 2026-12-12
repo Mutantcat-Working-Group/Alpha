@@ -300,6 +300,7 @@ describe('SubagentModelSelectionConfig', () => {
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
+      inboxPreserved: false,
     }
     await expect(ctx.waterfall(ctx as never, 'agent/pre-step', payload, next))
       .resolves.toEqual({ kind: 'enter', messages: [] })
@@ -454,6 +455,7 @@ describe('SubagentModelSelectionConfig', () => {
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
+      inboxPreserved: false,
     }
     await expect(ctx.waterfall(ctx as never, 'agent/pre-step', payload, next)).resolves.toEqual({
       kind: 'enter', messages: [],

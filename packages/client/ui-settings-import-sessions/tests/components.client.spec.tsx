@@ -62,7 +62,7 @@ async function chooseSession(label = en.sessionNamed.replace('{id}', 'one')): Pr
   fireEvent.change(picker, { target: { value: option.value } })
   const selected = JSON.parse(option.value) as [string, string | null]
   return {
-    sourcePath: selected[0]!,
+    sourcePath: selected[0],
     ...selected[1] === null ? {} : { sourceSessionId: selected[1] },
   }
 }

@@ -301,6 +301,188 @@ describe('deriveTrajectoryLayout', () => {
     ])
   })
 
+  it.each(['user', 'context'] as const)(
+    'places a %s input in its explicitly resolved step',
+    (kind) => {
+      const nodes = [
+        {
+          kind, seq: 3, time: 3_000,
+          content: [{ type: 'text', text: `${kind} input` }], source: null,
+        },
+        {
+          kind: 'assistant', seq: 4, time: 4_000, turn: 1, step: 2,
+          blocks: [{ kind: 'text', text: 'second step' }],
+        },
+      ] as unknown as LegacyConversationSlice['nodes']
+      const data = EMPTY_LOCATION_DATA
+      const step = {
+        turn: 1, step: 2, start: undefined, end: undefined, status: 'open' as const, data,
+      }
+      const turn = {
+        turn: 1, start: undefined, end: undefined, status: 'open' as const, steps: [step], data,
+      }
+      const eventLocations = new Map<number, ConversationLocation>([[
+        3,
+        { kind: 'step', turn, step },
+      ]])
+
+      const turns = deriveTrajectoryLayout({
+        nodes,
+        eventLocations,
+        partial: null,
+        runningCalls: [],
+      })
+
+      expect(turns[0]?.groups.map(group => group.title)).toEqual(['Step 2'])
+      expect(turns[0]?.groups[0]?.cells).toMatchObject([
+        { kind, previewMarkdown: `${kind} input`, sourceSeq: 3 },
+        { kind: 'message', previewMarkdown: 'second step', sourceSeq: 4 },
+      ])
+    },
+  )
+
+  it.each([
+    ['logged inside the requesting turn', 12],
+    ['logged before the earlier turns', 1],
+  ])('keeps earlier turns before the turn that issues the first request: initial prompt %s', (_label, promptSeq) => {
+    const nodes = [
+      { kind: 'user', seq: 3, time: 1_000, content: [{ type: 'text', text: 'imported question' }], source: null },
+      {
+        kind: 'assistant', seq: 4, time: 2_000, turn: 1, step: 1,
+        blocks: [{ kind: 'text', text: 'imported answer' }],
+      },
+      { kind: 'user', seq: 9, time: 5_000, content: [{ type: 'text', text: 'follow-up' }], source: null },
+      { kind: 'context', seq: 10, time: 5_100, content: [{ type: 'text', text: 'environment' }], source: null },
+      {
+        kind: 'assistant', seq: 13, time: 6_000, turn: 2, step: 1,
+        blocks: [{ kind: 'text', text: 'continued' }],
+      },
+    ] as unknown as LegacyConversationSlice['nodes']
+
+    const turns = deriveTrajectoryLayout({
+      nodes,
+      partial: null,
+      runningCalls: [],
+      requests: [{
+        purpose: 'assistant', turn: 2, step: 1, startSeq: 11, startedAt: 5_200, completedAt: 6_000,
+        status: 'complete',
+        prompt: { config: { provider: 'test', model: 'test' }, system: 'Be helpful.', tools: [] },
+        promptChange: { seq: promptSeq, time: 5_300, kind: 'initial' },
+      }],
+    })
+
+    expect(turns.map(turn => turn.turn)).toEqual([1, 2])
+    expect(turns.map(turn => turn.groups.flatMap(group =>
+      group.cells.map(cell => [cell.index, cell.kind, cell.previewMarkdown ?? cell.text])))).toEqual([
+      [[1, 'user', 'imported question'], [2, 'message', 'imported answer']],
+      [
+        [3, 'system', 'Initial System Prompt'],
+        [4, 'user', 'follow-up'],
+        [5, 'context', 'environment'],
+        [6, 'message', 'continued'],
+      ],
+    ])
+  })
+
+  it('keeps a turn that ended before its first request ahead of the turn that issues it', () => {
+    const nodes = [
+      { kind: 'user', seq: 2, time: 1_000, content: [{ type: 'text', text: 'failed before a request' }], source: null },
+      { kind: 'user', seq: 6, time: 5_000, content: [{ type: 'text', text: 'retry' }], source: null },
+      {
+        kind: 'assistant', seq: 9, time: 6_000, turn: 2, step: 1,
+        blocks: [{ kind: 'text', text: 'answered' }],
+      },
+    ] as unknown as LegacyConversationSlice['nodes']
+    const data = EMPTY_LOCATION_DATA
+    const eventLocations = new Map<number, ConversationLocation>([[2, {
+      kind: 'turn',
+      turn: { turn: 1, start: undefined, end: undefined, status: 'closed', steps: [], data },
+    }]])
+
+    const turns = deriveTrajectoryLayout({
+      nodes,
+      eventLocations,
+      partial: null,
+      runningCalls: [],
+      requests: [{
+        purpose: 'assistant', turn: 2, step: 1, startSeq: 7, startedAt: 5_200, completedAt: 6_000,
+        status: 'complete',
+        prompt: { config: { provider: 'test', model: 'test' }, system: 'Be helpful.', tools: [] },
+        promptChange: { seq: 8, time: 5_300, kind: 'initial' },
+      }],
+    })
+
+    expect(turns.map(turn => [
+      turn.turn,
+      turn.groups.flatMap(group => group.cells.map(cell => [cell.index, cell.kind])),
+    ])).toEqual([
+      [1, [[1, 'user']]],
+      [2, [[2, 'system'], [3, 'user'], [4, 'message']]],
+    ])
+  })
+
+  it('keeps a standalone initial prompt in its recorded turn when earlier turns are visible', () => {
+    const nodes = [
+      { kind: 'user', seq: 3, time: 1_000, content: [{ type: 'text', text: 'imported question' }], source: null },
+      {
+        kind: 'assistant', seq: 4, time: 2_000, turn: 1, step: 1,
+        blocks: [{ kind: 'text', text: 'imported answer' }],
+      },
+      { kind: 'user', seq: 9, time: 5_000, content: [{ type: 'text', text: 'follow-up' }], source: null },
+      {
+        kind: 'assistant', seq: 13, time: 6_000, turn: 2, step: 1,
+        blocks: [{ kind: 'text', text: 'continued' }],
+      },
+    ] as unknown as LegacyConversationSlice['nodes']
+
+    const turns = deriveTrajectoryLayout({
+      nodes,
+      partial: null,
+      runningCalls: [],
+      systemPrompts: [{
+        seq: 1, time: 500, turn: 2, step: 1, text: 'Turn 2 instructions', update: false,
+      }],
+    })
+
+    expect(turns.map(turn => turn.turn)).toEqual([1, 2])
+    expect(turns[0]?.groups.flatMap(group => group.cells.map(cell => cell.kind)))
+      .toEqual(['user', 'message'])
+    expect(turns[1]?.groups.flatMap(group => group.cells.map(cell => cell.kind)))
+      .toEqual(['system', 'user', 'message'])
+    expect(turns[1]?.groups.flatMap(group => group.cells)[0])
+      .toMatchObject({ sourceSeq: 1, systemPromptDetail: 'Turn 2 instructions' })
+  })
+
+  it('keeps a standalone prompt update in its recorded turn instead of the next partial turn', () => {
+    const nodes = [
+      {
+        kind: 'assistant', seq: 4, time: 2_000, turn: 2, step: 1,
+        blocks: [{ kind: 'text', text: 'before update' }],
+      },
+    ] as unknown as LegacyConversationSlice['nodes']
+
+    const turns = deriveTrajectoryLayout({
+      nodes,
+      partial: {
+        turn: 3,
+        step: 1,
+        blocks: [{ kind: 'text' as const, text: 'next turn' }],
+      },
+      runningCalls: [],
+      systemPrompts: [{
+        seq: 8, time: 3_000, turn: 2, step: 2, text: 'Updated instructions', update: true,
+      }],
+    })
+
+    expect(turns.map(turn => turn.turn)).toEqual([2, 3])
+    expect(turns[0]?.groups.flatMap(group => group.cells)).toMatchObject([
+      { kind: 'message', previewMarkdown: 'before update' },
+      { kind: 'system', sourceSeq: 8, systemPromptDetail: 'Updated instructions' },
+    ])
+    expect(turns[1]?.groups.flatMap(group => group.cells).map(cell => cell.kind))
+      .toEqual(['message'])
+  })
+
   it('keeps a running request boundary after steering input', () => {
     const nodes = [{
       kind: 'steering', messageId: 'steer-1', seq: 3, time: 3_000,

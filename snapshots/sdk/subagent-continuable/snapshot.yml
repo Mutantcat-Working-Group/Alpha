@@ -2,6 +2,7 @@ version: 1
 scenario: subagent-continuable
 profile: sdk
 composition: subagent-durability-failure
+platform: posix
 recording: authored
 header:
   class: subagent-durability-failure

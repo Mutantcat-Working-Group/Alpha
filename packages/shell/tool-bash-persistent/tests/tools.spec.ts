@@ -52,6 +52,7 @@ async function agent(ctx: Context, cwd: string | undefined): Promise<Agent> {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }

@@ -89,12 +89,15 @@ describe('application context menu', () => {
 
   it('does not delete when copying a cut selection fails', async () => {
     writeText.mockRejectedValue(new Error('denied'))
+    exec.mockReturnValue(false)
     render(<>{menu()}<textarea defaultValue="draft" /></>)
     const input = screen.getByRole<HTMLTextAreaElement>('textbox')
     input.setSelectionRange(0, 5)
     open(input)
     await choose('context.cut')
-    expect(exec).not.toHaveBeenCalled()
+    expect(exec).toHaveBeenCalledExactlyOnceWith('copy')
+    expect(exec).not.toHaveBeenCalledWith('delete', false, undefined)
+    expect(input.value).toBe('draft')
     expect(screen.getByRole('alert').textContent).toBe('context.failed')
   })
 

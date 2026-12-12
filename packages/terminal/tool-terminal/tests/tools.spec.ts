@@ -27,6 +27,7 @@ async function fakeAgent(ctx: Context, rawId: string): Promise<Agent> {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: job => job(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }

@@ -13,7 +13,13 @@ import { scopeTarget } from '@mutantcat/dsh-scope'
 import type { Scoped } from '@mutantcat/dsh-scope'
 import type { SessionEvent, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
 import type { Agent } from './types.ts'
-import type { AgentOptions, SessionStartSource } from './runtime-types.ts'
+import type {
+  AgentOptions,
+  PreStepDecision,
+  SessionStartSource,
+  StepDecisionFinalization,
+  StepDecisionFinalizer,
+} from './runtime-types.ts'
 
 export * from './runtime-types.ts'
 export * from './types.ts'
@@ -229,6 +235,11 @@ interface FactorySlot {
   readonly target: AgentFactory
 }
 
+/** One effect-owned finalizer registration; duplicate callbacks remain independently disposable. */
+interface StepDecisionFinalizerEntry {
+  readonly finalizer: StepDecisionFinalizer
+}
+
 /**
  * Agent service (`ctx.agents`): tracks live agents and carries the initiating
  * Agent through one process-local asynchronous driver chain. Agent *creation*
@@ -244,6 +255,7 @@ interface FactorySlot {
 export class AgentRegistry extends Service {
   private store = new Map<SessionId, AgentEntry>()
   private factory: FactorySlot | undefined
+  private readonly stepDecisionFinalizers = new Set<StepDecisionFinalizerEntry>()
   private readonly initiators = new AsyncLocalStorage<Agent | undefined>()
   private readonly initiatorRuns = new AsyncLocalStorage<InitiatorRun>()
   private initiatorState: 'active' | 'closing' | 'disposed' = 'active'
@@ -367,6 +379,60 @@ export class AgentRegistry extends Service {
     // registration under that effect.
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
     return dispose
+  }
+
+  /**
+   * Register a synchronous validator for the final `agent/pre-step` decision.
+   * Finalizers run in registration order after the complete waterfall returns.
+   * Returning `false` rejects the step and every later finalizer observes that
+   * rejection. A thrown finalizer also rejects the step; remaining finalizers
+   * still run before the first thrown error is rethrown. Registration is owned
+   * by the calling Cordis effect. Each pass snapshots its participants, so a
+   * finalizer disposed by an earlier finalizer still runs in that pass.
+   * @param finalizer - validator invoked with the final claimed input and decision.
+   * @returns the effect disposer for this exact registration.
+   */
+  registerStepDecisionFinalizer(finalizer: StepDecisionFinalizer): () => void {
+    const entry: StepDecisionFinalizerEntry = { finalizer }
+    const dispose = this.ctx.effect(() => {
+      this.stepDecisionFinalizers.add(entry)
+      return () => { this.stepDecisionFinalizers.delete(entry) }
+    }, 'agents.registerStepDecisionFinalizer()')
+    // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; direct return preserves disposer identity
+    return dispose
+  }
+
+  /**
+   * Run every registered finalizer against one completed pre-step waterfall.
+   * @param payload - final claimed input, decision, cancellation, and optional failure facts.
+   * @returns the accepted decision, or a rejection after any finalizer rejects or throws.
+   * @throws the first finalizer error after all remaining finalizers have observed rejection.
+   */
+  finalizeStepDecision(payload: StepDecisionFinalization): PreStepDecision {
+    let decision = payload.failure === undefined ? payload.decision : { kind: 'reject' as const }
+    const errors: unknown[] = []
+    for (const { finalizer } of [...this.stepDecisionFinalizers]) {
+      try {
+        const finalization: StepDecisionFinalization = {
+          agent: payload.agent,
+          messages: payload.messages,
+          decision,
+          turn: payload.turn,
+          step: payload.step,
+          signal: payload.signal,
+          get inboxPreserved(): boolean {
+            return payload.inboxPreserved
+          },
+          ...payload.failure === undefined ? {} : { failure: payload.failure },
+        }
+        if (finalizer(finalization) === false) decision = { kind: 'reject' }
+      } catch (error: unknown) {
+        errors.push(error)
+        decision = { kind: 'reject' }
+      }
+    }
+    if (errors.length > 0) throw errors[0]
+    return decision
   }
 
   /** Return the active creation factory. */

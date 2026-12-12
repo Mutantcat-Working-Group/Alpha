@@ -6,7 +6,7 @@ import type { GenerateOptions } from '@mutantcat/dsh-llm'
 import SessionStore, { SessionId, TurnEndReason } from '@mutantcat/dsh-session'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture } from '@mutantcat/dsh-tools'
-import AgentRegistry, { type Agent, type AssistantStreamFrame } from '@mutantcat/dsh-agent'
+import AgentRegistry, { AgentBusyError, type Agent, type AssistantStreamFrame } from '@mutantcat/dsh-agent'
 
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
@@ -340,7 +340,7 @@ describe('agent loop', () => {
     })
     await started.promise
 
-    expect(() => agent.runMaintenance(async () => {})).toThrow('already has active work')
+    expect(() => agent.runMaintenance(async () => {})).toThrow(AgentBusyError)
 
     finish.resolve(undefined)
     await active
@@ -391,7 +391,7 @@ describe('agent loop', () => {
     })
     await started.promise
 
-    expect(() => agent.runMaintenance(async () => {})).toThrow(/already has active work/)
+    expect(() => agent.runMaintenance(async () => {})).toThrow(AgentBusyError)
 
     finish.resolve(undefined)
     await maintenance
@@ -931,7 +931,7 @@ describe('agent loop', () => {
   })
 
   it('stops after a throwing pre-step listener and retains later steering until a wakeup', async () => {
-    const adapter = new MockAdapter([textResponse('recovered')])
+    const adapter = new MockAdapter([textResponse('resume reply'), textResponse('steering reply')])
     const ctx = await harness(adapter)
     const agent = await ctx.agentLoop.create(SessionId('failed-steering'), { provider: 'mock', model: 'mock' })
     let fail = true
@@ -953,9 +953,11 @@ describe('agent loop', () => {
     send(agent, 'resume')
     await waitForIdle(ctx, agent)
 
-    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(2)
     expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/start')).toHaveLength(2)
-    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('pending steering')
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('resume')
+    expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('pending steering')
+    expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('pending steering')
   })
 
   it('inject() while idle durably stages context without opening a turn', async () => {

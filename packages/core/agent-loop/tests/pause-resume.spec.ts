@@ -7,14 +7,14 @@
  * @module dsh-agent-loop/tests/pause-resume
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createUserMessage } from '@mutantcat/dsh-llm'
 import { Context } from '@mutantcat/cordis'
 import LlmRuntime from '@mutantcat/dsh-llm'
 import SessionStore, { SessionId } from '@mutantcat/dsh-session'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime from '@mutantcat/dsh-tools'
-import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
+import AgentRegistry, { AgentBusyError, type Agent } from '@mutantcat/dsh-agent'
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
@@ -145,6 +145,273 @@ describe('Agent.pause() / resume()', () => {
 
     const userMessages = agent.session.snapshotEvents().filter(event => event.type === 'user/message')
     expect(userMessages).toHaveLength(2)
+  })
+
+  it('runs only the first follow-up submitted while paused ahead of older queued turns', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('new reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+      textResponse('later reply'),
+    ])
+    const ctx = await harness(adapter)
+    const partial = Promise.withResolvers<undefined>()
+    ctx.on('agent/assistant-stream', ({ frame }) => {
+      if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') partial.resolve(undefined)
+    })
+    const agent = await ctx.agentLoop.create(SessionId('pause-priority'), { provider: 'mock', model: 'mock' })
+
+    try {
+      send(agent, 'first prompt')
+      await partial.promise
+      send(agent, 'old first')
+      send(agent, 'old second')
+
+      agent.pause()
+      send(agent, 'new')
+      send(agent, 'later')
+      expect(agent.inbox.nextTurn.map(message => JSON.stringify(message.content))).toEqual([
+        expect.stringContaining('new'),
+        expect.stringContaining('old first'),
+        expect.stringContaining('old second'),
+        expect.stringContaining('later'),
+      ])
+
+      agent.resume()
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['first prompt', 'new', 'old first', 'old second', 'later'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps priority available when the leading message cannot be appended', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('retry reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+    ])
+    const ctx = await harness(adapter)
+    const partial = Promise.withResolvers<undefined>()
+    ctx.on('agent/assistant-stream', ({ frame }) => {
+      if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') partial.resolve(undefined)
+    })
+    const agent = await ctx.agentLoop.create(SessionId('pause-priority-append-failure'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+
+    try {
+      send(agent, 'first prompt')
+      await partial.promise
+      send(agent, 'old first')
+      send(agent, 'old second')
+      agent.pause()
+
+      vi.spyOn(agent.session, 'append').mockImplementationOnce(() => {
+        throw new Error('append unavailable')
+      })
+      expect(() => { send(agent, 'failed priority') }).toThrow('append unavailable')
+      send(agent, 'retry')
+
+      expect(agent.inbox.nextTurn.flatMap(message =>
+        message.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['retry', 'old first', 'old second'])
+
+      agent.resume()
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['first prompt', 'retry', 'old first', 'old second'])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('rejects a reentrant priority submit while the inbox clears without consuming priority', async () => {
+    const adapter = new MockAdapter(['hang'])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('pause-priority-clear-reentrant'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const off = ctx.on('agent/inbox/discarded', ({ agent: subject }) => {
+      if (subject !== agent) return
+      expect(() => { send(agent, 'rejected while clearing') }).toThrow(AgentBusyError)
+    })
+
+    try {
+      send(agent, 'active')
+      await awaitRequests(adapter, 1)
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'old' }],
+        source: { kind: 'user' },
+      }))
+      agent.pause()
+
+      agent.inbox.clear()
+
+      expect(agent.inbox.nextTurn).toEqual([])
+      expect(agent.inbox.nextStep).toEqual([])
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'old after clear' }],
+        source: { kind: 'user' },
+      }))
+      send(agent, 'retry')
+      expect(agent.inbox.nextTurn.flatMap(message =>
+        message.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['retry', 'old after clear'])
+    } finally {
+      off()
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps later steering FIFO after the first paused steer leads older work', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('new first reply'),
+      textResponse('new second reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+    ])
+    const ctx = await harness(adapter)
+    const partial = Promise.withResolvers<undefined>()
+    ctx.on('agent/assistant-stream', ({ frame }) => {
+      if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') partial.resolve(undefined)
+    })
+    const agent = await ctx.agentLoop.create(SessionId('pause-steer-order'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+
+    try {
+      send(agent, 'first prompt')
+      await partial.promise
+      send(agent, 'old first')
+      send(agent, 'old second')
+      agent.pause()
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'new first' }], source: { kind: 'user' } }))
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'new second' }], source: { kind: 'user' } }))
+
+      expect(agent.inbox.nextStep.flatMap(message =>
+        message.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['new first', 'new second'])
+
+      agent.resume()
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['first prompt', 'new first', 'new second', 'old first', 'old second'])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps cancellation priority when resume races the aborted driver', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('new reply'),
+      textResponse('old reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('pause-cancel-resume-priority'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+
+    try {
+      send(agent, 'active')
+      await awaitRequests(adapter, 1)
+      send(agent, 'old')
+
+      agent.pause()
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      agent.resume()
+      send(agent, 'new')
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['active', 'new', 'old'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['new'], ['old']])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not grant priority to a follow-up reentered from the priority insert', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('resume reply'),
+      textResponse('new reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+      textResponse('reentrant reply'),
+      textResponse('later reply'),
+    ])
+    const ctx = await harness(adapter)
+    const partial = Promise.withResolvers<undefined>()
+    ctx.on('agent/assistant-stream', ({ frame }) => {
+      if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') partial.resolve(undefined)
+    })
+    const agent = await ctx.agentLoop.create(SessionId('pause-priority-reentrant'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const off = ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (!message.content.some(block => block.type === 'text' && block.text === 'new')) return
+      send(agent, 'reentrant')
+    })
+
+    try {
+      send(agent, 'first prompt')
+      await partial.promise
+      send(agent, 'old first')
+      send(agent, 'old second')
+
+      agent.pause()
+      send(agent, 'new')
+      send(agent, 'later')
+      expect(agent.inbox.nextTurn.flatMap(message =>
+        message.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['new', 'old first', 'old second', 'reentrant', 'later'])
+
+      agent.resume()
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['first prompt', 'new', 'old first', 'old second', 'reentrant', 'later'])
+    } finally {
+      off()
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('treats a second pause of a parked turn as a no-op', async () => {

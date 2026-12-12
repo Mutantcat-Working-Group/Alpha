@@ -21,6 +21,7 @@ async function fixture() {
       interruptModelStep: () => false,
       pause: () => {},
       resume: () => {},
+      wake: () => {},
       steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(undefined),

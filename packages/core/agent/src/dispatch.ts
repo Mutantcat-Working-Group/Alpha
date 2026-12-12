@@ -110,12 +110,19 @@ export function agentEvents(ctx: Context, agent: Agent, carrier: Scoped<Agent> =
   // list for the matching thisArg overload, but TypeScript cannot relate the
   // generic Tail<K> spread back to that overload's conditional parameter
   // tuple — hence one contained, shape-preserving cast per method.
-  const fused = <K extends AgentSubjectEvent>(payload: PayloadRest<K>): PayloadOf<K> =>
-    // The dispatcher owns the subject injection; callers pass PayloadRest, so
-    // the fused record is exactly the declared payload. The spread comes
-    // first, so a structurally acceptable payload that happens to carry an
-    // `agent` field can never override the injected subject.
-    ({ ...payload, agent } as PayloadOf<K>)
+  const fused = <K extends AgentSubjectEvent>(payload: PayloadRest<K>): PayloadOf<K> => {
+    // Copy descriptors one key at a time so accessors stay lazy without
+    // allocating a complete descriptor table. Only own enumerable properties
+    // participate, and the injected subject replaces any payload-provided one.
+    const result = {} as PayloadOf<K>
+    for (const key of Reflect.ownKeys(payload)) {
+      if (key === 'agent' || !Object.prototype.propertyIsEnumerable.call(payload, key)) continue
+      const descriptor = Object.getOwnPropertyDescriptor(payload, key)
+      if (descriptor) Object.defineProperty(result, key, descriptor)
+    }
+    Object.defineProperty(result, 'agent', { value: agent, enumerable: true, configurable: true, writable: true })
+    return result
+  }
   return {
     emit(name, payload) {
       // Cordis emit invokes callbacks through Array.map: one synchronous throw

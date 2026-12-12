@@ -307,10 +307,10 @@ describe('Trajectory conversation Definitions', () => {
         turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: '' },
       }, { time: 3_000 }),
       at(23, 'assistant/live-chunk', {
-        turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: ' ' },
+        turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'first' },
       }, { time: 3_000 }),
       at(24, 'assistant/live-chunk', {
-        turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: 'first' },
+        turn: 2, step: 1, chunk: { type: 'text-delta', index: 0, text: ' ' },
       }, { time: 2_998 }),
       at(25, 'assistant/live-chunk', {
         turn: 2, step: 1, chunk: { type: 'usage', usage: { inputTokens: 10, outputTokens: 3 } },
@@ -331,6 +331,7 @@ describe('Trajectory conversation Definitions', () => {
       }),
       at(30, 'assistant/message', {
         turn: 2, step: 1, message: assistantMessage('packed-final', 'done'),
+        usage: { inputTokens: 10, outputTokens: 3 },
       }),
       at(31, 'step/end', { turn: 2, step: 1 }),
     ]
@@ -340,21 +341,35 @@ describe('Trajectory conversation Definitions', () => {
     if (finalizedMessage?.type !== 'assistant/message') throw new Error('expected packed final message')
     expect(finalizedMessage.data.stream.length).toBeGreaterThan(0)
     const finalizedPacked = snapshot(assembler(finalizedInputs))
-    expect(finalizedPacked.eventNodes.find(node => node.kind === 'assistant')).toMatchObject({
+    const finalizedAssistants = finalizedPacked.eventNodes.filter(node => node.kind === 'assistant')
+    expect(finalizedAssistants).toHaveLength(1)
+    expect(finalizedAssistants[0]).toMatchObject({
       blocks: [{ kind: 'text', text: 'done' }],
-      timing: { firstTokenTime: 3_000 },
+      usage: { inputTokens: 10, outputTokens: 3 },
+      providerMetadata: { provider: 'test', model: 'test' },
+      timing: { firstTokenTime: 1_700_000_000_028, completedTime: 1_700_000_000_030 },
     })
     expect(finalizedPacked.requests).toMatchObject([{
       purpose: 'assistant',
+      error: 'temporary failure',
+      errorCode: 'TRANSPORT',
       retry: 1,
+      retryDelayMs: 25,
+      usage: { inputTokens: 10, outputTokens: 3 },
+      resultSeq: 30,
+      providerMetadata: { provider: 'test', model: 'test' },
     }])
 
     const windowed = assembler(finalizedInputs.slice(2), true)
-    const assistant = () => snapshot(windowed).eventNodes.find(node => node.kind === 'assistant')
-    expect(assistant()).toMatchObject({ timing: { stepStartTime: null, firstTokenTime: 3_000 } })
+    const assistants = () => snapshot(windowed).eventNodes.filter(node => node.kind === 'assistant')
+    expect(assistants()).toHaveLength(1)
+    expect(assistants()[0]).toMatchObject({
+      timing: { stepStartTime: null, firstTokenTime: 1_700_000_000_028 },
+    })
     windowed.prepend(finalizedInputs.slice(0, 2), false)
     windowed.flush()
-    expect(assistant()).toEqual(finalizedPacked.eventNodes.find(node => node.kind === 'assistant'))
+    expect(assistants()).toHaveLength(1)
+    expect(assistants()).toEqual(finalizedAssistants)
 
     const namedToolHistory = [
       at(40, 'turn/start', { turn: 3 }),
@@ -890,7 +905,11 @@ describe('Trajectory conversation Definitions', () => {
     const definition = DEFINITIONS.find(candidate => candidate.kind === 'trajectory-system-message')
     if (definition === undefined) throw new Error('trajectory-system-message Definition is not registered')
     const input = at(1, 'turn/start', { turn: 1 })
-    const invalidStart = { ...input, role: 'start' as const, location: { kind: 'session' as const } }
+    const invalidStart = {
+      ...input,
+      role: 'start' as const,
+      location: { kind: 'session' as const },
+    }
     const state = { seq: 1, time: 1, turn: 1, step: 1, text: 'system prompt', update: false }
 
     expect(definition.match(invalidStart.event)).toBeNull()

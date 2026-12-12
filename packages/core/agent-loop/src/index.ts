@@ -594,9 +594,21 @@ export class AgentLoop extends Service implements AgentFactory {
         if (machine === undefined) await machineReady.promise
         /* v8 ignore next -- setup failure untracks this disposer before resolving without a machine. */
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
-          await machine.whenIdle()
-          await machine.scope.dispose()
+          try {
+            machine.cancel({ kind: 'disposed' })
+          } catch (error: unknown) {
+            failures.push(error)
+          }
+          try {
+            await machine.whenIdle()
+          } catch (error: unknown) {
+            failures.push(error)
+          }
+          try {
+            await machine.scope.dispose()
+          } catch (error: unknown) {
+            failures.push(error)
+          }
         }
       } catch (error: unknown) {
         failures.push(error)
@@ -839,7 +851,11 @@ export class AgentLoop extends Service implements AgentFactory {
           return await initialize()
         } catch (error: unknown) {
           // Teardown owns inbox cleanup and may already have removed its projection.
-          prepared.agent.cancel({ kind: 'disposed' }, { keepInbox: true })
+          try {
+            prepared.agent.cancel({ kind: 'disposed' }, { keepInbox: true })
+          } catch (cleanupError: unknown) {
+            this.ctx.logger.warn(`agent "${prepared.agent.id}": initialization cleanup failed: ${errorChain(cleanupError)}`)
+          }
           throw error
         }
       })

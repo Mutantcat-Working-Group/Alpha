@@ -154,6 +154,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
       interruptModelStep: () => false,
       pause: () => {},
       resume: () => {},
+      wake: () => {},
       runMaintenance: () => Promise.reject(new Error('not used')),
       send: () => {},
       followup: (message: UserMessage) => {

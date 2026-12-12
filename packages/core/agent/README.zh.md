@@ -44,9 +44,9 @@ await handle.dispose()   // stops the loop, unregisters, removes the session, un
 
 ### 驱动 agent 的对话
 
-句柄的方法把带标识的 user 角色消息路由进 agent 的收件箱。`followup()` 排队一条普通的下一个轮次提示词并唤醒驱动器；`steer()` 提交下一步输入并唤醒它；`inject()` 添加面向模型的上下文但不唤醒驱动器，因此它落在下一个被接纳的步骤中。`cancel(cause)` 中止当前活动，并在未设置 `keepInbox` 时清除待处理工作；`whenIdle()` 会在整个 agent 达到完全停稳后完成。
+句柄的方法把带标识的 user 角色消息路由进 agent 的收件箱。底层 `send()` 在各自目标列表内按 FIFO 追加，并可选择唤醒驱动器。`followup()` 排队一条普通的下一个轮次提示词并唤醒它；`steer()` 提交下一步输入并唤醒它；`inject()` 使用不唤醒的 `send()`，因此其面向模型的上下文落在下一个被接纳的步骤中。`cancel(cause)` 中止当前活动，并在未设置 `keepInbox` 时清除待处理工作；`whenIdle()` 会在整个 agent 达到完全停稳后完成。
 
-当驱动器处于 idle、且有下一个轮次的工作在一次被终止的运行后残留时，随后发送的 `followup()` 会排到这些残留项之前：新提示词先执行，残留项保持彼此相对顺序，这样用户按下停止后新发的消息不会卡在它自己打断的队列后面。在活动或被暂停的轮次之后，输入仍然追加到队尾；`inbox.raise()` 仍是显式调整待处理工作顺序的手段。
+取消、失败或暂停后的第一条 `followup()` 或 `steer()` 会先于较早排队的步骤或轮次输入被领取：新消息先执行，残留项保持彼此相对顺序，因此用户按下停止后新发的消息不会卡在它自己打断的队列后面。恢复最后一个轮次以 aborted 或 error 结束的 Session 后也适用。之后的消息追加到队尾。在活动轮次之后，输入仍然追加到队尾；`inbox.raise()` 仍是显式调整待处理工作顺序的手段。
 
 ```text
 handle.agent.followup({
@@ -84,7 +84,7 @@ await handle.agent.whenIdle()
 
 ### 步骤准入
 
-`PreStepDecision` 要么是 `{ kind: 'reject' }`，要么是 `{ kind: 'enter', messages, startsRequestSeries? }`。enter 分支包含完整、带标识且冻结的消息批次。接纳不等于提交：组装与 `step/start` 之后，`agent/request` 和 `prepareCall()` 先解析路由，循环随后才提交系统提示词与用户批次。在任一异步阶段取消都不会提交这两者。`startsRequestSeries: true` 声明一个独立的模型消息序列；包装下游 enter 的监听器会保留该声明与批次，除非有意替换其中一项。领取会从 inbox 移除候选消息，领取后插入的消息则等待后续边界。
+`PreStepDecision` 要么是 `{ kind: 'reject' }`，要么是 `{ kind: 'enter', messages, startsRequestSeries? }`。enter 分支包含完整、带标识且冻结的消息批次。完整的 `agent/pre-step` waterfall 返回后，已注册的 finalizer 按注册顺序串行运行，读取最终的已领取输入与决策。返回 `false` 会拒绝步骤，之后的每个 finalizer 都会观察到该拒绝；finalizer 抛错也会拒绝步骤，其余 finalizer 仍会运行，最后重新抛出第一个错误。每轮处理会快照参与者，注册归调用方 Cordis effect 所有。接纳不等于提交：组装与 `step/start` 之后，`agent/request` 和 `prepareCall()` 先解析路由，循环随后才提交系统提示词与用户批次。在任一异步阶段取消都不会提交这两者。`startsRequestSeries: true` 声明一个独立的模型消息序列；包装下游 enter 的监听器会保留该声明与批次，除非有意替换其中一项。领取会从 inbox 移除候选消息，领取后插入的消息则等待后续边界。pre-step 失败后，只有获胜的取消使用了 `keepInbox` 且 `inboxPreserved` 仍为真时，才会恢复与开启轮次的消息一起领取的普通步骤输入；开启轮次的消息保持已消费。
 
 ### 持久 inbox
 

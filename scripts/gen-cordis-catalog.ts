@@ -363,6 +363,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionCancelRequest: 'session.md',
   SessionCancelValue: 'session.md',
   ApiSessionStatus: 'session.md',
+  StepDecisionFinalization: 'core.md',
+  StepDecisionFinalizer: 'core.md',
   SessionPauseRequest: 'session.md',
   SessionPauseValue: 'session.md',
   SessionResumeRequest: 'session.md',

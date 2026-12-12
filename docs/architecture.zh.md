@@ -94,6 +94,7 @@ turn/start
   claim next-step input plus one queued message
   assemble prompt sections + tool schemas; project runtime context
   -> agent/pre-step                   reject | enter(messages, startsRequestSeries?)
+     finalize the completed decision serially
      reject, or a first enter rewritten empty -> close the turn with no step
      step/start
      agent/request -> prepareCall (cancellation commits neither system nor users)
@@ -112,11 +113,11 @@ turn/end
 
 `turn/*`、`step/*`、`system/message`、`user/message`、`assistant/message`、`assistant/attempt` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/assistant-stream` 发布进程本地 start、瞬态 chunk 与 end frame。loop 会在 committed end frame 前把完整紧凑 stream 提交为一个 message 或仅日志 attempt；Web Session-follow adapter 是该 live event 唯一的远程消费方。`agent/pre-step`、`agent/request`、`llm/stream` 和三个 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
 
-输入通过同一个 inbox 到达驱动器；注入的上下文等待一条唤醒消息。AgentLoop 的持久 `inbox` 投影使待处理输入在没有活跃 Agent 时仍可读取。
+输入通过同一个 inbox 到达驱动器。底层 `send()` 在各自目标列表内按 FIFO 追加，`inject()` 使用该路径但不唤醒驱动器。取消、失败或暂停后的第一条 `followup()` 或 `steer()` 优先于较早排队的步骤或轮次输入；之后的消息追加到队尾。AgentLoop 的持久 `inbox` 投影使待处理输入在没有活跃 Agent 时仍可读取。
 
-`agent/pre-step` 决定接纳的输入。监听器可以改写或拒绝已领取消息；首次领取被拒绝或为空时，关闭不含步骤的持久轮次。enter 决策可设置 `startsRequestSeries`：循环记录新的 `request/header`（原因为 `series`，或在封装同时变化时为携带 `startsSeries: true` 的 `change`）。包装监听器通过 `{ ...decision, messages }` 保留该声明。组装与 `step/start` 之后，`agent/request` 和 `prepareCall()` 先解析实际路由，再提交系统提示词与已接纳用户消息；在任一异步阶段取消都不会提交这两者。提示词准入依据已准备调用的能力，而非先前的 `request/context`。每次尝试同步协调同一份已渲染组装结果、仅在首次尝试追加用户消息、按需记录 header/context、派生并冻结请求，再通过绑定调用发起流式请求。重试不重复组装或 `agent/pre-step`。附接后的 surface 替换和图片省略决定开启新请求序列，包括恢复后的首次 pre-step 中发生的替换；未变化的恢复延续序列。提示词仅通过 `system/message` 历史传递：空渲染文本清除所有生效的系统节点，首次接纳的步骤在用户消息之前预留系统头节点（不产生协议消息），归并方式取决于路由能力（[决策](../.agents/notes/implemented/architecture/2026-09-02-system-prompt-as-surface-node.zh.md)；[决策规则](../packages/core/agent-loop/README.zh.md#understand-the-implementation)）。`agent.interruptModelStep()` 只切断正在等待的提供方调用，并接纳该轮次的下一步。
+`agent/pre-step` 决定接纳的输入。监听器可以改写或拒绝已领取消息；首次领取被拒绝或为空时，关闭不含步骤的持久轮次。已注册的 finalizer 在接纳前串行运行；拒绝或抛错会阻止步骤，其余 finalizer 仍会运行，之后重新抛出第一个错误（[契约](../packages/core/agent-loop/README.zh.md#understand-the-implementation)）。enter 决策可设置 `startsRequestSeries`，包装监听器通过 `{ ...decision, messages }` 保留该声明。组装与 `step/start` 之后，`agent/request` 和 `prepareCall()` 先解析实际路由，再提交系统与用户消息；在任一异步阶段取消都不会提交这两者。提示词准入依据已准备调用的能力，而非先前的 `request/context`。每次尝试协调同一份已渲染组装结果、仅在首次尝试追加用户消息、派生并冻结请求，再发起流式请求；重试不重复组装或 `agent/pre-step`。surface 替换和图片省略决定会开启新请求序列，包括恢复后的首次 pre-step 中发生的替换；未变化的恢复延续序列。包 README 拥有提示词归并与请求构造规则。`agent.interruptModelStep()` 只切断正在等待的提供方调用，并接纳该轮次的下一步。`agent.pause()` 将轮次停在步骤之间并置为 `paused`；`agent.resume()` 从日志重新组装下一步。
 
-请求不可变，取消仍然实时生效。取消后的第一条新消息优先于保留的排队轮次，包括取消清理期间。只有已完整冻结的对象身份才能复用冻结证明；[agent-loop](../packages/core/agent-loop/README.zh.md)拥有请求构造规则。
+请求不可变，取消仍然实时生效。优先输入只有对已完整冻结的对象身份才能复用冻结证明；[agent-loop](../packages/core/agent-loop/README.zh.md)拥有请求构造规则。
 
 详情见[时序图](agent-lifecycle.zh.md)、[工具流水线](tool-execution-pipeline.zh.md)和[取消与错误恢复](subsystems/core.zh.md#the-agent-handle)。
 

@@ -289,6 +289,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer that clears the factory slot. The exact Cordis effect disposer (single-shot): composite (generator) effects may yield it directly — exact identity nests the teardown in order.',
       },
       {
+        signature: 'registerStepDecisionFinalizer(finalizer: StepDecisionFinalizer): () => void',
+        description: 'Register a synchronous validator for the final `agent/pre-step` decision. Finalizers run in registration order after the complete waterfall returns. Returning `false` rejects the step and every later finalizer observes that rejection. A thrown finalizer also rejects the step; remaining finalizers still run before the first thrown error is rethrown. Registration is owned by the calling Cordis effect. Each pass snapshots its participants, so a finalizer disposed by an earlier finalizer still runs in that pass.',
+        parameters: [{ name: 'finalizer', description: 'validator invoked with the final claimed input and decision.' }],
+        returns: 'the effect disposer for this exact registration.',
+      },
+      {
+        signature: 'finalizeStepDecision(payload: StepDecisionFinalization): PreStepDecision',
+        description: 'Run every registered finalizer against one completed pre-step waterfall.',
+        parameters: [{ name: 'payload', description: 'final claimed input, decision, cancellation, and optional failure facts.' }],
+        returns: 'the accepted decision, or a rejection after any finalizer rejects or throws.',
+        throws: ['the first finalizer error after all remaining finalizers have observed rejection.'],
+      },
+      {
         signature: 'async create(options: CreateAgentOptions): Promise<AgentHandle>',
         description: 'Create and publish a new agent through the registered factory. Distinct from register (which records an already-constructed agent): this constructs the agent and its session. Rejects if no factory is registered or creation/setup fails. The resolved AgentHandle lets the owner tear down exactly this agent.',
         parameters: [{ name: 'options', description: 'shared identity, optional live parent, session seed/metadata, and agent options.' }],
@@ -3564,10 +3577,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/pre-step',
     mode: 'waterfall',
-    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
+    signature: '\'agent/pre-step\'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; readonly inboxPreserved: boolean }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>',
     summary: 'Reject a proposed step or replace the messages that enter it.',
     description: 'Reject a proposed step or replace the messages that enter it. Calling `next()` preserves the current messages.',
-    parameters: [{ name: 'payload', description: '.signal - the current turn\'s cancellation signal. Scope-filtered dispatch (`@mutantcat/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+    parameters: [{ name: 'payload', description: '.inboxPreserved - whether the winning cancellation preserved the inbox and no later cancellation cleared it. Scope-filtered dispatch (`@mutantcat/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
     name: 'agent/request',
@@ -6700,6 +6713,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SshStreamEndpoint',
     declaration: 'export type SshStreamEndpoint = z.infer<typeof streamEndpointSchema>;',
+  },
+  {
+    name: 'StepDecisionFinalization',
+    declaration: 'export interface StepDecisionFinalization {\n    readonly agent: Agent;\n    readonly messages: readonly UserMessage[];\n    readonly decision: PreStepDecision;\n    readonly turn: number;\n    readonly step: number;\n    readonly signal: AbortSignal;\n    readonly inboxPreserved: boolean;\n    readonly failure?: {\n        readonly error: unknown;\n    };\n}',
+  },
+  {
+    name: 'StepDecisionFinalizer',
+    declaration: 'export type StepDecisionFinalizer = (payload: StepDecisionFinalization) => boolean | void;',
   },
   {
     name: 'StorageBackend',

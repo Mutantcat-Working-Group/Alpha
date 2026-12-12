@@ -113,8 +113,8 @@ describe('tool JSON parse', () => {
 })
 
 describe('thrown-value propagation', () => {
-  it('preserves non-Error throws from pre-commit dispatch validation', async () => {
-    const adapter = new MockAdapter([textResponse('ok')])
+  it('preserves non-Error throws from pre-commit dispatch validation and lets the queued message preempt', async () => {
+    const adapter = new MockAdapter([textResponse('first'), textResponse('second')])
     const ctx = await harness(adapter)
     const agent = await ctx.agentLoop.create(SessionId('a1'), { provider: 'mock', model: 'mock' })
 
@@ -133,17 +133,20 @@ describe('thrown-value propagation', () => {
 
     send(agent, 'fails before turn start')
     send(agent, 'survives as the next item')
-    await waitForIdle(ctx, agent)
+    await agent.whenIdle()
     expect(errors).toHaveLength(1)
     expect(errors[0]).toBe('naked string error')
-    expect(adapter.requests).toHaveLength(0)
+    expect(adapter.requests).toHaveLength(2)
     const starts = agent.session.snapshotEvents().filter(event => event.type === 'turn/start')
     const ends = agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
     const messages = agent.session.snapshotEvents().filter(event => event.type === 'user/message')
-    expect(starts).toHaveLength(0)
-    expect(ends).toHaveLength(0)
-    expect(messages).toHaveLength(0)
-    expect(agent.inbox.nextTurn).toHaveLength(2)
+    expect(starts.map(event => event.data.turn)).toEqual([1, 2])
+    expect(ends.map(event => event.type === 'turn/end' && event.data.reason.kind)).toEqual(['completed', 'completed'])
+    expect(messages.map(event => event.data.content)).toEqual([
+      [{ type: 'text', text: 'survives as the next item' }],
+      [{ type: 'text', text: 'fails before turn start' }],
+    ])
+    expect(agent.inbox.nextTurn).toHaveLength(0)
   })
 
   it('preserves non-Error throws from the agent/request waterfall', async () => {
@@ -479,6 +482,64 @@ describe('unrenderable failure settlement', () => {
 })
 
 describe('driver bookkeeping edges', () => {
+  it('preserves failure priority when an idle listener replaces the driver before kick wakes it', async () => {
+    const failure = { message: 'provider failed', code: 'SERVER' }
+    const adapter = new MockAdapter([
+      [{ type: 'finish', reason: { kind: 'error', failure } }],
+      textResponse('continue reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+      textResponse('later reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('kick-idle-wake-window'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const statuses: string[] = []
+    let submitted = false
+    const queueOldWork = (text: string): void => {
+      agent.send(createUserMessage({
+        content: [{ type: 'text', text }],
+        source: { kind: 'user' },
+      }), 'next-turn', true)
+    }
+    ctx.on('agent/error', ({ agent: subject }) => {
+      if (subject !== agent) return
+      queueOldWork('old first')
+      queueOldWork('old second')
+    })
+    ctx.on('agent/status', ({ agent: subject, status }) => {
+      if (subject !== agent) return
+      statuses.push(status)
+      if (status !== 'idle' || submitted) return
+      submitted = true
+      send(agent, 'continue')
+      send(agent, 'later')
+    })
+
+    try {
+      send(agent, 'active')
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['active', 'continue', 'old first', 'old second', 'later'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['continue'], ['old first'], ['old second'], ['later']])
+      expect(statuses).toEqual(['running', 'idle', 'running', 'idle'])
+      expect(adapter.requests).toHaveLength(5)
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('rejects a direct turn invocation without a driver reservation', async () => {
     const ctx = await harness(new MockAdapter([]))
     const agent = await ctx.agentLoop.create(SessionId('turn-without-reservation'), { provider: 'mock', model: 'mock' })

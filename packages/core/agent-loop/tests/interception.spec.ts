@@ -14,6 +14,7 @@ import AgentRegistry, {
   type Agent,
   type PreStepDecision,
   type SessionStartSource,
+  type StepDecisionFinalization,
 } from '@mutantcat/dsh-agent'
 
 import AgentLoop from '@mutantcat/dsh-agent-loop'
@@ -529,6 +530,143 @@ describe('agent/pre-step', () => {
     await resumed
     expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('safe')
     expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('secret')
+  })
+
+  it('presents the outermost final decision to step decision finalizers', async () => {
+    const adapter = new MockAdapter([textResponse('ok')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('finalizer-outermost'), { provider: 'mock', model: 'mock' })
+    const seen: StepDecisionFinalization[] = []
+    const disposeFinalizer = ctx.agents.registerStepDecisionFinalizer((payload) => {
+      seen.push(payload)
+    })
+    ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = await next()
+      return decision.kind === 'enter'
+        ? { ...decision, messages: [{ ...decision.messages[0]!, content: [{ type: 'text', text: 'outer rewrite' }] }] }
+        : decision
+    })
+    ctx.on('agent/pre-step', async ({ messages }) => ({
+      kind: 'enter',
+      messages: [{ ...messages[0]!, content: [{ type: 'text', text: 'inner rewrite' }] }],
+    }))
+
+    send(agent, 'original')
+    await waitForIdle(ctx, agent)
+
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.decision).toMatchObject({
+      kind: 'enter',
+      messages: [{ content: [{ type: 'text', text: 'outer rewrite' }] }],
+    })
+    expect(seen[0]?.messages[0]?.content).toEqual([{ type: 'text', text: 'original' }])
+    expect(JSON.stringify(adapter.requests[0]?.messages)).toContain('outer rewrite')
+    disposeFinalizer()
+    await ctx.fiber.dispose()
+  })
+
+  it('prevents the model call when a step decision finalizer rejects', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('finalizer-reject'), { provider: 'mock', model: 'mock' })
+    let calls = 0
+    const disposeFinalizer = ctx.agents.registerStepDecisionFinalizer(() => {
+      calls += 1
+      return false
+    })
+
+    send(agent, 'blocked by finalizer')
+    await waitForIdle(ctx, agent)
+
+    expect(calls).toBe(1)
+    expect(adapter.requests).toEqual([])
+    expect(events(agent).some(event => event.type === 'step/start' || event.type === 'user/message')).toBe(false)
+    expect(events(agent).find(event => event.type === 'turn/end')?.data.reason).toEqual({ kind: 'blocked' })
+    disposeFinalizer()
+    await ctx.fiber.dispose()
+  })
+
+  it.each(['assembly', 'waterfall'] as const)(
+    'runs step decision finalizers with failure facts when %s throws',
+    async (stage) => {
+      const adapter = new MockAdapter([textResponse('must not run')])
+      const ctx = await harness(adapter)
+      const agent = await ctx.agentLoop.create(SessionId(`finalizer-${stage}-failure`), { provider: 'mock', model: 'mock' })
+      const failure = new Error(`${stage} failed`)
+      if (stage === 'assembly') {
+        vi.spyOn(ctx.systemPrompt, 'assemble').mockRejectedValueOnce(failure)
+      } else {
+        ctx.on('agent/pre-step', () => { throw failure })
+      }
+      const seen: StepDecisionFinalization[] = []
+      const disposeFinalizer = ctx.agents.registerStepDecisionFinalizer((payload) => {
+        seen.push(payload)
+      })
+      const errors: unknown[] = []
+      ctx.on('agent/error', ({ error }) => { errors.push(error) })
+
+      send(agent, 'fail before admission')
+      await waitForIdle(ctx, agent)
+
+      expect(seen).toHaveLength(1)
+      expect(seen[0]?.decision).toEqual({ kind: 'reject' })
+      expect(seen[0]?.failure).toEqual({ error: failure })
+      expect(errors).toEqual([failure])
+      expect(adapter.requests).toEqual([])
+      disposeFinalizer()
+      await ctx.fiber.dispose()
+    },
+  )
+
+  it('preserves the pre-step error when a failure finalizer also throws', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('finalizer-failure-throw'), { provider: 'mock', model: 'mock' })
+    const preStepError = new Error('pre-step failed')
+    const finalizerError = new Error('finalizer failed')
+    ctx.on('agent/pre-step', () => { throw preStepError })
+    let calls = 0
+    const disposeFinalizer = ctx.agents.registerStepDecisionFinalizer(() => {
+      calls += 1
+      throw finalizerError
+    })
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+
+    send(agent, 'fail before admission')
+    await waitForIdle(ctx, agent)
+
+    expect(calls).toBe(1)
+    expect(errors).toEqual([preStepError])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('step finalizer failed after pre-step error'))
+    expect(adapter.requests).toEqual([])
+    warn.mockRestore()
+    disposeFinalizer()
+    await ctx.fiber.dispose()
+  })
+
+  it('does not finalize a second time when the first finalization throws', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('finalizer-throw-once'), { provider: 'mock', model: 'mock' })
+    const failure = new Error('finalizer failed')
+    let calls = 0
+    const disposeFinalizer = ctx.agents.registerStepDecisionFinalizer(() => {
+      calls += 1
+      throw failure
+    })
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+
+    send(agent, 'fail finalization')
+    await waitForIdle(ctx, agent)
+
+    expect(calls).toBe(1)
+    expect(errors).toEqual([failure])
+    expect(adapter.requests).toEqual([])
+    disposeFinalizer()
+    await ctx.fiber.dispose()
   })
 
   it('a throwing pre-step listener reports the driver error and retains adjacent work', async () => {

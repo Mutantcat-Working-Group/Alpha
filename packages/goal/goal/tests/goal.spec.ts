@@ -68,6 +68,7 @@ function stubAgentForSession(session: Session, suppliedCtx?: Context): StubAgent
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle() { return Promise.resolve() },
   }

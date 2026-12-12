@@ -8,13 +8,17 @@
 import { Context } from '@mutantcat/cordis'
 import AgentRegistry from '@mutantcat/dsh-agent'
 import type { Agent, AgentStatus } from '@mutantcat/dsh-agent'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@mutantcat/dsh-agent-loop-testkit'
+import { createUserMessage } from '@mutantcat/dsh-llm'
 import SessionStore, { SessionId } from '@mutantcat/dsh-session'
+import type { SessionRequestId } from '../src/types.ts'
 import { snapshotSubagentDescriptor } from '@mutantcat/dsh-subagent'
 import { subagentIdentityProjectionDefinition } from '@mutantcat/dsh-subagent/src/projection.ts'
 import { describe, expect, it, vi } from 'vitest'
+import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { ApiSessionAgentController } from '../src/agent.ts'
 import { SessionCommandController } from '../src/commands.ts'
-import { installSessionReadTestServices } from './test-remote.ts'
+import { createSessionTestRemote, installSessionReadTestServices } from './test-remote.ts'
 
 interface Harness {
   ctx: Context
@@ -145,5 +149,68 @@ describe('SessionCommandController.resume()', () => {
       Promise.resolve().then(() => controller.resume({ sessionId: agent.id })),
       'session/agent-busy',
     )
+  })
+})
+
+describe('SessionCommandController.prompt() while paused', () => {
+  it('steers the new prompt into the resumed turn before older queued steps and turns', async () => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      const loop = await mountAgentLoopTestHarness(ctx)
+      const adapter = new MockAdapter([
+        'hang',
+        textResponse('continued'),
+        textResponse('old step reply'),
+        textResponse('old first reply'),
+        textResponse('old second reply'),
+      ])
+      ctx.llm.registerAdapter(['mock'], adapter)
+      const claimed: string[] = []
+      ctx.on('agent/inbox/claimed', ({ message }) => {
+        claimed.push(...message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      })
+      const agent = await loop.create(SessionId('paused-prompt-priority'), { provider: 'mock', model: 'mock' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'active' }], source: { kind: 'user' } }))
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      agent.steer(createUserMessage({
+        content: [{ type: 'text', text: 'old step' }],
+        source: { kind: 'user' },
+      }))
+
+      agent.pause()
+      await vi.waitFor(() => { expect(agent.status).toBe('paused') })
+      await vi.waitFor(() => {
+        expect(agent.session.snapshotEvents().filter(event => event.type === 'assistant/message')).toHaveLength(1)
+      })
+      for (const text of ['old first', 'old second']) {
+        agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+      }
+
+      const remote = createSessionTestRemote(ctx, {
+        defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
+        cwd: '/workspace',
+      })
+      const response = await remote.prompt({
+        requestId: 'paused-prompt' as SessionRequestId,
+        sessionId: agent.id,
+        mode: 'queue',
+        content: [{ type: 'text', text: 'continue' }],
+      })
+      expect(response).toEqual({ ok: true, value: { accepted: true } })
+      await agent.whenIdle()
+
+      expect(claimed).toEqual(['active', 'continue', 'old step', 'old first', 'old second'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['continue'], ['old step'], ['old first'], ['old second']])
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['active', 'continue', 'old step', 'old first', 'old second'])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

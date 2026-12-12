@@ -121,17 +121,49 @@ function throwUnknown(value: unknown): never {
 }
 
 describe('the session-persistence Agent Note: AgentLoop factory create/resume', () => {
-  it.each(['aborted', 'completed'] as const)('restores follow-up priority from a %s turn', async (kind) => {
-    const adapter = new MockAdapter([textResponse('first reply'), textResponse('second reply')])
+  it('does not recover pending input discarded by Agent disposal', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const { ctx } = await persistentHarness(adapter)
+    const id = SessionId('disposed-inbox-resume')
+    const handle = await ctx.agents.create({
+      sessionId: id,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    handle.agent.inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'discarded before reload' }],
+      source: { kind: 'user' },
+    }))
+
+    await handle.dispose()
+    const resumed = await ctx.agents.resume({
+      resumeSessionId: id,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    resumed.agent.wake()
+    await resumed.agent.whenIdle()
+
+    expect(resumed.agent.inbox.hasPending).toBe(false)
+    expect(adapter.requests).toEqual([])
+    expect(resumed.agent.session.snapshotEvents().some(event => event.type === 'user/message')).toBe(false)
+    await ctx.fiber.dispose()
+  })
+
+  it.each(['aborted', 'error', 'completed'] as const)('restores follow-up priority from a %s turn', async (kind) => {
+    const adapter = new MockAdapter([textResponse('first reply'), textResponse('second reply'), textResponse('third reply')])
     const { ctx } = await persistentHarness(adapter)
     try {
       const id = SessionId(`restored-queue-${kind}`)
       const session = Session.create(id)
       session.append('turn/start', { turn: 1 })
+      const queuedStep = createUserMessage({ content: [{ type: 'text', text: 'old step' }], source: { kind: 'user' } })
+      session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [queuedStep] })
       const queued = createUserMessage({ content: [{ type: 'text', text: 'old' }], source: { kind: 'user' } })
       session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [queued] })
       session.append('turn/end', { turn: 1, reason: kind === 'aborted'
-        ? { kind: 'aborted', reason: { kind: 'user' } } : { kind: 'completed' } })
+        ? { kind: 'aborted', reason: { kind: 'user' } }
+        : kind === 'error'
+          ? { kind: 'error', error: { message: 'failed', code: 'SERVER' } }
+          : { kind: 'completed' } })
       await seedStoredSession(ctx, id, session.snapshotEvents())
       const { agent } = await ctx.agents.resume({
         resumeSessionId: id, agentOptions: { provider: 'mock', model: 'mock' },
@@ -140,7 +172,33 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
       await agent.whenIdle()
       expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')
         .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
-        .toEqual(kind === 'aborted' ? ['continue', 'old'] : ['old', 'continue'])
+        .toEqual(kind === 'completed' ? ['old step', 'old', 'continue'] : ['continue', 'old step', 'old'])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['aborted', 'error'] as const)('prioritizes new input over restored next-step-only work after %s', async (kind) => {
+    const adapter = new MockAdapter([textResponse('first reply'), textResponse('second reply')])
+    const { ctx } = await persistentHarness(adapter)
+    try {
+      const id = SessionId(`restored-step-only-${kind}`)
+      const session = Session.create(id)
+      session.append('turn/start', { turn: 1 })
+      const queuedStep = createUserMessage({ content: [{ type: 'text', text: 'old step' }], source: { kind: 'user' } })
+      session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [queuedStep] })
+      session.append('turn/end', { turn: 1, reason: kind === 'aborted'
+        ? { kind: 'aborted', reason: { kind: 'user' } }
+        : { kind: 'error', error: { message: 'failed', code: 'SERVER' } } })
+      await seedStoredSession(ctx, id, session.snapshotEvents())
+      const { agent } = await ctx.agents.resume({
+        resumeSessionId: id, agentOptions: { provider: 'mock', model: 'mock' },
+      })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual(['continue', 'old step'])
     } finally {
       await ctx.fiber.dispose()
     }

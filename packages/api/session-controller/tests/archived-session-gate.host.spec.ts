@@ -40,6 +40,7 @@ async function liveAgent(ctx: Context, session: Session): Promise<Agent> {
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},
+    wake: () => {},
     runMaintenance: task => task(new AbortController().signal),
     whenIdle: () => Promise.resolve(),
   }
@@ -50,7 +51,7 @@ async function liveAgent(ctx: Context, session: Session): Promise<Agent> {
 /** Propose one model step for the Agent; the innermost decision enters. */
 const proposed = (ctx: Context, agent: Agent) => ctx.waterfall(
   'agent/pre-step',
-  { agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal },
+  { agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal, inboxPreserved: false },
   () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
 )
 

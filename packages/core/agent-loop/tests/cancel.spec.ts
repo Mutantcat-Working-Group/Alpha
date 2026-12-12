@@ -7,16 +7,16 @@ import { ToolCallId, createUserMessage, expandAssistantStream } from '@mutantcat
  * @module dsh-agent-loop/tests/cancel
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
 import LlmRuntime from '@mutantcat/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset, TurnEndReason, UserMessage } from '@mutantcat/dsh-session'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture, TOOL_ABORTED_BEFORE_DISPATCH } from '@mutantcat/dsh-tools'
-import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
+import AgentRegistry, { AgentBusyError, AgentDisposedError, type Agent } from '@mutantcat/dsh-agent'
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
-import { MockAdapter, textResponse, toolCallResponse } from './mock-adapter.ts'
+import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from './mock-adapter.ts'
 
 function driverDone(agent: Agent): Promise<void> {
   return (agent as Agent & { done: Promise<void> }).done
@@ -35,8 +35,19 @@ async function harness(adapter: MockAdapter) {
   return ctx
 }
 
+function userMessage(text: string): UserMessage {
+  return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+}
+
 function send(agent: Agent, text: string) {
-  agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+  agent.followup(userMessage(text))
+}
+
+function submitPriority(agent: Agent, method: 'followup' | 'send' | 'steer', text: string): void {
+  const message = userMessage(text)
+  if (method === 'followup') agent.followup(message)
+  else if (method === 'send') agent.send(message, 'next-turn', true)
+  else agent.steer(message)
 }
 
 /** Resolve on the agent's next idle transition (event-based, not status poll). */
@@ -62,19 +73,20 @@ function textOf(message: UserMessage): string[] {
 }
 
 describe('Agent.cancel()', () => {
-  it.each(['unwinding', 'idle-listener', 'settled'] as const)(
-    'the first follow-up leads preserved work during %s and later sends remain FIFO',
-    async (window) => {
+  it.each((['followup', 'steer'] as const).flatMap(method =>
+    (['unwinding', 'idle-listener', 'settled'] as const).map(window => ({ method, window }))))(
+    'the first $method leads preserved work during $window and later sends remain FIFO',
+    async ({ method, window }) => {
       const adapter = new MockAdapter(['hang', ...Array.from({ length: 4 }, () => textResponse('reply'))])
       const ctx = await harness(adapter)
-      const agent = await ctx.agentLoop.create(SessionId(`priority-${window}`), { provider: 'mock', model: 'mock' })
+      const agent = await ctx.agentLoop.create(SessionId(`priority-${method}-${window}`), { provider: 'mock', model: 'mock' })
       try {
         send(agent, 'active')
         await expect.poll(() => adapter.requests.length).toBe(1)
         send(agent, 'old first')
         send(agent, 'old second')
         const submit = () => {
-          send(agent, 'continue')
+          submitPriority(agent, method, 'continue')
           send(agent, 'later')
         }
         if (window === 'idle-listener') {
@@ -104,6 +116,40 @@ describe('Agent.cancel()', () => {
       }
     },
   )
+
+  it('keeps low-level send FIFO without consuming follow-up priority', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      ...Array.from({ length: 5 }, () => textResponse('reply')),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('priority-low-level-send'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    try {
+      send(agent, 'active')
+      await expect.poll(() => adapter.requests.length).toBe(1)
+      send(agent, 'old first')
+      send(agent, 'old second')
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      agent.send(userMessage('low-level'), 'next-turn', true)
+      send(agent, 'priority')
+      agent.send(userMessage('later'), 'next-turn', true)
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'priority', 'old first', 'old second', 'low-level', 'later'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['priority'], ['old first'], ['old second'], ['low-level'], ['later']])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
 
   it('cancel() on an idle agent with nothing queued is a no-op; the next prompt runs (F2 leak guard)', async () => {
     const adapter = new MockAdapter([textResponse('reply')])
@@ -176,6 +222,442 @@ describe('Agent.cancel()', () => {
     // runs ahead of the queue the aborted turn left behind.
     expect(userTexts(agent)).toEqual(['active', 'wake it', 'preserved'])
     expect(adapter.requests).toHaveLength(3)
+  })
+
+  it('keeps priority attached to a replacement of the leading message', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('replacement reply'),
+      textResponse('old step reply'),
+      textResponse('old turn reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('replace-leading-message'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const off = ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (!textOf(message).includes('priority')) return
+      agent.inbox.replace(message.id, userMessage('replacement'))
+    })
+
+    try {
+      send(agent, 'active')
+      await expect.poll(() => adapter.requests.length).toBe(1)
+      agent.inbox.append('next-step', userMessage('old step'))
+      send(agent, 'old turn')
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      send(agent, 'priority')
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'replacement', 'old step', 'old turn'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['replacement'], ['old step'], ['old turn']])
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      off()
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not restore the priority turn when a reentrant raise changes the visible lead', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('priority-reentrant-raise'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const oldFirst = userMessage('old first')
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const offInsert = ctx.on('agent/inbox/inserted', ({ message }) => {
+      if (!textOf(message).includes('priority')) return
+      agent.inbox.raise(oldFirst.id)
+    })
+    const offPreStep = ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 2) return next()
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+
+    try {
+      send(agent, 'active')
+      await expect.poll(() => adapter.requests.length).toBe(1)
+      agent.inbox.append('next-turn', oldFirst)
+      send(agent, 'old second')
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      send(agent, 'priority')
+      expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['old first', 'priority', 'old second'])
+      await entered.promise
+
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['old first', 'old second'])
+
+      agent.wake()
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'old first', 'old second'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['old first'], ['old second']])
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      offInsert()
+      offPreStep()
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not restore a paused priority turn claimed by a next-step pre-step', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('first half'),
+      textResponse('old step reply'),
+      textResponse('old turn reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('paused-priority-next-step'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let paused = false
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 1) return next()
+      if (payload.step === 1) {
+        agent.inbox.append('next-step', userMessage('old step'))
+        send(agent, 'old turn')
+        return next()
+      }
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+    ctx.on('session/event', (_session, event) => {
+      if (event.type === 'step/end' && !paused) {
+        paused = true
+        agent.pause()
+      }
+    })
+
+    try {
+      send(agent, 'active')
+      await expect.poll(() => agent.status).toBe('paused')
+      send(agent, 'priority')
+      agent.resume()
+      await entered.promise
+
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(agent.inbox.nextStep.flatMap(textOf)).toEqual(['old step'])
+      expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['old turn'])
+
+      agent.wake()
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'old step', 'old turn'])
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('replays input preserved by an in-flight keepInbox cancellation', async () => {
+    const adapter = new MockAdapter([textResponse('preserved reply')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('keep-inbox-replay'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    let inboxPreserved: boolean | undefined
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 1) return next()
+      entered.resolve(undefined)
+      await release.promise
+      inboxPreserved = payload.inboxPreserved
+      agent.wake()
+      return next()
+    })
+
+    try {
+      send(agent, 'active')
+      await entered.promise
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'preserved' }],
+        source: { kind: 'user' },
+      }))
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(inboxPreserved).toBe(true)
+      expect(userTexts(agent)).toEqual(['preserved'])
+      expect(adapter.requests).toHaveLength(1)
+      expect(agent.inbox.nextTurn).toEqual([])
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+        .map(event => event.type === 'turn/end' ? event.data.reason : undefined))
+        .toEqual([
+          { kind: 'aborted', reason: { kind: 'user' } },
+          { kind: 'completed' },
+        ])
+    } finally {
+      release.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['reject', 'throw'] as const)(
+    'restores sibling claimed input when a cancelled pre-step downstream hook %ss',
+    async (outcome) => {
+      const adapter = new MockAdapter([textResponse('restored reply')])
+      const ctx = await harness(adapter)
+      const agent = await ctx.agentLoop.create(SessionId(`keep-claimed-${outcome}`), {
+        provider: 'mock',
+        model: 'mock',
+      })
+      agent.inbox.append('next-step', userMessage('step one'))
+      agent.inbox.append('next-step', userMessage('step two'))
+      agent.inbox.append('next-turn', userMessage('active turn trigger'))
+      agent.inbox.append('next-turn', userMessage('queued turn'))
+      const entered = Promise.withResolvers<undefined>()
+      const release = Promise.withResolvers<undefined>()
+      ctx.on('agent/pre-step', async (payload, next) => {
+        if (payload.turn !== 1) return next()
+        entered.resolve(undefined)
+        await release.promise
+        if (outcome === 'throw') throw new Error('downstream rejection failed')
+        return { kind: 'reject' }
+      })
+
+      try {
+        agent.wake()
+        await entered.promise
+        agent.cancel({ kind: 'user' }, { keepInbox: true })
+        release.resolve(undefined)
+        await agent.whenIdle()
+
+        expect(userTexts(agent)).toEqual([])
+        expect(agent.inbox.nextStep.flatMap(textOf)).toEqual(['step one', 'step two'])
+        expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['queued turn'])
+
+        agent.wake()
+        await agent.whenIdle()
+
+        expect(userTexts(agent)).toEqual(['step one', 'step two', 'queued turn'])
+        expect(adapter.requests).toHaveLength(1)
+        expect(agent.inbox.nextStep).toEqual([])
+        expect(agent.inbox.nextTurn).toEqual([])
+        expect(agent.session.snapshotEvents().flatMap(event =>
+          event.type === 'turn/end' ? [event.data.reason] : [])).toEqual([
+          { kind: 'aborted', reason: { kind: 'user' } },
+          { kind: 'completed' },
+        ])
+      } finally {
+        release.resolve(undefined)
+        agent.cancel({ kind: 'user' })
+        await agent.whenIdle()
+        await ctx.fiber.dispose()
+      }
+    },
+  )
+
+  it('a second cancellation during restoration prevents every remaining sibling from returning', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('keep-claimed-second-cancel'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-step', userMessage('step one'))
+    agent.inbox.append('next-step', userMessage('step two'))
+    agent.inbox.append('next-turn', userMessage('active turn trigger'))
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 1) return next()
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+    let reentered = false
+    ctx.on('agent/inbox/inserted', () => {
+      if (reentered) return
+      reentered = true
+      agent.cancel({ kind: 'user' })
+    })
+
+    try {
+      agent.wake()
+      await entered.promise
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(reentered).toBe(true)
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+
+      agent.wake()
+      await agent.whenIdle()
+      expect(userTexts(agent)).toEqual([])
+      expect(adapter.requests).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('a later keepInbox cancellation cannot resurrect input cleared in the same abort', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('keep-claimed-monotonic-cancel'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-step', userMessage('step one'))
+    agent.inbox.append('next-step', userMessage('step two'))
+    agent.inbox.append('next-turn', userMessage('active turn trigger'))
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 1) return next()
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+
+    try {
+      agent.wake()
+      await entered.promise
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      agent.cancel({ kind: 'user' })
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+      expect(userTexts(agent)).toEqual([])
+      expect(adapter.requests).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not let reentrant keepInbox cancellation revive input cleared by the outer cancel', async () => {
+    const adapter = new MockAdapter([textResponse('must not run')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('reentrant-keep-during-clear'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-step', userMessage('step one'))
+    agent.inbox.append('next-step', userMessage('step two'))
+    agent.inbox.append('next-turn', userMessage('active turn trigger'))
+    agent.inbox.append('next-turn', userMessage('queued turn'))
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.turn !== 1) return next()
+      entered.resolve(undefined)
+      await release.promise
+      return next()
+    })
+    let reentered = false
+    const off = ctx.on('agent/inbox/discarded', ({ message }) => {
+      if (reentered || !textOf(message).includes('queued turn')) return
+      reentered = true
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+    })
+
+    try {
+      agent.wake()
+      await entered.promise
+      agent.cancel({ kind: 'parent' })
+      release.resolve(undefined)
+      await agent.whenIdle()
+
+      expect(reentered).toBe(true)
+      expect(agent.inbox.nextStep).toEqual([])
+      expect(agent.inbox.nextTurn).toEqual([])
+      expect(userTexts(agent)).toEqual([])
+      expect(adapter.requests).toEqual([])
+      expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
+        .toEqual({ kind: 'aborted', reason: { kind: 'parent' } })
+    } finally {
+      off()
+      release.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('rejects ordinary submissions reentered while the inbox clears', async () => {
+    const adapter = new MockAdapter(['hang'])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('reentrant-send-during-clear'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    const pending = userMessage('discard me')
+    let reentered = false
+    const off = ctx.on('agent/inbox/discarded', ({ message }) => {
+      if (reentered || message.id !== pending.id) return
+      reentered = true
+      expect(() => { agent.send(userMessage('ordinary send'), 'next-turn', true) }).toThrow(AgentBusyError)
+      expect(() => { agent.inject(userMessage('ordinary inject')) }).toThrow(AgentBusyError)
+    })
+
+    try {
+      agent.followup(userMessage('active'))
+      await expect.poll(() => adapter.requests.length).toBe(1)
+      agent.inbox.append('next-turn', pending)
+      agent.inbox.clear()
+
+      expect(reentered).toBe(true)
+      expect(agent.inbox.nextTurn).toEqual([])
+      expect(agent.inbox.nextStep).toEqual([])
+    } finally {
+      off()
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('a follow-up after the abort leads every parked message without reordering them', async () => {
@@ -300,7 +782,7 @@ describe('Agent.cancel()', () => {
     expect(agent.inbox.nextTurn).toHaveLength(0)
   })
 
-  it('does not latch a wake landing after disposal begins', async () => {
+  it('rejects a wake landing after disposal begins without parking it', async () => {
     const adapter = new MockAdapter(['hang-slow', textResponse('late reply')])
     const ctx = await harness(adapter)
     const handle = await ctx.agents.create({
@@ -312,15 +794,75 @@ describe('Agent.cancel()', () => {
     send(agent, 'active')
     await new Promise(resolve => setTimeout(resolve, 30))
 
-    // Dispose cancels with `{ kind: 'disposed' }`; a wake landing in the
-    // abort-to-idle window must not latch, so `whenIdle()` does not wait on
-    // a model turn over the session being torn down.
+    // Disposal is visible synchronously. A late submission fails before it
+    // can enter the inbox or latch a wake over the session being torn down.
     const disposal = handle.dispose()
-    setTimeout(() => { send(agent, 'late wake') }, 10)
+    expect(() => { send(agent, 'late wake') }).toThrow(AgentDisposedError)
     await disposal
 
     expect(adapter.requests).toHaveLength(1)
     expect(userTexts(agent)).toEqual(['active'])
+    expect(agent.inbox.hasPending).toBe(false)
+  })
+
+  it('rejects every work submission after disposal begins', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('disposed-work-submissions'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const { agent } = handle
+    const disposal = handle.dispose()
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'must not enter' }],
+      source: { kind: 'user' },
+    })
+
+    expect(() => { agent.send(message, 'next-turn', true) }).toThrow(AgentDisposedError)
+    expect(() => { agent.followup(message) }).toThrow(AgentDisposedError)
+    expect(() => { agent.steer(message) }).toThrow(AgentDisposedError)
+    expect(() => { agent.inject(message) }).toThrow(AgentDisposedError)
+    expect(() => agent.runMaintenance(async () => {})).toThrow(AgentDisposedError)
+    expect(agent.inbox.hasPending).toBe(false)
+
+    await disposal
+    expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start')).toBe(false)
+    expect(adapter.requests).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps disposal as the cancellation cause when a discard listener cancels again', async () => {
+    const adapter = new MockAdapter(['hang'])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('dispose-reentrant-cancel'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const { agent } = handle
+    try {
+      send(agent, 'active')
+      await expect.poll(() => adapter.requests.length).toBe(1)
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'discard during disposal' }],
+        source: { kind: 'user' },
+      }))
+      let reentered = false
+      ctx.on('agent/inbox/discarded', () => {
+        if (reentered) return
+        reentered = true
+        agent.cancel({ kind: 'user' })
+      })
+
+      await handle.dispose()
+
+      expect(reentered).toBe(true)
+      expect(agent.inbox.hasPending).toBe(false)
+      expect(agent.session.snapshotEvents().findLast(event => event.type === 'turn/end')?.data.reason)
+        .toEqual({ kind: 'aborted', reason: { kind: 'disposed' } })
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('cancel after waking send closes its synchronously opened turn without a step', async () => {
@@ -1141,5 +1683,369 @@ describe('Agent.cancel()', () => {
     expect(turnEnd?.type === 'turn/end' && turnEnd.data.reason)
       .toEqual({ kind: 'aborted', reason: { kind: 'user' } })
     await ctx.fiber.dispose()
+  })
+})
+
+describe('failed-turn queue priority', () => {
+  it.each((['followup', 'steer'] as const).flatMap(method =>
+    (['settled', 'error-listener'] as const).map(window => ({ method, window }))))(
+    'the first $method leads preserved work from a $window failure and later sends remain FIFO',
+    async ({ method, window }) => {
+      const failure = { message: 'provider failed', code: 'SERVER' }
+      const adapter = new MockAdapter([
+        [{ type: 'finish', reason: { kind: 'error', failure } }],
+        textResponse('continue reply'),
+        textResponse('old step reply'),
+        textResponse('old first reply'),
+        textResponse('old second reply'),
+        textResponse('later reply'),
+      ])
+      const ctx = await harness(adapter)
+      const agent = await ctx.agentLoop.create(SessionId(`failure-priority-${method}-${window}`), { provider: 'mock', model: 'mock' })
+      try {
+        ctx.on('agent/pre-step', async ({ agent: subject, turn, step }, next) => {
+          if (subject === agent && turn === 1 && step === 1) {
+            agent.inject(createUserMessage({
+              content: [{ type: 'text', text: 'old step' }],
+              source: { kind: 'user' },
+            }))
+            send(agent, 'old first')
+            send(agent, 'old second')
+          }
+          return next()
+        })
+        if (window === 'error-listener') {
+          ctx.on('agent/error', ({ agent: subject }) => {
+            if (subject !== agent) return
+            submitPriority(agent, method, 'continue')
+            send(agent, 'later')
+          })
+        }
+
+        send(agent, 'active')
+        if (window === 'settled') {
+          await agent.whenIdle()
+          submitPriority(agent, method, 'continue')
+          send(agent, 'later')
+        }
+        await agent.whenIdle()
+
+        expect(userTexts(agent)).toEqual(['active', 'continue', 'old step', 'old first', 'old second', 'later'])
+        expect(adapter.requests.map(request => request.messages
+          .filter(message => message.role === 'user').at(-1)?.content
+          .flatMap(block => block.type === 'text' ? [block.text] : [])))
+          .toEqual([['active'], ['continue'], ['old step'], ['old first'], ['old second'], ['later']])
+        expect(agent.inbox.nextTurn).toEqual([])
+        expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+          .map(event => event.type === 'turn/end' ? event.data.reason : undefined))
+          .toEqual([
+            { kind: 'error', error: failure },
+            { kind: 'completed' },
+            { kind: 'completed' },
+            { kind: 'completed' },
+            { kind: 'completed' },
+          ])
+      } finally {
+        agent.cancel({ kind: 'user' })
+        await agent.whenIdle()
+        await ctx.fiber.dispose()
+      }
+    },
+  )
+
+  it('keeps failure priority when old work arrives before the first turn/end follow-up', async () => {
+    const failure = { message: 'provider failed', code: 'SERVER' }
+    const adapter = new MockAdapter([
+      [{ type: 'finish', reason: { kind: 'error', failure } }],
+      textResponse('continue reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+      textResponse('later reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('failure-priority-late-turn-end'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    let followedUp = false
+    ctx.on('agent/error', ({ agent: subject }) => {
+      if (subject !== agent) return
+      for (const text of ['old first', 'old second']) {
+        agent.send(createUserMessage({
+          content: [{ type: 'text', text }],
+          source: { kind: 'user' },
+        }), 'next-turn', true)
+      }
+    })
+    ctx.on('session/event', (session, event) => {
+      if (session !== agent.session || followedUp || event.type !== 'turn/end') return
+      followedUp = true
+      queueMicrotask(() => {
+        send(agent, 'continue')
+        send(agent, 'later')
+      })
+    })
+
+    try {
+      send(agent, 'active')
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'continue', 'old first', 'old second', 'later'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['continue'], ['old first'], ['old second'], ['later']])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
+describe('Agent.wake()', () => {
+  it('drains existing idle input without adding a message', async () => {
+    const adapter = new MockAdapter([textResponse('pending reply')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-idle-pending'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'already pending' }],
+      source: { kind: 'user' },
+    }))
+
+    expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start')).toBe(false)
+    agent.wake()
+    await agent.whenIdle()
+
+    expect(userTexts(agent)).toEqual(['already pending'])
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.inbox.nextTurn).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('does not open a turn when the idle inbox is empty', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-idle-empty'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+
+    agent.wake()
+    await Promise.resolve()
+
+    expect(agent.status).toBe('idle')
+    expect(agent.session.snapshotEvents().some(event => event.type === 'turn/start')).toBe(false)
+    expect(adapter.requests).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves later input parked after a generic rejection until an explicit wake', async () => {
+    const adapter = new MockAdapter([textResponse('survivor reply')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-rejected-parked'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    ctx.on('agent/pre-step', async ({ messages }, next) => {
+      if (messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text === 'reject me'))) {
+        agent.inbox.append('next-turn', createUserMessage({
+          content: [{ type: 'text', text: 'survivor' }],
+          source: { kind: 'user' },
+        }))
+        return { kind: 'reject' }
+      }
+      return next()
+    })
+
+    send(agent, 'reject me')
+    await agent.whenIdle()
+
+    expect(adapter.requests).toEqual([])
+    expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['survivor'])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/start')).toHaveLength(1)
+
+    agent.wake()
+    await agent.whenIdle()
+
+    expect(userTexts(agent)).toEqual(['survivor'])
+    expect(adapter.requests).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('releases remaining work when wake is requested during a rejected pre-step', async () => {
+    const adapter = new MockAdapter([textResponse('survivor reply')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-rejected-latched'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    ctx.on('agent/pre-step', async ({ messages }, next) => {
+      if (!messages.some(message => message.content.some(block =>
+        block.type === 'text' && block.text === 'reject me'))) return next()
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'survivor' }],
+        source: { kind: 'user' },
+      }))
+      agent.wake()
+      return { kind: 'reject' }
+    })
+
+    send(agent, 'reject me')
+    await agent.whenIdle()
+
+    expect(userTexts(agent)).toEqual(['survivor'])
+    expect(adapter.requests).toHaveLength(1)
+    expect(agent.inbox.nextTurn).toEqual([])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+      .map(event => event.type === 'turn/end' ? event.data.reason : undefined))
+      .toEqual([{ kind: 'blocked' }, { kind: 'completed' }])
+    await ctx.fiber.dispose()
+  })
+
+  it('replays a wake requested behind maintenance', async () => {
+    const adapter = new MockAdapter([textResponse('after maintenance')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-maintenance'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'after maintenance' }],
+      source: { kind: 'user' },
+    }))
+    const gate = Promise.withResolvers<undefined>()
+
+    const maintenance = agent.runMaintenance(() => gate.promise)
+    agent.wake()
+    gate.resolve(undefined)
+    await maintenance
+    await agent.whenIdle()
+
+    expect(userTexts(agent)).toEqual(['after maintenance'])
+    expect(adapter.requests).toHaveLength(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps an in-flight whenIdle waiter pending through maintenance replay', async () => {
+    const adapter = new MockAdapter([textResponse('after maintenance')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('wake-maintenance-when-idle'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'after maintenance' }],
+      source: { kind: 'user' },
+    }))
+    const maintenanceGate = Promise.withResolvers<undefined>()
+    const preStepGate = Promise.withResolvers<undefined>()
+    const preStepEntered = Promise.withResolvers<undefined>()
+    ctx.on('agent/pre-step', async (_payload, next) => {
+      preStepEntered.resolve(undefined)
+      await preStepGate.promise
+      return next()
+    })
+    let idleSettled = false
+    let idle: Promise<void> | undefined
+
+    try {
+      const maintenance = agent.runMaintenance(() => maintenanceGate.promise)
+      agent.wake()
+      idle = agent.whenIdle().then(() => { idleSettled = true })
+      maintenanceGate.resolve(undefined)
+      await maintenance
+      await preStepEntered.promise
+
+      expect(idleSettled).toBe(false)
+      expect(adapter.requests).toHaveLength(0)
+      preStepGate.resolve(undefined)
+      await idle
+
+      expect(idleSettled).toBe(true)
+      expect(userTexts(agent)).toEqual(['after maintenance'])
+      expect(adapter.requests).toHaveLength(1)
+    } finally {
+      maintenanceGate.resolve(undefined)
+      preStepGate.resolve(undefined)
+      if (idle !== undefined) await idle
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('ignores wakes after disposal, including reentrant inserts while the inbox clears', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('wake-disposed'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const { agent } = handle
+    const pending = createUserMessage({
+      content: [{ type: 'text', text: 'discard me' }],
+      source: { kind: 'user' },
+    })
+    agent.inbox.append('next-turn', pending)
+    const off = ctx.on('agent/inbox/discarded', ({ agent: subject, message }) => {
+      if (subject !== agent || message.id !== pending.id) return
+      agent.inbox.append('next-turn', createUserMessage({
+        content: [{ type: 'text', text: 'reentrant wake' }],
+        source: { kind: 'user' },
+      }))
+      agent.wake()
+    })
+
+    await handle.dispose()
+    off()
+
+    expect(() => { agent.wake() }).not.toThrow()
+    expect(adapter.requests).toEqual([])
+    expect(userTexts(agent)).toEqual([])
+    expect(agent.inbox.hasPending).toBe(false)
+    expect(ctx.sessionProjections.stateOf(agent.session, 'inbox')).toEqual({
+      'next-turn': [],
+      'next-step': [],
+    })
+  })
+
+  it('retries durable inbox clearing when disposal fails', async () => {
+    const adapter = new MockAdapter([])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('disposed-clear-retry'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const { agent } = handle
+    const pending = userMessage('discard after disposal retry')
+    agent.inbox.append('next-turn', pending)
+    const failure = new Error('disposal clear failed')
+    const append = vi.spyOn(agent.session, 'append').mockImplementationOnce(() => { throw failure })
+
+    try {
+      expect(() => { agent.cancel({ kind: 'disposed' }) }).toThrow(failure)
+      expect(ctx.sessionProjections.stateOf(agent.session, 'inbox')).toEqual({
+        'next-turn': [pending],
+        'next-step': [],
+      })
+
+      expect(() => { agent.cancel({ kind: 'disposed' }) }).not.toThrow()
+      expect(ctx.sessionProjections.stateOf(agent.session, 'inbox')).toEqual({
+        'next-turn': [],
+        'next-step': [],
+      })
+      expect(adapter.requests).toEqual([])
+      expect(userTexts(agent)).toEqual([])
+      await handle.dispose()
+    } finally {
+      append.mockRestore()
+      await ctx.fiber.dispose()
+    }
   })
 })

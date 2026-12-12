@@ -70,12 +70,20 @@ export const inboxProjectionDefinition = {
  * @param projections - registry with the standard Inbox projection registered by AgentLoop.
  * @param session - session whose durable events store pending input.
  * @param dispatch - agent-scoped notifications for Inbox lifecycle events.
+ * @param isDisposed - whether the owning Agent has permanently closed its inbox.
+ * @param onReplace - observes a committed replacement so the owner can migrate identity-based state.
  */
 export class ReactLoopInbox implements InboxContract {
+  private closed = false
+  private clearing = false
+  private clearCompleted = false
+
   constructor(
     private readonly projections: SessionProjectionRegistry,
     private readonly session: Session,
     private readonly dispatch: AgentEventDispatch,
+    private readonly isDisposed: () => boolean = () => false,
+    private readonly onReplace?: (replacedId: MessageId, replacement: UserMessage) => void,
   ) {}
 
   /** Prompts awaiting individual turns. */
@@ -90,25 +98,75 @@ export class ReactLoopInbox implements InboxContract {
 
   /** Whether either pending-message list contains work. */
   get hasPending(): boolean {
+    if (this.closed || this.isDisposed()) return false
     const state = this.current()
     return state['next-turn'].length > 0 || state['next-step'].length > 0
   }
 
+  /** Whether public submissions can mutate the inbox without being silently discarded. */
+  get acceptsMutations(): boolean {
+    return !this.closed && !this.clearing && !this.isDisposed()
+  }
+
   /** Durably cancel all pending input, clearing next-step before next-turn. */
   clear(): void {
-    this.splice('next-step', 0, this.nextStep.length, [])
-    this.splice('next-turn', 0, this.nextTurn.length, [])
+    if (this.closed || this.clearing || this.isDisposed()) return
+    this.clearing = true
+    try {
+      this.clearPending()
+    } finally {
+      this.clearing = false
+    }
+  }
+
+  /** Permanently close the inbox; a failed durable discard can be retried by another dispose call. */
+  dispose(): void {
+    if (this.clearing || this.clearCompleted) return
+    this.closed = true
+    this.clearing = true
+    try {
+      this.clearPending()
+      this.clearCompleted = true
+    } finally {
+      this.clearing = false
+    }
+  }
+
+  /** Clear both lists without consulting the public mutation guards. */
+  private clearPending(): void {
+    const failures: unknown[] = []
+    try {
+      this.mutate('next-step', 0, this.nextStep.length, [], true)
+    } catch (error: unknown) {
+      failures.push(error)
+    }
+    try {
+      this.mutate('next-turn', 0, this.nextTurn.length, [], true)
+    } catch (error: unknown) {
+      failures.push(error)
+    }
+    if (failures.length === 1) throw failures[0]
+    if (failures.length > 1) throw new AggregateError(failures, 'failed to clear agent inbox')
   }
 
   /**
    * Remove and return the complete batch proposed for one step.
    * @param target - whether this boundary also consumes one queued turn.
    * @param turn - turn that will own the claimed batch.
+   * @param messageId - one pending identity to claim instead of the complete batch.
    * @returns next-step input followed by the queued turn, when requested.
    */
-  claim(target: InboxTarget, turn: number): UserMessage[] {
-    const claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
-    if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+  claim(target: InboxTarget, turn: number, messageId?: MessageId): UserMessage[] {
+    if (this.closed || this.clearing || this.isDisposed()) return []
+    let claimed: UserMessage[]
+    if (messageId === undefined) {
+      claimed = this.mutate('next-step', 0, this.nextStep.length, [], false)
+      if (target === 'next-turn') claimed.push(...this.mutate('next-turn', 0, 1, [], false))
+    } else {
+      const location = this.locate(messageId)
+      if (location === undefined) return []
+      claimed = this.mutate(location.target, location.index, 1, [], false)
+    }
     for (const message of claimed) this.dispatch.emit('agent/inbox/claimed', { message, turn })
     return claimed
   }
@@ -119,6 +177,7 @@ export class ReactLoopInbox implements InboxContract {
    * @param message - message to append.
    */
   append(target: InboxTarget, message: UserMessage): void {
+    if (this.closed || this.clearing || this.isDisposed()) return
     this.splice(target, this.current()[target].length, 0, [message])
   }
 
@@ -126,9 +185,12 @@ export class ReactLoopInbox implements InboxContract {
    * Prepend one message to a pending list.
    * @param target - pending list to extend.
    * @param message - message to prepend.
+   * @returns whether the inbox accepted the message.
    */
-  prepend(target: InboxTarget, message: UserMessage): void {
+  prepend(target: InboxTarget, message: UserMessage): boolean {
+    if (this.closed || this.clearing || this.isDisposed()) return false
     this.splice(target, 0, 0, [message])
+    return true
   }
 
   /**
@@ -138,9 +200,11 @@ export class ReactLoopInbox implements InboxContract {
    * @returns whether the message was still pending.
    */
   replace(messageId: MessageId, newMessage: UserMessage): boolean {
+    if (this.closed || this.clearing || this.isDisposed()) return false
     const location = this.locate(messageId)
     if (location === undefined) return false
     this.splice(location.target, location.index, 1, [newMessage])
+    this.onReplace?.(messageId, newMessage)
     return true
   }
 
@@ -150,6 +214,7 @@ export class ReactLoopInbox implements InboxContract {
    * @returns whether the message was still pending.
    */
   remove(messageId: MessageId): boolean {
+    if (this.closed || this.clearing || this.isDisposed()) return false
     const location = this.locate(messageId)
     if (location === undefined) return false
     this.splice(location.target, location.index, 1, [])
@@ -162,6 +227,7 @@ export class ReactLoopInbox implements InboxContract {
    * @returns whether the message moved.
    */
   raise(messageId: MessageId): boolean {
+    if (this.closed || this.clearing || this.isDisposed()) return false
     const location = this.locate(messageId)
     if (location === undefined || location.index === 0) return false
     // One splice swaps the pair, so the log records the new order without an
@@ -188,6 +254,7 @@ export class ReactLoopInbox implements InboxContract {
     deleteCount: number,
     inserted: UserMessage[],
   ): UserMessage[] {
+    if (this.closed || this.clearing || this.isDisposed()) return []
     return this.mutate(target, start, deleteCount, inserted, true)
   }
 

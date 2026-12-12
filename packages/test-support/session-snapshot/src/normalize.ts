@@ -22,6 +22,8 @@ const TOOLS = '{{tools}}'
 const EVENT_TIME = '{{eventTime}}'
 const EVENT_OMITTED_BYTES = '{{eventOmittedBytes}}'
 const SOURCE_SESSION_FORMAT = '{{sourceSessionFormatVersion}}'
+const SKILL_CATALOG = '{{skillCatalog}}'
+const SKILL_CATALOG_ENTRIES = '{{skillCatalogEntries}}'
 const PACKED_CHUNK_ROW_TYPES = new Set(['text-chunks', 'reasoning-chunks', 'tool-call-chunks'])
 
 function isPackedFixtureRow(record: Record<string, unknown>): boolean {
@@ -453,10 +455,14 @@ export function normalizeSessionSnapshots(
 ): string[] {
   const { nativeWriterOutput, ...normalizeOptions } = options
   const comparableLogs = rawLogs.map((log) => {
-    if (!hasSessionFormatVersion(log)) return normalizeSessionFormatMetadata(log)
-    const currentLog = prepareSessionSnapshotFixtureForComparison(log)
-    return normalizeSessionFormatMetadata(currentLog, nativeWriterOutput
-      ? sessionHeaderVersion(log, 'source Session snapshot') : undefined)
+    const versioned = hasSessionFormatVersion(log)
+    const currentLog = versioned
+      ? prepareSessionSnapshotFixtureForComparison(log)
+      : log
+    const sourceVersion = versioned && nativeWriterOutput
+      ? sessionHeaderVersion(log, 'source Session snapshot')
+      : undefined
+    return normalizeSessionFormatMetadata(currentLog, sourceVersion)
   })
   return redactSessionSnapshotIds(comparableLogs).map(log => projectSessionSnapshot(
     scrubSessionSnapshot(normalizeSessionLog(
@@ -465,6 +471,28 @@ export function normalizeSessionSnapshots(
       { ...normalizeOptions, identityMode: 'preserve' },
     )),
   ))
+}
+
+/** Remove machine-local Skill catalogs while retaining their message structure and event presence. */
+function normalizeSkillCatalogs(rawLog: string): string {
+  return rawLog.split('\n').map((line) => {
+    if (line.trim().length === 0) return line
+    const record = JSON.parse(line) as Record<string, unknown>
+    const data = record.data as Record<string, unknown> | undefined
+    const source = data?.source as Record<string, unknown> | undefined
+    if (record.type !== 'user/message' || source?.kind !== 'skill-catalog') return line
+    if (Array.isArray(data?.content)) {
+      data.content = data.content.map((block: unknown) => {
+        if (block === null || typeof block !== 'object') return block
+        const content = block as Record<string, unknown>
+        return content.type === 'text' && typeof content.text === 'string'
+          ? { ...content, text: SKILL_CATALOG }
+          : content
+      })
+    }
+    if (Object.hasOwn(source, 'entries')) source.entries = SKILL_CATALOG_ENTRIES
+    return JSON.stringify(record)
+  }).join('\n')
 }
 
 /**
@@ -546,15 +574,16 @@ export function scrubModelRequestBulk(rawLog: string): string {
 }
 
 /**
- * Project a persisted session log while tokenizing prompt text and schema
- * bulk. Each non-empty line is parsed at most once; the session header stays
- * byte-identical. Body records omit their persistence-only envelopes.
+ * Project a persisted session log while tokenizing prompt text, tool schemas,
+ * and machine-local Skill catalogs. Each non-empty line is parsed at most once;
+ * the session header stays byte-identical. Body records omit their
+ * persistence-only envelopes.
  *
  * @param rawLog - persisted or already-projected session JSONL.
  * @returns committed snapshot JSONL with prompt text and tool schemas tokenized.
  */
 export function scrubSessionSnapshot(rawLog: string): string {
-  const scrubbed = scrubModelRequestBulk(rawLog)
+  const scrubbed = normalizeSkillCatalogs(scrubModelRequestBulk(rawLog))
   let recordIndex = 0
   return scrubbed.split('\n').map((line) => {
     if (line.trim().length === 0) return line

@@ -31,6 +31,14 @@ interface RetryValue {
   readonly delayMs: number
 }
 
+interface AssistantRequestResult {
+  readonly seq: number
+  readonly time: number
+  readonly messageId: AssistantMessageNode['messageId']
+  readonly providerMetadata: AssistantMessageNode['providerMetadata']
+  readonly interrupted?: true
+}
+
 interface AssistantState {
   readonly turn: number
   readonly step: number
@@ -43,7 +51,7 @@ interface AssistantState {
   readonly firstVisibleSeq: number | undefined
   readonly firstVisibleTime: number | undefined
   readonly firstTokenTime: number | undefined
-  readonly final: ConversationMatch | undefined
+  readonly final: AssistantRequestResult | undefined
   readonly usage: UsageValue | undefined
   readonly retry: RetryValue | undefined
   readonly stepEnd: ConversationMatch | undefined
@@ -205,7 +213,6 @@ function settleTiming(
 
 function settleMessage(
   state: AssistantState,
-  match: ConversationMatch,
   event: SessionEvent<'assistant/message'>,
 ): AssistantState {
   const blocks = toAssistantBlocks(event.data.message.content)
@@ -214,7 +221,16 @@ function settleMessage(
     sawChunk: false,
     blocks,
     visibleBlocks: countVisibleBlocks(blocks),
-    final: match,
+    final: {
+      seq: event.seq,
+      time: event.time,
+      messageId: event.data.message.id,
+      providerMetadata: {
+        provider: event.data.message.source.provider,
+        model: event.data.message.source.model,
+      },
+      ...(event.data.interrupted === true ? { interrupted: true } : {}),
+    },
     usage: event.data.usage,
   }
 }
@@ -243,7 +259,7 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
       state = settleTiming(state, event)
     } else if (event.type === 'assistant/message') {
       state ??= initialState(event.data.turn, event.data.step, event.seq, event.time, false)
-      state = settleMessage(state, match, event)
+      state = settleMessage(state, event)
     } else if (event.type === 'step/end' && state !== undefined) {
       state = { ...state, stepEnd: match }
     }
@@ -251,35 +267,11 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
   return state
 }
 
-function finalNode(
+function interruptionNode(
   state: AssistantState,
-  context: ConversationNodeContext<AssistantState>,
+  boundary: { seq: number; time: number } | undefined,
 ): AssistantMessageNode | undefined {
-  const final = state.final
-  if (final?.event.type === 'assistant/message') {
-    const event = final.event
-    return {
-      kind: 'assistant',
-      seq: event.seq,
-      messageId: event.data.message.id,
-      time: event.time,
-      turn: state.turn,
-      step: state.step,
-      blocks: toAssistantBlocks(event.data.message.content),
-      usage: event.data.usage,
-      providerMetadata: {
-        provider: event.data.message.source.provider,
-        model: event.data.message.source.model,
-      },
-      timing: {
-        stepStartTime: state.started ? state.startTime : null,
-        firstTokenTime: state.firstTokenTime ?? null,
-        completedTime: event.time,
-      },
-      ...(event.data.interrupted === true ? { interrupted: true } : {}),
-    }
-  }
-  const boundary = closedBoundary(context)
+  if (state.final !== undefined) return undefined
   if (boundary === undefined) return undefined
   const blocks = compactBlocks(state.blocks)
   if (!hasInterruptionEvidence(blocks)) return undefined
@@ -296,11 +288,11 @@ function finalNode(
 
 function assistantRequest(
   state: AssistantState,
-  node: AssistantMessageNode | undefined,
+  result: AssistantRequestResult | undefined,
   boundary: { seq: number; time: number } | undefined,
 ): Extract<RequestView, { purpose: 'assistant' }> | undefined {
   if (!state.started) return undefined
-  const status = node !== undefined && node.interrupted !== true
+  const status = result !== undefined && result.interrupted !== true
     ? 'complete'
     : state.retry !== undefined || boundary !== undefined ? 'error' : 'running'
   return {
@@ -309,7 +301,7 @@ function assistantRequest(
     turn: state.turn,
     step: state.step,
     startedAt: state.startTime,
-    completedAt: node?.time ?? boundary?.time ?? null,
+    completedAt: result?.time ?? boundary?.time ?? null,
     status,
     ...(state.retry === undefined
       ? {}
@@ -320,11 +312,11 @@ function assistantRequest(
         ...(state.retry.maxRetries === undefined ? {} : { maxRetries: state.retry.maxRetries }),
         retryDelayMs: state.retry.delayMs,
       }),
-    ...(node?.messageId === undefined
+    ...(result?.messageId === undefined
       ? {}
       : {
-        resultSeq: node.seq,
-        ...(node.providerMetadata === undefined ? {} : { providerMetadata: node.providerMetadata }),
+        resultSeq: result.seq,
+        ...(result.providerMetadata === undefined ? {} : { providerMetadata: result.providerMetadata }),
       }),
     ...(state.usage === undefined ? {} : { usage: state.usage }),
   }
@@ -363,7 +355,7 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
     if (match.event.type === 'assistant/live-chunk') {
       return updateChunk(context.state, match.event.data.chunk, match.event.seq, match.event.time)
     }
-    if (match.event.type === 'assistant/message') return settleMessage(context.state, match, match.event)
+    if (match.event.type === 'assistant/message') return settleMessage(context.state, match.event)
     if (match.event.type === 'assistant/attempt') return settleTiming(context.state, match.event)
     if (match.event.type === 'step/end') return { ...context.state, stepEnd: match }
     if (match.event.type !== 'llm/retry') return context.state
@@ -396,14 +388,16 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
   },
   buildViewNode: (context) => {
     const state = context.state ?? fallbackState(context)
-    if (state === undefined) return null
-    const node = finalNode(state, context)
     const boundary = closedBoundary(context)
-    const partial: PartialAssistant | null = node === undefined && boundary === undefined && state.sawChunk
+    if (state === undefined) return null
+    const node = interruptionNode(state, boundary)
+    const partial: PartialAssistant | null = state.final === undefined
+      && node === undefined
+      && boundary === undefined
+      && state.sawChunk
       ? { turn: state.turn, step: state.step, blocks: compactBlocks(state.blocks) }
       : null
-    const request = assistantRequest(state, node, boundary)
-    if (node === undefined && partial === null && request === undefined) return null
+    const request = assistantRequest(state, state.final, boundary)
     return trajectoryNode(context, state.startSeq, {
       kind: 'assistant',
       ...(node === undefined ? {} : { node }),
@@ -411,6 +405,51 @@ const trajectoryAssistantDefinition: ConversationNodeDefinition<AssistantState> 
       ...(request === undefined ? {} : { request }),
     })
   },
+}
+
+/** One durable assistant/message record, independent of its request Step. */
+const trajectoryAssistantMessageDefinition: ConversationNodeDefinition<AssistantMessageNode> = {
+  kind: 'trajectory-assistant-message',
+  target: 'trajectory',
+  match: event => event.type === 'assistant/message'
+    ? { id: event.data.message.id, role: 'start' }
+    : null,
+  start: (_context, match) => {
+    if (match.event.type !== 'assistant/message') {
+      throw new Error('trajectory-assistant-message start requires assistant/message')
+    }
+    const event = match.event
+    return {
+      kind: 'assistant',
+      seq: event.seq,
+      messageId: event.data.message.id,
+      time: event.time,
+      turn: event.data.turn,
+      step: event.data.step,
+      blocks: toAssistantBlocks(event.data.message.content),
+      usage: event.data.usage,
+      providerMetadata: {
+        provider: event.data.message.source.provider,
+        model: event.data.message.source.model,
+      },
+      timing: {
+        stepStartTime: match.location.kind === 'step'
+          ? match.location.step.start?.time ?? null
+          : null,
+        firstTokenTime: assistantStreamFirstTokenTime(event.data.stream) ?? null,
+        completedTime: event.time,
+      },
+      ...(event.data.interrupted === true ? { interrupted: true } : {}),
+    }
+  },
+  update: context => context.state,
+  buildViewNode: context => context.state === undefined
+    ? null
+    : trajectoryNode(context, context.state.seq, {
+      kind: 'assistant',
+      node: context.state,
+      partial: null,
+    }),
 }
 
 interface TurnEndState {
@@ -463,5 +502,6 @@ const trajectoryTurnEndDefinition: ConversationNodeDefinition<TurnEndState> = {
  */
 export function registerTrajectoryAssistantDefinition(ctx: Context): void {
   ctx.uiConversation.events.register(trajectoryAssistantDefinition)
+  ctx.uiConversation.events.register(trajectoryAssistantMessageDefinition)
   ctx.uiConversation.events.register(trajectoryTurnEndDefinition)
 }
