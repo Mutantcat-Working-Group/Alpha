@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-skill-badge",
   "description": "Bundled Alpha badge skill provider",
-  "version": "1.0.20261218",
+  "version": "1.0.20261219",
   "publishConfig": {
     "access": "public"
   },

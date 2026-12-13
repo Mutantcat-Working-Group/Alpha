@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-session-reference",
   "description": "Cross-session snapshot references and durable untrusted model context (ctx.sessionReferenceResolver)",
-  "version": "1.0.20261218",
+  "version": "1.0.20261219",
   "publishConfig": {
     "access": "public"
   },

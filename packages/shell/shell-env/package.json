@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-shell-env",
   "description": "Tool-independent managed DSH_* shell environment registry",
-  "version": "1.0.20261218",
+  "version": "1.0.20261219",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-message-feedback",
   "description": "Canonical Session-log ratings and notes for finalized assistant messages",
-  "version": "1.0.20261218",
+  "version": "1.0.20261219",
   "publishConfig": {
     "access": "public"
   },
