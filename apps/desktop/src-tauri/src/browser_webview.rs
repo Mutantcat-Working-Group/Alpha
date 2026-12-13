@@ -1,6 +1,8 @@
 //! Native placement and construction of browser and component-picker child webviews.
 
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewBuilder, Window};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Webview, WebviewBuilder, Window};
 
 /// Convert a CSS carrier rectangle to window-relative physical pixels.
 /// On macOS, WebKit insets the main document by the native view's safe area; child

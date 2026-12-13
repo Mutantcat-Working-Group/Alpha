@@ -624,10 +624,15 @@ fn is_component_picker_navigation(url: &Url) -> bool {
 /// @param key - tab key whose document changed URL.
 /// @param url - private report URL supplied by the navigation callback.
 fn emit_browser_document_url(app: &AppHandle, key: &str, url: &Url) {
-    let report = url
+    let Some(report) = url
         .query_pairs()
-        .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))?;
-    let url = Url::parse(&report).ok()?;
+        .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))
+    else {
+        return;
+    };
+    let Some(url) = Url::parse(&report).ok() else {
+        return;
+    };
     if url.scheme() != "http" && url.scheme() != "https" {
         return;
     }
