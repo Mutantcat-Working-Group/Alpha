@@ -72,7 +72,7 @@ describe('native Browser URL reporting', () => {
     expect(webview).not.toContain('webview.url()')
     expect(webview).not.toContain('observe_url')
     expect(webview).not.toContain('window.scale_factor()')
-    expect(webview).toContain('let callback = move |native: Box<dyn std::any::Any>|')
+    expect(webview).toContain('let callback = move |native|')
     expect(webview).toContain('let _ = send.send(origin);')
     expect(webview).not.toContain('let origin = origin.unwrap_or')
     expect(source).toContain('WindowEvent::ScaleFactorChanged { scale_factor, .. }')
