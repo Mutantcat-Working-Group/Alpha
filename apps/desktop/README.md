@@ -22,6 +22,8 @@ A host an earlier launch left running owns the engine port, so a new host takes 
 
 The sidebar browser and component picker share native child-webview placement. On macOS, the shell includes the main WebView's current safe-area inset when converting a CSS carrier rectangle to window coordinates, so the document stays below its toolbar during moves and resizing. Browser documents preserve the system WebKit User-Agent and append `Safari Alpha/<version>` for browser compatibility; the main application's User-Agent is unchanged.
 
+The shell does not poll native WebView URLs from a worker. Native URL getters wait for the main thread and can deadlock during a re-entrant WebView callback. Page loads report their committed URL through the native page-load callback; an initialization script reports history and fragment changes through a cancelled private navigation without changing the page title. Child placement uses the scale factor cached by the main thread's window event handler.
+
 ## macOS code signing
 
 The bundled Node engine runs V8 and cannot start under the macOS hardened runtime without JIT permissions. [entitlements/alpha.plist](src-tauri/entitlements/alpha.plist) grants the JIT, unsigned-executable-memory, executable-page-protection, library-validation, and dyld-environment permissions, and `bundle.macOS.entitlements` points the Tauri bundler at it. The bundler applies that plist to every Mach-O file it signs, including the Node sidecar: a sidecar that keeps its own release signature loses these entitlements during the ad-hoc re-sign and traps immediately, which is why the plist is mandatory rather than optional.

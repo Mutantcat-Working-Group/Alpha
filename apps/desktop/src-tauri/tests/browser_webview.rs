@@ -43,7 +43,8 @@ mod macos {
         rect: &Value,
     ) -> (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>) {
         super::browser_webview::placement(
-            app,
+            super::browser_webview::viewport_origin(app),
+            2.0,
             rect["x"].as_f64().unwrap(),
             rect["y"].as_f64().unwrap(),
             rect["width"].as_f64().unwrap(),
@@ -112,10 +113,6 @@ mod macos {
         let (complete, result) = mpsc::channel();
         tauri::Builder::default()
             .setup(move |app| {
-                let main_thread = objc2::MainThreadMarker::new().unwrap();
-                let empty = unsafe { objc2_web_kit::WKWebView::new(main_thread) };
-                assert!(unsafe { empty.URL() }.is_none());
-                assert!(super::browser_webview::native_url(&empty).is_none());
                 let (ready, loaded) = mpsc::channel();
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::External(format!("http://{address}/").parse().unwrap()))
                     .title("Alpha browser regression")
@@ -133,18 +130,19 @@ mod macos {
                         let rect = carrier(&main);
                         let (position, size) = placement(&handle, &rect);
                         let (ready, loaded) = mpsc::channel();
+                        let (url_changed, urls) = mpsc::channel();
                         let child = super::browser_webview::add_child(
                             &window,
                             WebviewBuilder::new("browser-fixture", WebviewUrl::External(format!("http://{address}/document").parse().unwrap()))
+                                .on_navigation(move |url| {
+                                    let _ = url_changed.send(url);
+                                    true
+                                })
                                 .on_page_load(move |_, page| {
                                     if page.event() == tauri::webview::PageLoadEvent::Finished { let _ = ready.send(()); }
                                 }),
                             position, size,
                         ).unwrap();
-                        let (url_changed, urls) = mpsc::channel();
-                        super::browser_webview::observe_url(handle.clone(), "browser-fixture".to_string(), move |url| {
-                            let _ = url_changed.send(url);
-                        });
                         loaded.recv_timeout(WAIT).expect("browser document loaded");
                         assert_eq!(evaluate(&child, "document.body.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))"), json!(false));
                         assert_eq!(evaluate(&child, "document.querySelector('#query').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true,cancelable:true}))"), json!(true));

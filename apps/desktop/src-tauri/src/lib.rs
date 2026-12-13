@@ -96,7 +96,8 @@ const COMPONENT_PICKER_RESULT_LIMIT: usize = 512 * 1024;
 const BROWSER_DOCUMENT_EVENT: &str = "alpha-browser-document";
 /// Label prefix of the persistent Browser document child webview.
 const BROWSER_DOCUMENT_LABEL: &str = "browser-document";
-
+/// Private navigation scheme used by Browser documents to report their current URL.
+const BROWSER_DOCUMENT_URL_SCHEME: &str = "alpha-browser-document";
 /// Picker script installed in whichever webview carries the picked page.
 ///
 /// The script installs once per document and re-arms on every later evaluation,
@@ -284,6 +285,39 @@ const COMPONENT_PICKER_SCRIPT: &str = r#"
   };
   globalThis.__ALPHA_COMPONENT_PICKER__ = { start, stop };
   start();
+})();
+"#;
+
+/// Report history and fragment changes through a cancelled hidden-frame navigation.
+///
+/// The navigation callback already runs on the main thread with the requested URL.
+/// Reading the native URL from a worker instead blocks that same thread and can
+/// deadlock while Windows dispatches a re-entrant WebView callback.
+const BROWSER_DOCUMENT_URL_SCRIPT: &str = r#"
+(() => {
+  if (window.self !== window.top) return;
+  if (globalThis.__ALPHA_BROWSER_URL_REPORTER__ !== undefined) return;
+  const publish = () => {
+    const frame = document.createElement("iframe");
+    frame.hidden = true;
+    frame.src = "alpha-browser-document:report?url=" + encodeURIComponent(location.href);
+    document.documentElement.append(frame);
+    setTimeout(() => frame.remove(), 0);
+  };
+  for (const method of ["pushState", "replaceState"]) {
+    const original = history[method];
+    history[method] = function (...args) {
+      const result = original.apply(this, args);
+      publish();
+      return result;
+    };
+  }
+  const forward = () => publish();
+  addEventListener("popstate", forward);
+  addEventListener("hashchange", forward);
+  globalThis.__ALPHA_BROWSER_URL_REPORTER__ = publish;
+  if (document.documentElement === null) addEventListener("DOMContentLoaded", publish, { once: true });
+  else publish();
 })();
 "#;
 
@@ -585,6 +619,28 @@ fn is_component_picker_navigation(url: &Url) -> bool {
     url.as_str().starts_with(&format!("{COMPONENT_PICKER_ORIGIN}/"))
 }
 
+/// Report the current Browser document URL carried by its private navigation.
+/// @param app - shell that owns the Browser document event.
+/// @param key - tab key whose document changed URL.
+/// @param url - private report URL supplied by the navigation callback.
+fn emit_browser_document_url(app: &AppHandle, key: &str, url: &Url) {
+    let report = url
+        .query_pairs()
+        .find_map(|(key, value)| (key == "url").then(|| value.into_owned()))?;
+    let url = Url::parse(&report).ok()?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return;
+    }
+    let _ = app.emit(
+        BROWSER_DOCUMENT_EVENT,
+        BrowserDocumentEvent {
+            key: key.to_string(),
+            status: "loaded",
+            url: Some(url.to_string()),
+        },
+    );
+}
+
 /// Report one intercepted component-picker navigation to the Web client.
 ///
 /// Every carrier reports through the same private origin, so the decoding is
@@ -812,8 +868,14 @@ async fn start_component_picker(
         .ok_or_else(|| "component picker: main window unavailable".to_string())?;
     let event_request_id = request.request_id.clone();
     let handle = app.clone();
-    let (position, size) =
-        browser_document_placement(&app, request.x, request.y, request.width, request.height)?;
+    let (position, size) = browser_document_placement(
+        browser_webview::viewport_origin(&app),
+        window_scale_factor(&app),
+        request.x,
+        request.y,
+        request.width,
+        request.height,
+    )?;
     let webview = browser_webview::add_child(
         &window,
         WebviewBuilder::new(label, WebviewUrl::External(target))
@@ -880,6 +942,10 @@ struct BrowserDocumentRequest {
 #[derive(Default)]
 struct BrowserDocumentState(Mutex<BrowserDocumentRegistry>);
 
+/// Window scale factor refreshed by native window events.
+#[derive(Default)]
+struct WindowScaleFactor(Mutex<f64>);
+
 /// Live Browser document child webviews keyed by the Web client's tab key.
 #[derive(Default)]
 struct BrowserDocumentRegistry {
@@ -941,8 +1007,14 @@ async fn open_browser_document(
     if target.scheme() != "http" && target.scheme() != "https" {
         return Err("browser document: only HTTP(S) URLs are supported".to_string());
     }
-    let (position, size) =
-        browser_document_placement(&app, request.x, request.y, request.width, request.height)?;
+    let (position, size) = browser_document_placement(
+        browser_webview::viewport_origin(&app),
+        window_scale_factor(&app),
+        request.x,
+        request.y,
+        request.width,
+        request.height,
+    )?;
     let window = app
         .get_window("main")
         .ok_or_else(|| "browser document: main window unavailable".to_string())?;
@@ -970,6 +1042,7 @@ async fn open_browser_document(
     let webview = browser_webview::add_child(
         &window,
         WebviewBuilder::new(label.clone(), WebviewUrl::External(target))
+            .initialization_script(BROWSER_DOCUMENT_URL_SCRIPT)
             .on_page_load({
                 let emitter = app.clone();
                 let key = request.key.clone();
@@ -1007,6 +1080,10 @@ async fn open_browser_document(
                 let handle = app.clone();
                 let key = request.key.clone();
                 move |url| {
+                    if url.scheme() == BROWSER_DOCUMENT_URL_SCHEME {
+                        emit_browser_document_url(&handle, &key, url);
+                        return false;
+                    }
                     if !is_component_picker_navigation(url) {
                         return true;
                     }
@@ -1033,18 +1110,16 @@ async fn open_browser_document(
             .map_err(|_| "browser document: state lock poisoned".to_string())?;
         registry.documents.insert(request.key.clone(), webview);
     }
-    let emitter = app.clone();
-    browser_webview::observe_url(app, label, move |url| {
-        let _ = emitter.emit(
-            BROWSER_DOCUMENT_EVENT,
-            BrowserDocumentEvent {
-                key: request.key.clone(),
-                status: "loaded",
-                url: Some(url.to_string()),
-            },
-        );
-    });
     Ok(())
+}
+
+/// Read the last scale factor delivered by the native window.
+/// @param app - shell whose window event handler refreshes the value.
+/// @returns the latest window scale factor.
+fn window_scale_factor(app: &AppHandle) -> f64 {
+    app.try_state::<WindowScaleFactor>()
+        .and_then(|state| state.0.lock().ok().map(|value| *value))
+        .unwrap_or(1.0)
 }
 
 /// Reposition one open native Browser document child webview.
@@ -1066,7 +1141,14 @@ fn move_browser_document(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let (position, size) = browser_document_placement(&app, x, y, width, height)?;
+    let (position, size) = browser_document_placement(
+        browser_webview::viewport_origin(&app),
+        window_scale_factor(&app),
+        x,
+        y,
+        width,
+        height,
+    )?;
     let webview = state
         .0
         .lock()
@@ -1132,6 +1214,7 @@ pub fn run() {
             app.manage(HostState::default());
             app.manage(Supervision::default());
             app.manage(EngineUrl::default());
+            app.manage(WindowScaleFactor::default());
             app.manage(ComponentPickerState::default());
             app.manage(BrowserDocumentState::default());
             let handle = app.handle().clone();
@@ -1386,8 +1469,22 @@ fn build_window(
     })
     .build()
     .map_err(|error| format!("Alpha could not open its window: {error}"))?;
+    if let Ok(scale) = window.scale_factor() {
+        if let Some(state) = handle.try_state::<WindowScaleFactor>() {
+            if let Ok(mut held) = state.0.lock() {
+                *held = scale;
+            }
+        }
+    }
     let close_handle = handle.clone();
     window.on_window_event(move |event| {
+        if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+            if let Some(state) = close_handle.try_state::<WindowScaleFactor>() {
+                if let Ok(mut held) = state.0.lock() {
+                    *held = *scale_factor;
+                }
+            }
+        }
         if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
             close_handle.exit(0);
         }

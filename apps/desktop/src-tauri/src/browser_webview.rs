@@ -2,80 +2,19 @@
 
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Webview, WebviewBuilder, Window};
 
-/// Observe committed URLs, including same-document history and fragment changes.
-/// The worker exits when the uniquely labelled child is removed from Tauri.
-/// @param app - application that owns the child.
-/// @param label - unique child webview label.
-/// @param changed - receives each distinct URL without exposing IPC to the page.
-pub(crate) fn observe_url(
-    app: AppHandle,
-    label: String,
-    changed: impl Fn(url::Url) + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        let mut previous = None;
-        loop {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            let Some(webview) = app.get_webview(&label) else {
-                break;
-            };
-            let Ok(url) = committed_url(&webview) else {
-                break;
-            };
-            let Some(url) = url else { continue };
-            if previous.as_ref() != Some(&url) {
-                previous = Some(url.clone());
-                changed(url);
-            }
-        }
-    });
-}
-
-/// Read a committed URL, allowing WebKit's empty URL while a document loads.
-/// @param webview - live document whose native URL is read on the main thread.
-/// @returns the committed URL, or no URL before WebKit commits a document.
-#[cfg(target_os = "macos")]
-fn committed_url(webview: &Webview) -> Result<Option<url::Url>, String> {
-    let (send, receive) = std::sync::mpsc::channel();
-    webview
-        .with_webview(move |native| {
-            // Wry's URL getter unwraps WKWebView.URL, which is nil during navigation.
-            let view = unsafe { &*(native.inner() as *const objc2_web_kit::WKWebView) };
-            let _ = send.send(native_url(view));
-        })
-        .map_err(|error| error.to_string())?;
-    receive.recv().map_err(|error| error.to_string())
-}
-
-/// Read WebKit's nullable document URL on the main thread.
-/// @param view - WKWebView retained by the caller for this read.
-/// @returns a parsed URL after the first navigation commits.
-#[cfg(target_os = "macos")]
-pub(crate) fn native_url(view: &objc2_web_kit::WKWebView) -> Option<url::Url> {
-    unsafe { view.URL() }
-        .and_then(|url| url.absoluteString())
-        .and_then(|value| url::Url::parse(&value.to_string()).ok())
-}
-
-/// Read the platform URL without macOS's nullable WKWebView property.
-/// @param webview - live document to inspect.
-/// @returns the platform's current document URL.
-#[cfg(not(target_os = "macos"))]
-fn committed_url(webview: &Webview) -> Result<Option<url::Url>, String> {
-    webview.url().map(Some).map_err(|error| error.to_string())
-}
-
 /// Convert a CSS carrier rectangle to window-relative physical pixels.
 /// On macOS, WebKit insets the main document by the native view's safe area; child
 /// webviews use the enclosing content view's coordinates without that inset.
-/// @param app - application handle that owns the main window.
+/// @param origin - main document origin already read on the main thread.
+/// @param scale_factor - window scale factor already read on the main thread.
 /// @param x - carrier rectangle left edge in CSS pixels.
 /// @param y - carrier rectangle top edge in CSS pixels.
 /// @param width - carrier rectangle width in CSS pixels.
 /// @param height - carrier rectangle height in CSS pixels.
 /// @returns the physical position and size, or the refusal reason.
 pub(crate) fn placement(
-    app: &AppHandle,
+    origin: (f64, f64),
+    scale_factor: f64,
     x: f64,
     y: f64,
     width: f64,
@@ -90,18 +29,15 @@ pub(crate) fn placement(
     {
         return Err("native child webview: rectangle is invalid".to_string());
     }
-    let window = app
-        .get_window("main")
-        .ok_or_else(|| "native child webview: main window unavailable".to_string())?;
-    let scale_factor = match window.scale_factor() {
-        Ok(scale) if scale.is_finite() && scale > 0.0 => scale,
-        _ => 1.0,
+    let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
     };
     let to_physical = |value: f64| (value * scale_factor).round();
-    let (origin_x, origin_y) = viewport_origin(app)?;
     let position = PhysicalPosition::new(
-        to_physical(origin_x + x) as i32,
-        to_physical(origin_y + y) as i32,
+        to_physical(origin.0 + x) as i32,
+        to_physical(origin.1 + y) as i32,
     );
     let size = PhysicalSize::new(
         to_physical(width).max(1.0) as u32,
@@ -111,38 +47,50 @@ pub(crate) fn placement(
 }
 
 /// Read the main document's logical origin in the window's content view.
-/// AppKit geometry is accessed only from Tauri's main-thread callback.
+/// AppKit geometry is read in a scheduled main-thread callback. The caller may
+/// wait for its result because the callback no longer waits for the caller.
 #[cfg(target_os = "macos")]
-fn viewport_origin(app: &AppHandle) -> Result<(f64, f64), String> {
-    let main = app
-        .get_webview("main")
-        .ok_or_else(|| "native child webview: main webview unavailable".to_string())?;
+pub(crate) fn viewport_origin(app: &AppHandle) -> (f64, f64) {
+    let Some(main) = app.get_webview("main") else {
+        return (0.0, 0.0);
+    };
     let (send, receive) = std::sync::mpsc::channel();
-    main.with_webview(move |native| {
-        // Tauri keeps the WKWebView alive for this main-thread callback.
-        let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
-        let result = unsafe { view.superview() }
-            .map(|parent| {
-                let frame = view.frame();
-                let inset = view.safeAreaInsets();
-                let top = if parent.isFlipped() {
-                    frame.origin.y
-                } else {
-                    parent.bounds().size.height - frame.origin.y - frame.size.height
-                };
-                (frame.origin.x + inset.left, top + inset.top)
-            })
-            .ok_or_else(|| "native child webview: main view is detached".to_string());
-        let _ = send.send(result);
-    })
-    .map_err(|error| error.to_string())?;
-    receive.recv().map_err(|error| error.to_string())?
+    let read = move || {
+        let origin = main.with_webview(move |native| {
+            // Tauri keeps the WKWebView alive for this main-thread callback.
+            let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
+            unsafe { view.superview() }
+                .map(|parent| {
+                    let frame = view.frame();
+                    let inset = view.safeAreaInsets();
+                    let top = if parent.isFlipped() {
+                        frame.origin.y
+                    } else {
+                        parent.bounds().size.height - frame.origin.y - frame.size.height
+                    };
+                    (frame.origin.x + inset.left, top + inset.top)
+                })
+                .unwrap_or((0.0, 0.0))
+        });
+        let origin = origin.unwrap_or((0.0, 0.0));
+        let _ = send.send(origin);
+        origin
+    };
+    if objc2::MainThreadMarker::new().is_some() {
+        return read();
+    }
+    if app.run_on_main_thread(read).is_err() {
+        return (0.0, 0.0);
+    }
+    receive
+        .recv_timeout(std::time::Duration::from_secs(1))
+        .unwrap_or((0.0, 0.0))
 }
 
 /// Other platforms expose the main document at the content view's origin.
 #[cfg(not(target_os = "macos"))]
-fn viewport_origin(_app: &AppHandle) -> Result<(f64, f64), String> {
-    Ok((0.0, 0.0))
+pub(crate) fn viewport_origin(_app: &AppHandle) -> (f64, f64) {
+    (0.0, 0.0)
 }
 
 /// Attach a browser document to the shell window.

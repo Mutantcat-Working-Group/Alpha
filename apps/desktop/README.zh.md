@@ -22,6 +22,8 @@ Host 在报告就绪前退出、就绪后引擎端口仍拒绝连接、或就绪
 
 右侧栏浏览器和组件选取器共用原生子 WebView 定位逻辑。在 macOS 上，shell 将 CSS 载体矩形转换为窗口坐标时计入主 WebView 当前的安全区内边距，确保文档在移动和缩放时保持在工具栏下方。浏览器文档保留系统 WebKit 的 User-Agent，并追加 `Safari Alpha/<version>` 以兼容网站；主应用的 User-Agent 不变。
 
+Shell 不从工作线程轮询原生 WebView URL。原生 URL getter 需要等待主线程，在 WebView 回调重入期间可能死锁。页面加载通过原生页面加载回调上报已提交的 URL；初始化脚本通过取消的私有导航上报历史记录和片段变化，不改写页面标题。子 WebView 定位使用主线程窗口事件处理器缓存的缩放比例。
+
 ## macOS 代码签名
 
 内置 Node 引擎运行 V8，在没有 JIT 权限的情况下无法在 macOS 强化运行时下启动。[entitlements/alpha.plist](src-tauri/entitlements/alpha.plist) 授予 JIT、未签名可执行内存、可执行页保护、库加载校验和 dyld 环境变量权限，`bundle.macOS.entitlements` 让 Tauri 打包器使用它。打包器会把该 plist 应用到它签名的每个 Mach-O 文件，包括 Node sidecar：保留自身发布签名的 sidecar 在 ad-hoc 重签名过程中会丢掉这些 entitlement 并立即 trap，因此该 plist 是必需而非可选。
