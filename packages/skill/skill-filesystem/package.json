@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-skill-filesystem",
   "description": "Local filesystem skill provider for the Alpha",
-  "version": "1.0.20261219",
+  "version": "1.0.20261220",
   "publishConfig": {
     "access": "public"
   },
