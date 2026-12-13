@@ -23,8 +23,8 @@ interface ReportHarness {
   readonly location: { href: string }
   readonly globalThis: Record<string, unknown>
   readonly history: {
-    pushState: (...args: unknown[]) => void
-    replaceState: (...args: unknown[]) => void
+    pushState: (_state: unknown, _title: unknown, url?: string | URL | null) => void
+    replaceState: (_state: unknown, _title: unknown, url?: string | URL | null) => void
   }
   readonly addEventListener: (name: string, listener: () => void) => void
 }
