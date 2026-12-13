@@ -1,6 +1,8 @@
 //! Native placement and construction of browser and component-picker child webviews.
 
 #[cfg(target_os = "macos")]
+use tauri::webview::PlatformWebview;
+#[cfg(target_os = "macos")]
 use tauri::Manager;
 use tauri::{AppHandle, PhysicalPosition, PhysicalSize, Webview, WebviewBuilder, Window};
 
@@ -58,7 +60,7 @@ pub(crate) fn viewport_origin(app: &AppHandle) -> (f64, f64) {
     };
     let (send, receive) = std::sync::mpsc::channel();
     let read = move || {
-        let callback = move |native| {
+        let callback = move |native: PlatformWebview| {
             // Tauri keeps the WKWebView alive for this main-thread callback.
             let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
             let origin = unsafe { view.superview() }
