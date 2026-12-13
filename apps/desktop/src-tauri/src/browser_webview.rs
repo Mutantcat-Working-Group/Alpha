@@ -58,10 +58,10 @@ pub(crate) fn viewport_origin(app: &AppHandle) -> (f64, f64) {
     };
     let (send, receive) = std::sync::mpsc::channel();
     let read = move || {
-        let origin = main.with_webview(move |native| {
+        let callback = move |native: Box<dyn std::any::Any>| {
             // Tauri keeps the WKWebView alive for this main-thread callback.
             let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
-            unsafe { view.superview() }
+            let origin = unsafe { view.superview() }
                 .map(|parent| {
                     let frame = view.frame();
                     let inset = view.safeAreaInsets();
@@ -72,14 +72,16 @@ pub(crate) fn viewport_origin(app: &AppHandle) -> (f64, f64) {
                     };
                     (frame.origin.x + inset.left, top + inset.top)
                 })
-                .unwrap_or((0.0, 0.0))
-        });
-        let origin = origin.unwrap_or((0.0, 0.0));
-        let _ = send.send(origin);
-        origin
+                .unwrap_or((0.0, 0.0));
+            let _ = send.send(origin);
+        };
+        if main.with_webview(callback).is_err() {
+            let _ = send.send((0.0, 0.0));
+        }
     };
     if objc2::MainThreadMarker::new().is_some() {
-        return read();
+        read();
+        return receive.recv().unwrap_or((0.0, 0.0));
     }
     if app.run_on_main_thread(read).is_err() {
         return (0.0, 0.0);
