@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-/* oxlint-disable typescript/unbound-method -- Provider disposal mocks are standalone functions, not service methods. */
 import { Context } from '@mutantcat/cordis'
 import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
 import CommandRuntime from '@mutantcat/dsh-commands'
@@ -564,7 +563,6 @@ describe('tool-swarm', () => {
 
   it('stringifies non-Error member rejections', async () => {
     const { agent, tool, start } = await directHarness()
-    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Verify non-Error provider failures become diagnostics.
     start.mockResolvedValue(runWith(Promise.reject('plain rejection')))
     const result = await tool.execute(args(['a', 'b'], { max_concurrency: 1 }), directExecution(agent))
     expect(result).toMatchObject({
