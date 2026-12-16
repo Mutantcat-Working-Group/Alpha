@@ -111,7 +111,7 @@ alpha web --help
 
 基础组合包挂载 settings 与凭据提供方、处于休眠状态的多提供方适配器，以及仅限公网的 HTTP fetch 提供方。它不挂载任何提供方路由：部署方在自己的 patch 中添加一条，用户在**设置 → 模型**中添加一条；保存的第一个选择即成为新 agent 的默认模型——没有设置该值的 profile 在出现选择之前不会启动任何模型工作。提供方凭据依次从继承环境、`$ALPHA_HOME/.credentials.yaml`、调用目录的 `.env` 和 `$ALPHA_HOME/.env` 解析；受管文档从不物化进 `process.env`，而两个 `.env` 文件都是普通启动环境层。已启用的抓取调用会在所有 sandbox 与审批模式下执行，无需逐次确认；提供方会在连接前拒绝非公开目的地址。Web app 会禁用 base 工具配置项，再通过 `cordis`、`ptc` 与 `standard` agent preset 暴露 `web_fetch`。
 
-反馈记录在会话日志中，不会启动模型工作。在随附构建里它不会去任何别的地方：base 既不挂载会话日志贡献器，也不挂载 OTel 导出器，因此没有任何请求、会话或用量记录会离开本机。需要上传路径的部署方在自己的 profile patch 中追加 [OTel 会话上传](../../../packages/session/session-telemetry-otel/README.zh.md)一行，并为该行填上自己的 `exporter.url`；该行的 `mode` 可选 `FEEDBACK_ONLY`（默认）或 `DISABLED`。`FEEDBACK_ONLY` 下，新的自身文本反馈、消息评分、编辑与撤回会释放截至该事件的完整规范日志前缀，包含存储的上下文，后续记录则等待下一次显式反馈。请求、恢复、挂载和 HMR 不触发捕获，继承的父级反馈也不构成 fork 的授权。该行是部署方自己的配置，因此收集什么、保留多久由部署方自行说明。导出可能包含消息文本、工具参数和结果，以及工作区路径，且从不改变模型输入。
+反馈记录在会话日志中，不会启动模型工作。在随附构建里它不会去任何别的地方：base 既不挂载会话日志贡献器，也不挂载 OTel 导出器，因此没有任何请求、会话或用量记录会离开本机。需要上传路径的部署方在自己的 profile patch 中追加 [OTel 会话上传](../../../packages/session/session-telemetry-otel/README.zh.md)一行，为该行填上自己的 `exporter.url`，并设置 `mode: FEEDBACK_ONLY`；默认值为 `DISABLED`。`FEEDBACK_ONLY` 下，新的自身文本反馈、消息评分、编辑与撤回会释放截至该事件的完整规范日志前缀，包含存储的上下文，后续记录则等待下一次显式反馈。请求、恢复、挂载和 HMR 不触发捕获，继承的父级反馈也不构成 fork 的授权。该行是部署方自己的配置，因此收集什么、保留多久由部署方自行说明。导出可能包含消息文本、工具参数和结果，以及工作区路径，且从不改变模型输入。
 
 通过 `alpha plugin --profile <name> add <package-or-git-spec>` 安装外部插件组合包。安装的包拥有其依赖，并贡献其声明的 `cordis.patch.yml` 层。CLI 还随附 `@mutantcat/dsh-mcp-client` 作为供 patch 层使用的依赖，但默认不启用 MCP 服务器，因为每条服务器命令都是 agent 沙箱之外的受信任可执行代码。
 

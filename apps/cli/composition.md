@@ -122,6 +122,8 @@ flowchart LR
   cfg --> plugin_dsh_base_subagent
   plugin_dsh_base_subagent_spawn_in_process["subagent-spawn-in-process<br/>@mutantcat/dsh-subagent-spawn-in-process"]
   cfg --> plugin_dsh_base_subagent_spawn_in_process
+  plugin_dsh_base_advisor["advisor<br/>@mutantcat/dsh-advisor"]
+  cfg --> plugin_dsh_base_advisor
   plugin_dsh_base_subagent_fork_in_process["subagent-fork-in-process<br/>@mutantcat/dsh-subagent-fork-in-process"]
   cfg --> plugin_dsh_base_subagent_fork_in_process
   plugin_dsh_base_tool_subagent_control["tool-subagent-control<br/>@mutantcat/dsh-tool-subagent-control"]
@@ -235,6 +237,7 @@ flowchart LR
 | `command-compact` | `@mutantcat/dsh-command-compact` |
 | `subagent` | `@mutantcat/dsh-subagent` |
 | `subagent-spawn-in-process` | `@mutantcat/dsh-subagent-spawn-in-process` |
+| `advisor` | `@mutantcat/dsh-advisor` |
 | `subagent-fork-in-process` | `@mutantcat/dsh-subagent-fork-in-process` |
 | `tool-subagent-control` | `@mutantcat/dsh-tool-subagent-control` |
 | `tool-subagent-list-agents` | `@mutantcat/dsh-tool-subagent-control/list-agents` |

@@ -52,12 +52,16 @@ export type SubagentListEntry =
       readonly mode: 'one-shot'
       /** Optional durable creation label from the child's descriptor. */
       readonly label?: string
+      /** Optional parent-catalog marker copied from the creation fact. */
+      readonly tag?: 'swarm'
     }
     | {
       /** A resumable conversation. */
       readonly mode: 'continuable'
       /** Durable creation label from the child's descriptor. */
       readonly label: string
+      /** Optional parent-catalog marker copied from the creation fact. */
+      readonly tag?: 'swarm'
     }
   )
   | {

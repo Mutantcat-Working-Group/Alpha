@@ -36,7 +36,7 @@ alpha --profile sdk-minimal
 
 Use `alpha plugin --profile sdk-minimal` to manage persistent external dependencies. Profile, home, and ordered `--patch` files can replace rows or insert bundles above the complete default tree. The shipped template applies patches only at startup.
 
-The default profile does not mount [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.md), so it does not send the `dsh_session_log` field. A custom deployment can install and insert that package to opt in; once mounted, the plugin's `enabled` default is `true`.
+The default profile mounts neither [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.md) nor [`@mutantcat/dsh-plugin-package-inventory-deepseek`](../../llm/plugin-package-inventory-deepseek/README.md), so it sends neither `dsh_session_log` nor `dsh_plugin_packages`. A custom deployment can install and insert those packages to opt in. Session-log upload additionally requires `enabled: true`, which overrides its disabled default.
 
 The profile mounts exactly one persistent shell stack: Bash on Linux and macOS, or PowerShell on Windows. Both stacks use a 300-second timeout and one owner-scoped terminal; the other platform's rows remain disabled.
 

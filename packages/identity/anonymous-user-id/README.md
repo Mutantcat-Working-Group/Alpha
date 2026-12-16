@@ -25,15 +25,15 @@ Alpha uses one anonymous identifier per harness home to correlate telemetry, fee
 <a id="use-this-package"></a>
 ## Use this package
 
-When you want the records your installation sends out to be recognizable as coming from the same harness home — telemetry, feedback, and DeepSeek requests all carry one shared id — this package is what provides it. There is nothing to install or configure: the id appears automatically, and the shipped feedback, telemetry, and DeepSeek features already use it. Do not use it to identify a user or to join records across different homes; it is anonymous and home-scoped.
+When you enable session telemetry uploads and want records from the same harness home to remain recognizable, this package provides their shared id. There is nothing to install or configure: the id appears when an enabled exporter first needs it. Feedback recording and DeepSeek requests do not create or send it. Do not use it to identify a user or to join records across different homes; it is anonymous and home-scoped.
 
 ### What the id does for you
 
-Three things your installation sends out carry the same id, so records line up across all of them:
+Only an explicitly enabled telemetry exporter carries this id:
 
 - **Session telemetry** — your telemetry exports carry the id as the `user.id` resource attribute, so a collector can group an installation's records.
-- **Feedback** — each feedback acknowledgement names the anonymous installation that recorded it.
-- **DeepSeek requests** — every provider request carries the `x-deepseek-harness-user-id` header, so usage can be attributed per installation.
+- **Feedback telemetry** — `FEEDBACK_ONLY` exports include this id; local feedback recording neither creates nor reports it.
+- **DeepSeek requests** — provider requests do not carry this id or create the id file.
 
 ### Observing and resetting the id
 
@@ -96,8 +96,6 @@ Read these pages when the package-level contract is not enough. They move from t
 - [identity group map](../README.md) — the sibling packages and group scope.
 - [dsh-home-paths](../../util/home-paths/README.md) — owns `$ALPHA_HOME` and `~/.alpha` resolution.
 - [dsh-session-telemetry-otel](../../session/session-telemetry-otel/README.md) — reports the id as the OTel Resource `user.id`.
-- [dsh-command-feedback](../../feedback/command-feedback/README.md) — embeds the id in the feedback acknowledgement.
-- [dsh-llm-deepseek](../../llm/llm-deepseek/README.md) — sends `x-deepseek-harness-user-id` on provider requests.
 - [Session telemetry subsystem](../../../docs/subsystems/session-telemetry.md) — the telemetry seam and its backend contract.
 
 -----

@@ -22,7 +22,6 @@ import SessionStore, { SessionId } from '@mutantcat/dsh-session'
 import { credentialRef } from '@mutantcat/dsh-credentials'
 import LocalCredentialProvider from '@mutantcat/dsh-credentials-local'
 import FileSettingsProvider from '@mutantcat/dsh-settings-file'
-import { getOrCreateAnonymousUserId } from '@mutantcat/dsh-anonymous-user-id'
 import DeepSeekLlmApiExtensionRegistry from '@mutantcat/dsh-deepseek-llm-api-extensions'
 import * as SessionLogDeepSeek from '@mutantcat/dsh-session-log-deepseek'
 import * as DeepSeekPluginPackageInventory from '@mutantcat/dsh-plugin-package-inventory-deepseek'
@@ -171,13 +170,14 @@ describe('llm-deepseek real dynamic composition', () => {
     expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(-1)
   })
 
-  it.each(['chat-completions', 'messages'] as const)('sends the canonical session suffix by default through %s Loader composition', async (protocol) => {
+  it.each(['chat-completions', 'messages'] as const)('sends the canonical session suffix only when enabled through %s Loader composition', async (protocol) => {
     vi.stubEnv('DEEPSEEK_API_KEY', 'entry-key')
     const server = await extensionServer(protocol)
     const { ctx } = await loadComposition({
       withDynamic: false,
       baseURL: server.url,
       protocol,
+      enableSessionLog: true,
     })
     const session = ctx.sessions.create(SessionId('extension-composition-enabled'))
     session.append('turn/start', { turn: 1 })
@@ -211,7 +211,9 @@ describe('llm-deepseek real dynamic composition', () => {
     expect(ctx.get('settings')!.describe().map(entry => entry.ns)).toEqual([NS])
     await assemble(ctx, { model: 'deepseek-v4-flash', messages: [] })
     expect(serverA.headers[0]?.authorization).toBe('Bearer boot-key')
-    expect(serverA.headers[0]?.['x-deepseek-harness-user-id']).toBe(getOrCreateAnonymousUserId())
+    expect(serverA.headers[0]).not.toHaveProperty('x-deepseek-harness-user-id')
+    expect(serverA.headers[0]).not.toHaveProperty('x-deepseek-harness-session-id')
+    expect(serverA.headers[0]).not.toHaveProperty('x-deepseek-harness-compact')
 
     // External edits, exactly as a user or the web UI would leave them on disk.
     await writeFile(settingsPath, `llm-deepseek:\n  baseURL: ${serverB.url}\n`)

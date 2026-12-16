@@ -32,7 +32,7 @@ type LocalCatalogMode =
  * One complete parent-owned catalog fact. Version 0 records local creation,
  * version 1 additionally records a migrated child whose descriptor is missing
  * or unrecognized, and version 2 records an execution that ran outside a local
- * child Session.
+ * child Session. Version 3 records a tagged local one-shot child.
  */
 export type SubagentCatalogEvent =
   & {
@@ -42,6 +42,7 @@ export type SubagentCatalogEvent =
     | ({ readonly version: 0 } & LocalCatalogMode)
     | ({ readonly version: 1 } & (LocalCatalogMode | { readonly mode: 'unknown'; readonly label?: string }))
     | { readonly version: 2; readonly mode: 'external'; readonly label?: string }
+    | { readonly version: 3; readonly mode: 'one-shot'; readonly label?: string; readonly tag: 'swarm' }
   )
 
 declare module '@mutantcat/dsh-session/types' {
@@ -76,32 +77,46 @@ const continuableCatalogSchema = z.object({
   mode: z.literal('continuable'),
   label: z.string(),
 }).strict()
-const unknownCatalogSchema = oneShotCatalogSchema.extend({
+const unknownCatalogSchema = z.object({
   version: z.literal(UNKNOWN_CHILD_CATALOG_VERSION),
+  childId: sessionIdSchema,
+  childCreatedAt: z.number().int().nonnegative(),
   mode: z.literal('unknown'),
-})
-const externalCatalogSchema = oneShotCatalogSchema.extend({
+  label: z.string().optional(),
+}).strict()
+const externalCatalogSchema = z.object({
   version: z.literal(2),
+  childId: sessionIdSchema,
+  childCreatedAt: z.number().int().nonnegative(),
   mode: z.literal('external'),
+  label: z.string().optional(),
+}).strict()
+const taggedOneShotCatalogSchema = z.object({
+  version: z.literal(3),
+  childId: sessionIdSchema,
+  childCreatedAt: z.number().int().nonnegative(),
+  mode: z.literal('one-shot'),
+  label: z.string().optional(),
+  tag: z.literal('swarm'),
 })
 const eventDataSchema = z.union([
   oneShotCatalogSchema,
   externalCatalogSchema,
   continuableCatalogSchema,
   unknownCatalogSchema,
+  taggedOneShotCatalogSchema,
 ]) as unknown as z.ZodType<SubagentCatalogEvent>
-const catalogFactSchemas = [
-  oneShotCatalogSchema,
-  externalCatalogSchema,
-  continuableCatalogSchema,
-  unknownCatalogSchema,
-] as const
-const viewSchema = z.array(z.union(catalogFactSchemas.map(schema => schema
-  .omit({ version: true, childId: true, childCreatedAt: true })
-  .extend({
-    id: sessionIdSchema,
-    createdAt: schema.shape.childCreatedAt,
-  })))) as unknown as z.ZodType<SubagentCatalogEntry[]>
+const catalogViewBase = {
+  id: sessionIdSchema,
+  createdAt: z.number().int().nonnegative(),
+}
+const viewSchema = z.array(z.union([
+  z.object({ ...catalogViewBase, mode: z.literal('one-shot'), label: z.string().optional() }).strict(),
+  z.object({ ...catalogViewBase, mode: z.literal('continuable'), label: z.string() }).strict(),
+  z.object({ ...catalogViewBase, mode: z.literal('unknown'), label: z.string().optional() }).strict(),
+  z.object({ ...catalogViewBase, mode: z.literal('external'), label: z.string().optional() }).strict(),
+  z.object({ ...catalogViewBase, mode: z.literal('one-shot'), label: z.string().optional(), tag: z.literal('swarm') }).strict(),
+])) as unknown as z.ZodType<SubagentCatalogEntry[]>
 const stateSchema: z.ZodType<SubagentCatalogState> = z.object({
   inheritedEventCount: z.number().int().nonnegative() as unknown as z.ZodType<SessionLogOffset>,
   head: chunkedListSchema(eventDataSchema).optional(),
@@ -135,7 +150,7 @@ export const subagentCatalogProjectionDefinition = {
     if (event.type !== 'subagent/catalog' || event.seq < state.inheritedEventCount) return state
     return { ...state, head: appendChunkedList(state.head, eventDataSchema.parse(event.data)) }
   },
-  stateVersion: 3,
+  stateVersion: 4,
   wire: { viewSchema, view: subagentCatalogEntries },
 } satisfies ProjectionDefinition<'subagentCatalog', SubagentCatalogState>
 
@@ -144,6 +159,7 @@ export const subagentCatalogProjectionDefinition = {
  * @param parent - durable direct parent receiving the discovery fact.
  * @param child - established child's immutable Session metadata.
  * @param descriptor - mode-discriminated creation label frozen with the child.
+ * @param tag - optional parent-owned marker for a tagged one-shot child.
  */
 export function establishCatalogChild(
   parent: Session,
@@ -151,20 +167,33 @@ export function establishCatalogChild(
   descriptor:
     | { readonly mode: 'one-shot'; readonly label?: string }
     | { readonly mode: 'continuable'; readonly label: string },
+  tag?: 'swarm',
 ): void {
-  parent.append('subagent/catalog', descriptor.mode === 'one-shot'
-    ? {
-      version: SUBAGENT_CATALOG_VERSION,
-      childId: child.id,
-      childCreatedAt: child.createdAt,
-      mode: descriptor.mode,
-      ...descriptor.label === undefined ? {} : { label: descriptor.label },
-    }
-    : {
-      version: SUBAGENT_CATALOG_VERSION,
-      childId: child.id,
-      childCreatedAt: child.createdAt,
-      mode: descriptor.mode,
-      label: descriptor.label,
-    })
+  if (descriptor.mode === 'one-shot') {
+    const label = descriptor.label === undefined ? {} : { label: descriptor.label }
+    parent.append('subagent/catalog', tag === undefined
+      ? {
+        version: SUBAGENT_CATALOG_VERSION,
+        childId: child.id,
+        childCreatedAt: child.createdAt,
+        mode: 'one-shot',
+        ...label,
+      }
+      : {
+        version: 3,
+        childId: child.id,
+        childCreatedAt: child.createdAt,
+        mode: 'one-shot',
+        tag,
+        ...label,
+      })
+    return
+  }
+  parent.append('subagent/catalog', {
+    version: SUBAGENT_CATALOG_VERSION,
+    childId: child.id,
+    childCreatedAt: child.createdAt,
+    mode: 'continuable',
+    label: descriptor.label,
+  })
 }

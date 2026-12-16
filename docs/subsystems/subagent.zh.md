@@ -50,6 +50,8 @@ interface SubagentCapabilities {
 interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
+  /** Optional parent-catalog marker for a specialized one-shot delegation. */
+  readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */
   readonly prompt: ContentBlock[]
   /**

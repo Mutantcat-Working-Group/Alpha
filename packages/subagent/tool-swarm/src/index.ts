@@ -1,0 +1,540 @@
+/**
+ * Persistent per-session swarm mode and bounded one-shot delegation.
+ * @module @mutantcat/dsh-tool-swarm
+ */
+
+import { Context } from '@mutantcat/cordis'
+import z from '@mutantcat/schemastery'
+import { z as zod } from 'zod'
+import type { Agent } from '@mutantcat/dsh-agent'
+import { brandString } from '@mutantcat/dsh-brand'
+import type { CommandDefinitionId } from '@mutantcat/dsh-commands'
+import type { ContentBlock } from '@mutantcat/dsh-llm'
+import { scopeChainOf, scopeOf } from '@mutantcat/dsh-scope'
+import type { ScopeKey } from '@mutantcat/dsh-scope'
+import type { Session } from '@mutantcat/dsh-session'
+import type { ProjectionDefinition } from '@mutantcat/dsh-session-projection'
+import { defineTool, type ToolDefinition } from '@mutantcat/dsh-tools'
+import type { SubagentRun } from '@mutantcat/dsh-subagent'
+
+export type * from './types.ts'
+
+/** Stable Cordis plugin name. */
+export const name = 'tool-swarm'
+
+/** Required services for mode state, commands, and child runs. */
+export const inject = ['tools', 'subagents', 'sessionProjections', 'agents']
+
+/** Deployment-owned swarm limits. */
+export interface Config {
+  /** Registered `ctx.subagents` provider used for every member. */
+  provider: string
+  /** Default concurrent member count when a call omits `max_concurrency`. */
+  maxConcurrency?: number
+  /** Maximum members accepted in one call. */
+  maxItems?: number
+}
+
+/** Loader schema for swarm limits. */
+export const Config: z<Config> = z.object({
+  provider: z.string().required(),
+  maxConcurrency: z.natural().min(1).default(5),
+  maxItems: z.natural().min(2).default(128),
+})
+
+/** Exact model-facing tool name. */
+export const AGENT_SWARM = 'AgentSwarm'
+
+const stateSchema = zod.object({ active: zod.boolean() }).strict()
+
+declare module '@mutantcat/dsh-session/types' {
+  interface SessionEventMap {
+    /** Whole-value replacement of this Session's swarm mode. */
+    'swarm/mode': { active: boolean }
+  }
+}
+
+/** Fold logged swarm state; sessions without a mode event start inactive. */
+export const swarmProjectionDefinition = {
+  key: 'swarm',
+  stateSchema,
+  init: () => ({ active: false }),
+  apply: (state, event) => event.type === 'swarm/mode'
+    ? { active: event.data.active }
+    : state,
+  wire: {
+    viewSchema: stateSchema,
+    view: state => state.active ? { active: true } : { active: false },
+  },
+  stateVersion: 1,
+} satisfies ProjectionDefinition<'swarm', { active: boolean }>
+
+/** One member's aggregate result, retained in original item order. */
+export interface MemberResult {
+  index: number
+  item: string
+  prompt: string
+  status: 'completed' | 'failed' | 'aborted'
+  runId?: string
+  stopReason?: string
+  output: string
+  diagnostic?: string
+}
+
+/** Canonical aggregate returned to the model. */
+export interface SwarmResult {
+  total: number
+  completed: number
+  failed: number
+  aborted: number
+  results: MemberResult[]
+}
+
+interface SwarmArgs {
+  prompt_template: string
+  items: string[]
+  max_concurrency?: number
+}
+
+/** One started member's settlement and idempotent cleanup operation. */
+export interface SwarmOwnedRun {
+  /** Result settlement followed by normal member disposal. */
+  readonly settlement: Promise<unknown>
+  /** Cancel and release this member during owner teardown. */
+  dispose: () => Promise<void>
+}
+
+/** Owns cancellation and cleanup for one Agent's active swarm tool. */
+export interface SwarmOwner {
+  readonly controller: AbortController
+  readonly runs: Map<SubagentRun, SwarmOwnedRun>
+  disposed: boolean
+  /** Abort owned members and wait for their settlement; repeated calls share cleanup. */
+  cleanup: () => Promise<void>
+}
+
+/**
+ * Create an empty owner for explicit tool construction or schema collection.
+ * @returns an owner with no active members.
+ */
+export function createSwarmOwner(): SwarmOwner {
+  const owner: SwarmOwner = {
+    controller: new AbortController(), runs: new Map(), disposed: false,
+    cleanup: () => disposeOwner(owner),
+  }
+  return owner
+}
+
+/** Resolve and validate deployment limits for both Loader and direct calls. */
+function resolveLimits(config: Config): Required<Config> {
+  if (typeof config.provider !== 'string' || config.provider.trim() === '') {
+    throw new Error('tool-swarm: provider must be a non-empty string')
+  }
+  const maxConcurrency = config.maxConcurrency ?? 5
+  const maxItems = config.maxItems ?? 128
+  if (!Number.isSafeInteger(maxConcurrency) || maxConcurrency < 1) {
+    throw new Error('tool-swarm: maxConcurrency must be a positive safe integer')
+  }
+  if (!Number.isSafeInteger(maxItems) || maxItems < 2) {
+    throw new Error('tool-swarm: maxItems must be a safe integer of at least 2')
+  }
+  if (maxConcurrency > maxItems) {
+    throw new Error('tool-swarm: maxConcurrency must not exceed maxItems')
+  }
+  return { provider: config.provider, maxConcurrency, maxItems }
+}
+
+/** Render only text blocks; other provider content remains in its child log. */
+function outputText(output: readonly ContentBlock[]): string {
+  return output
+    .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
+    .map(block => block.text)
+    .join('')
+}
+
+/** Map a settled run to the aggregate without losing partial output. */
+function memberResult(
+  index: number,
+  item: string,
+  prompt: string,
+  run: SubagentRun,
+  outcome: { status: 'fulfilled'; value: Awaited<SubagentRun['result']> }
+    | { status: 'rejected'; reason: unknown },
+): MemberResult {
+  if (outcome.status === 'rejected') {
+    return {
+      index, item, prompt, status: 'failed', output: '',
+      diagnostic: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+    }
+  }
+  const result = outcome.value
+  return {
+    index,
+    item,
+    prompt,
+    status: result.stopReason === 'completed' ? 'completed' : result.stopReason === 'aborted' ? 'aborted' : 'failed',
+    runId: run.id,
+    stopReason: result.stopReason,
+    output: outputText(result.output),
+    ...result.diagnostic === undefined ? {} : { diagnostic: result.diagnostic },
+  }
+}
+
+/**
+ * Settle and dispose every started run. Cancellation stops new launches and
+ * leaves already-started members' results intact.
+ */
+async function executeItem(
+  subagents: Context['subagents'],
+  provider: string,
+  parent: Agent,
+  owner: SwarmOwner,
+  item: string,
+  prompt: string,
+  index: number,
+  signal: AbortSignal,
+): Promise<MemberResult> {
+  signal.throwIfAborted()
+  const starting = subagents.start(provider, {
+    prompt: [{ type: 'text', text: prompt }],
+    parent,
+    signal,
+    catalogTag: 'swarm',
+  })
+  const run = await waitForStart(starting, signal)
+  if (run === undefined) {
+    return {
+      index, item, prompt, status: 'aborted', output: '',
+      diagnostic: 'swarm was cancelled before this member finished starting',
+    }
+  }
+  const settlement = (async () => {
+    const outcome = await settle(run.result)
+    await settle(run.dispose())
+    return outcome
+  })()
+  owner.runs.set(run, { settlement, dispose: () => run.dispose() })
+  try {
+    return memberResult(index, item, prompt, run, await settlement)
+  }
+  finally {
+    owner.runs.delete(run)
+  }
+}
+
+/** Stop awaiting startup on cancellation and dispose a run that arrives late. */
+function waitForStart(starting: Promise<SubagentRun>, signal: AbortSignal): Promise<SubagentRun | undefined> {
+  if (signal.aborted) {
+    void disposeLateRun(starting)
+    return Promise.resolve(undefined)
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const abort = () => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', abort)
+      void disposeLateRun(starting)
+      resolve(undefined)
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    starting.then((run) => {
+      if (settled) return
+      signal.removeEventListener('abort', abort)
+      settled = true
+      if (signal.aborted) {
+        void disposeLateRun(Promise.resolve(run))
+        resolve(undefined)
+      }
+      else resolve(run)
+    }, (error: unknown) => {
+      if (settled) return
+      signal.removeEventListener('abort', abort)
+      settled = true
+      if (signal.aborted) resolve(undefined)
+      else reject(error instanceof Error ? error : new Error(String(error), { cause: error }))
+    })
+  })
+}
+
+/** Release a provider run returned after its caller stopped waiting. */
+async function disposeLateRun(starting: Promise<SubagentRun>): Promise<void> {
+  let run: SubagentRun
+  try {
+    run = await starting
+  }
+  catch {
+    // The cancelled caller no longer receives startup failures.
+    return
+  }
+  void settle(run.result)
+  await settle(run.dispose())
+}
+
+/** Settle one owned promise while retaining its rejection as a result. */
+async function settle<T>(promise: Promise<T>): Promise<
+  { status: 'fulfilled'; value: T } | { status: 'rejected'; reason: unknown }
+> {
+  try {
+    return { status: 'fulfilled' as const, value: await promise }
+  }
+  catch (reason: unknown) {
+    return { status: 'rejected' as const, reason }
+  }
+}
+
+/** Render the complete aggregate as text for Native and replay presentation. */
+function renderResult(result: SwarmResult): string {
+  const members = result.results.map((member) => {
+    const heading = `${String(member.index + 1)}. ${member.item} [${member.status}]`
+    const output = member.output === '' ? '' : `\n${member.output}`
+    const diagnostic = member.diagnostic === undefined ? '' : `\n${member.diagnostic}`
+    return `${heading}${output}${diagnostic}`
+  }).join('\n\n')
+  return `Swarm: ${result.completed} completed, ${result.failed} failed, ${result.aborted} aborted.\n\n${members}`
+}
+
+/**
+ * Build an unregistered AgentSwarm tool for schema collection or explicit registration.
+ * Construction does not change Session state or register services.
+ * @param ctx - services used when the returned tool executes.
+ * @param config - fully resolved provider and deployment limits.
+ * @param parent - Agent allowed to execute this tool instance.
+ * @param owner - cancellation and active-member ownership for this instance.
+ * @returns a tool definition bound to the supplied Agent and owner.
+ */
+export function createSwarmTool(
+  ctx: Context,
+  config: Required<Config>,
+  parent: Agent,
+  owner: SwarmOwner,
+): ToolDefinition {
+  return defineTool({
+    name: AGENT_SWARM,
+    description: 'Run independent items through subagents with a shared prompt template. '
+      + 'The template must contain {{item}}, replaced by each item. Returns every member output or failure in item order.',
+    parameters: {
+      prompt_template: { type: 'string', required: true, description: 'Shared prompt containing {{item}}.' },
+      items: {
+        type: 'array', required: true, items: { type: 'string' },
+        description: 'Independent items to substitute into the shared prompt.',
+      },
+      max_concurrency: {
+        type: 'integer', description: 'Concurrent member limit, capped by deployment configuration.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          total: { type: 'integer', required: true },
+          completed: { type: 'integer', required: true },
+          failed: { type: 'integer', required: true },
+          aborted: { type: 'integer', required: true },
+          results: {
+            type: 'array', required: true,
+            items: {
+              type: 'object', additionalProperties: false,
+              properties: {
+                index: { type: 'integer', required: true },
+                item: { type: 'string', required: true },
+                prompt: { type: 'string', required: true },
+                status: { type: 'string', required: true, enum: ['completed', 'failed', 'aborted'] },
+                runId: { type: 'string' },
+                stopReason: { type: 'string' },
+                output: { type: 'string', required: true },
+                diagnostic: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: renderResult(value) }],
+    },
+    isConcurrencySafe: () => false,
+    async execute(args: SwarmArgs, exec) {
+      const agent = exec.agent
+      if (agent === undefined || agent.id !== parent.id) throw new Error('AgentSwarm requires its owning agent')
+      if (owner.disposed || owner.controller.signal.aborted) throw new Error('AgentSwarm owner is disposed')
+      if (ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active !== true) {
+        throw new Error('AgentSwarm is only available while swarm mode is active')
+      }
+      if (!args.prompt_template.includes('{{item}}')) {
+        throw new Error('prompt_template must contain {{item}}')
+      }
+      if (args.items.length < 2 || args.items.length > config.maxItems) {
+        throw new Error(`AgentSwarm requires between 2 and ${config.maxItems} items`)
+      }
+      const prompts = args.items.map(item => args.prompt_template.replaceAll('{{item}}', item))
+      if (new Set(prompts).size !== prompts.length) {
+        throw new Error('AgentSwarm items must produce distinct prompts')
+      }
+      const maxConcurrency = args.max_concurrency ?? config.maxConcurrency
+      if (!Number.isSafeInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > config.maxConcurrency) {
+        throw new Error(`max_concurrency must be between 1 and ${config.maxConcurrency}`)
+      }
+      const results = Array.from({ length: args.items.length }, () => undefined as MemberResult | undefined)
+      let next = 0
+      const work = args.items.map((item, index) => {
+        const prompt = prompts[index]
+        if (prompt === undefined) throw new Error('AgentSwarm rendered prompt is missing')
+        return { item, prompt, index }
+      })
+      await Promise.all(Array.from({ length: Math.min(maxConcurrency, work.length) }, async () => {
+        for (let job = work[next++]; job !== undefined; job = work[next++]) {
+          const { item, prompt, index } = job
+          if (exec.signal.aborted) {
+            results[index] = {
+              index, item, prompt,
+              status: 'aborted', output: '', diagnostic: 'swarm was cancelled before this member started',
+            }
+            continue
+          }
+          results[index] = await executeItem(
+            ctx.subagents, config.provider, agent, owner, item, prompt, index, AbortSignal.any([exec.signal, owner.controller.signal]),
+          ).catch((error: unknown): MemberResult => ({
+            index, item, prompt,
+            status: exec.signal.aborted ? 'aborted' : 'failed', output: '',
+            diagnostic: (error as Error).message,
+          }))
+        }
+      }))
+      // Every worker fills its assigned slot before Promise.all resolves.
+      const ordered = results as MemberResult[]
+      return {
+        total: ordered.length,
+        completed: ordered.filter(result => result.status === 'completed').length,
+        failed: ordered.filter(result => result.status === 'failed').length,
+        aborted: ordered.filter(result => result.status === 'aborted').length,
+        results: ordered,
+      } satisfies SwarmResult
+    },
+    presentCall: args => ({
+      card: 'generic', title: AGENT_SWARM, kind: 'other',
+      content: [{ type: 'text', text: `${args.items.length} items\n${args.prompt_template}` }],
+    }),
+    presentResult: (_args, result) => ({
+      card: 'generic', title: AGENT_SWARM, content: result.content,
+    }),
+  })
+}
+
+/**
+ * Mount swarm mode. Dynamic Agent-scoped tools follow durable Session state;
+ * a direct setup applies only to the supplied unpublished Session.
+ * @param ctx - composition that owns the command and projection.
+ * @param config - provider and concurrency limits.
+ * @param session - optional direct-setup Session.
+ */
+export function apply(ctx: Context, config: Config, session?: Session): void {
+  const limits = resolveLimits(config)
+  ctx.effect(() => ctx.sessionProjections.register(swarmProjectionDefinition), 'tool-swarm: projection')
+  const compositionScope: ScopeKey | undefined = scopeOf(ctx)
+  let installs = new WeakMap<Agent, { fiber: ReturnType<Context['inject']>; owner: SwarmOwner }>()
+  const installing = new WeakSet<Agent>()
+  const belongs = (agent: Agent): boolean => session === undefined
+    ? compositionScope !== undefined
+      && scopeChainOf(scopeOf(agent.ctx)).includes(compositionScope)
+    : agent.session === session
+  const active = (agent: Agent): boolean =>
+    ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
+  const reconcile = async (agent: Agent): Promise<void> => {
+    if (!belongs(agent) || installing.has(agent)) return
+    const existing = installs.get(agent)
+    if (!active(agent)) {
+      if (existing !== undefined) {
+        installs.delete(agent)
+        await existing.owner.cleanup()
+        await existing.fiber.dispose().catch((error: unknown) => {
+          ctx.logger.warn(`tool-swarm: failed to remove AgentSwarm: ${String(error)}`)
+        })
+      }
+      return
+    }
+    if (existing !== undefined) {
+      await existing.fiber.await()
+      return
+    }
+    installing.add(agent)
+    try {
+      const owner = createSwarmOwner()
+      const fiber = agent.ctx.inject(['tools'], (runtimeCtx) => {
+        runtimeCtx.tools.register(createSwarmTool(ctx, limits, agent, owner))
+        runtimeCtx.effect(() => async () => { await owner.cleanup() }, 'tool-swarm: member runs')
+      })
+      installs.set(agent, { fiber, owner })
+      await fiber.await()
+    } finally {
+      installing.delete(agent)
+    }
+  }
+  ctx.on('session/event', (changed, event) => {
+    if (event.type !== 'swarm/mode') return
+    for (const agent of ctx.agents.list()) {
+      if (agent.session === changed) void reconcile(agent)
+    }
+  })
+  ctx.on('agent/created', async ({ agent }) => {
+    await reconcile(agent)
+  })
+  ctx.on('agent/disposed', ({ agent }) => {
+    const fiber = installs.get(agent)
+    if (fiber === undefined) return
+    installs.delete(agent)
+    void fiber.owner.cleanup()
+      .then(() => fiber.fiber.dispose())
+      .catch((error: unknown) => {
+        ctx.logger.warn(`tool-swarm: failed to clean up AgentSwarm: ${String(error)}`)
+      })
+  })
+  ctx.effect(() => async () => {
+    const entries: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner }[] = []
+    for (const agent of ctx.agents.list()) {
+      const entry = installs.get(agent)
+      if (entry !== undefined) entries.push(entry)
+    }
+    installs = new WeakMap()
+    await Promise.all(entries.map(async ({ fiber, owner }) => {
+      await owner.cleanup()
+      await fiber.dispose()
+    }))
+  }, 'tool-swarm: dynamic tools')
+  for (const agent of ctx.agents.list()) void reconcile(agent)
+
+  ctx.inject(['commands'], (commandCtx) => {
+    commandCtx.commands.register({
+      definitionId: brandString<CommandDefinitionId>('@mutantcat/dsh-tool-swarm'),
+      name: 'swarm',
+      description: 'Turn swarm mode on or off',
+      input: { hint: '[on|off]' },
+      handler: async ({ agent, rawInput }) => {
+        const argument = rawInput.trim()
+        if (argument !== '' && argument !== 'on' && argument !== 'off') {
+          return { kind: 'error', text: 'Usage: /swarm [on|off]' }
+        }
+        const current = ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
+        if (argument === '') return { kind: 'success', text: `Swarm mode is ${current ? 'on' : 'off'}.` }
+        const target = argument === 'on'
+        if (target !== current) agent.session.append('swarm/mode', { active: target })
+        await reconcile(agent)
+        return { kind: 'success', text: `Swarm mode ${target ? 'on' : 'off'}.` }
+      },
+    })
+  })
+}
+
+/** Abort and dispose every started member, then wait for owned settlement. */
+async function disposeOwner(owner: SwarmOwner): Promise<void> {
+  if (owner.disposed) {
+    await Promise.allSettled([...owner.runs.values()].map(run => run.settlement))
+    return
+  }
+  owner.disposed = true
+  owner.controller.abort()
+  const runs = [...owner.runs.entries()]
+  await Promise.allSettled(runs.map(async ([, run]) => {
+    await run.dispose()
+    await run.settlement
+  }))
+}

@@ -46,7 +46,6 @@
   "peerDependencies": {
     "@mutantcat/dsh-commands": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
-    "@mutantcat/dsh-anonymous-user-id": "workspace:^",
     "@mutantcat/cordis": "workspace:^",
     "@mutantcat/dsh-typert-protocol": "workspace:^"
   },
@@ -62,7 +61,6 @@
     "@mutantcat/dsh-commands": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
-    "@mutantcat/dsh-anonymous-user-id": "workspace:^",
     "@mutantcat/cordis": "workspace:^",
     "@mutantcat/dsh-typert-protocol": "workspace:^"
   }

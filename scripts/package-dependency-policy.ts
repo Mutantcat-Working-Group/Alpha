@@ -55,6 +55,9 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
+  '@mutantcat/dsh-advisor-mode': [
+    'ADVISOR_MODE_FIELD', 'ADVISOR_MODEL_FIELD', 'ADVISOR_SETTINGS_NAMESPACE', 'DEFAULT_ADVISOR_MODE',
+  ],
   '@mutantcat/dsh-subprocess': ['SubprocessExecutableNotFoundError'],
   '@mutantcat/dsh-scope': ['carrierKeyOf', 'scopeOf', 'scopeTarget'],
   '@mutantcat/dsh-session': ['SESSION_FORMAT_VERSION'],

@@ -363,7 +363,7 @@ function CatalogRows({
               tabIndex={0}
               aria-level={level}
               aria-current={isCurrent || undefined}
-              aria-label={[label, secondary, metrics].filter(value => value !== '').join(' ')}
+              aria-label={[label, entry.tag, secondary, metrics].filter(value => value !== undefined && value !== '').join(' ')}
               {...knownLeaf ? {} : { 'aria-expanded': isExpanded }}
               className={css.row}
               onClick={open}
@@ -385,7 +385,10 @@ function CatalogRows({
               <div className={css.clickarea}>
                 <StateDot state={entry.activity === 'running' ? 'ongoing' : 'done'} />
                 <span className={css.content}>
-                  <span className={`${css.label} ${isCurrent ? css.currentLabel : ''}`}>{label}</span>
+                  <span className={css.labelLine}>
+                    <span className={`${css.label} ${isCurrent ? css.currentLabel : ''}`}>{label}</span>
+                    {entry.tag === 'swarm' && <span className={css.swarmTag}>{t('tag.swarm')}</span>}
+                  </span>
                   <span className={css.summary}>{secondary}</span>
                 </span>
                 {metrics !== '' && (

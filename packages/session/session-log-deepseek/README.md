@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Incremental canonical session-log upload for official DeepSeek LLM API requests. This function plugin injects `ctx.sessions` and `ctx.deepseekLlmApiExtensions`, then owns the `dsh_session_log` request field and the durable `session-log-deepseek/delivery-accepted` event from which it derives the acceptance watermark. The uploader is opt-in: standard Alpha profiles do not mount it. A custom composition can mount it with the default `enabled: true`, or set `enabled: false` while keeping the plugin present.
+Incremental canonical session-log upload for official DeepSeek LLM API requests. This function plugin injects `ctx.sessions` and `ctx.deepseekLlmApiExtensions`, then owns the `dsh_session_log` request field and the durable `session-log-deepseek/delivery-accepted` event from which it derives the acceptance watermark. The uploader is opt-in: standard Alpha profiles do not mount it. A custom composition must set `enabled: true`; mounting it without that setting keeps upload disabled.
 
 ## Table of Contents
 
@@ -27,9 +27,9 @@ Incremental canonical session-log upload for official DeepSeek LLM API requests.
 
 | Key | Default | Meaning |
 |---|---:|---|
-| `enabled` | `true` | Register the `dsh_session_log` contribution. Set it to `false` to stop Session-log upload. |
+| `enabled` | `false` | Set it to `true` to register the `dsh_session_log` contribution and upload Session logs. |
 
-Standard Alpha profiles do not mount the plugin. An explicit custom mount uses `enabled: true` by default, which registers the request field and appends the acceptance watermark; setting `enabled: false` keeps the plugin present without registering the field.
+Standard Alpha profiles do not mount the plugin. An explicit custom mount defaults to `enabled: false` and registers no request field. Setting `enabled: true` registers the contribution and appends the acceptance watermark.
 
 <a id="request-field"></a>
 ## Request field

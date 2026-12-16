@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-用于 DeepSeek 官方 LLM（大语言模型）API 请求的增量规范会话日志上传。该函数插件注入 `ctx.sessions` 与 `ctx.deepseekLlmApiExtensions`，并拥有 `dsh_session_log` 请求字段以及用于派生接受水位的持久 `session-log-deepseek/delivery-accepted` 事件。上传器需要显式启用：标准 Alpha profile 不挂载它。自定义组合可以按默认 `enabled: true` 挂载，或在保留插件的同时设置 `enabled: false`。
+用于 DeepSeek 官方 LLM（大语言模型）API 请求的增量规范会话日志上传。该函数插件注入 `ctx.sessions` 与 `ctx.deepseekLlmApiExtensions`，并拥有 `dsh_session_log` 请求字段以及用于派生接受水位的持久 `session-log-deepseek/delivery-accepted` 事件。上传器需要显式启用：标准 Alpha profile 不挂载它。自定义组合必须设置 `enabled: true`；仅挂载插件时上传保持禁用。
 
 ## 目录
 
@@ -27,9 +27,9 @@ kind: "package-reference"
 
 | 配置键 | 默认值 | 含义 |
 |---|---:|---|
-| `enabled` | `true` | 注册 `dsh_session_log` 贡献。将其设为 `false` 可停止会话日志上传。 |
+| `enabled` | `false` | 设为 `true` 会注册 `dsh_session_log` 贡献并上传会话日志。 |
 
-标准 Alpha profile 不挂载该插件。显式自定义挂载默认使用 `enabled: true`，会注册请求字段并追加接受水位；设置 `enabled: false` 则保留插件但不注册字段。
+标准 Alpha profile 不挂载该插件。显式自定义挂载默认使用 `enabled: false`，不注册请求字段。设置 `enabled: true` 才会注册贡献并追加接受水位。
 
 <a id="request-field"></a>
 ## 请求字段

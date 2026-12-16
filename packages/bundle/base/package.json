@@ -38,6 +38,8 @@
     "@mutantcat/cordis-plugin-timer": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-agent-default-model": "workspace:^",
+    "@mutantcat/dsh-advisor": "workspace:^",
+    "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-agent-loop": "workspace:^",
     "@mutantcat/dsh-attachment-local": "workspace:^",
     "@mutantcat/dsh-shell-env": "workspace:^",

@@ -12,8 +12,11 @@
  */
 // Type-only: the carrier types, the forwarded Host-event face and the ctx.remote merge.
 import type { ModelSelection } from '@mutantcat/dsh-api-session-controller/types'
+import type { SessionId } from '@mutantcat/dsh-session/types'
+import type { JsonValue } from '@mutantcat/dsh-util-values'
 import type {} from '@mutantcat/dsh-api-session-controller/client'
 import type { Context as ClientContext } from '@mutantcat/cordis'
+import type { BoundActions } from '@mutantcat/dsh-client-ui-slots'
 import type { CommandUiContract, SelectOption } from '@mutantcat/dsh-client-ui-commands/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the input.model seat).
 import type {} from '@mutantcat/dsh-client-ui-conversation/client'
@@ -21,12 +24,17 @@ import type {} from '@mutantcat/dsh-client-ui-conversation/client'
 import type {} from '@mutantcat/dsh-client-locale/client'
 import type {} from '@mutantcat/dsh-client-ui-renderer/client'
 import type {} from '@mutantcat/dsh-client-ui-session/client'
+import type {} from '@mutantcat/dsh-client-ui-renderer/client'
 import type { TranslateNS } from '@mutantcat/dsh-client-ui-slots'
 import { IconDataOutline16 } from '@mutantcat/dsh-client-ui-primitives'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { ModelDirectoryState } from './directory.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
+import { AdvisorRow, type AdvisorRowInjected } from './settings-row.tsx'
+import { createAdvisorRowStore } from './settings-store.ts'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import { en, zh, type ModelKey } from './locales.ts'
 
 export { ModelDirectory } from './directory.ts'
@@ -34,6 +42,11 @@ export type { ModelDirectoryState } from './directory.ts'
 export { ModelDirectoryResolver } from './service.ts'
 export type { ModelSelectInjected } from './slots.ts'
 export type { ModelKey } from './locales.ts'
+
+const ADVISOR_SETTINGS_NAMESPACE = 'advisor-mode'
+const ADVISOR_MODE_FIELD = 'enabled'
+const ADVISOR_MODEL_FIELD = 'model'
+const DEFAULT_ADVISOR_MODE = false
 
 declare module '@mutantcat/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -117,7 +130,9 @@ function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | u
 const NS = 'model'
 
 /** Required services: the contribution registry, the seat's slot registry, locale, and the service's own faces. */
-export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session']
+export const inject = [
+  'commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session', 'settingsScope', 'uiSession',
+]
 
 /**
  * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -127,6 +142,58 @@ export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 're
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-model-selection: dictionaries')
+
+  const settings = ctx.settingsScope.bind<AdvisorSettings>({ namespace: ADVISOR_SETTINGS_NAMESPACE })
+  const advisorSettings = createSnapshotStore<Partial<AdvisorSettings>>({})
+  const advisorRowStore = createAdvisorRowStore()
+  let advisorRowActions: BoundActions<typeof advisorRowStore> | undefined
+  const syncAdvisorRow = (): void => {
+    const snapshot = settings.getSnapshot()
+    const section = snapshot.value
+    advisorSettings.set(section ?? {})
+    advisorRowActions?.sync(
+      section?.[ADVISOR_MODE_FIELD] ?? DEFAULT_ADVISOR_MODE,
+      snapshot.revision ?? -1,
+    )
+  }
+  ctx.effect(() => settings.subscribe(syncAdvisorRow), 'ui-model-selection: advisor settings row')
+  syncAdvisorRow()
+
+  ctx.inject(['modelDirectories'], (scope) => {
+    scope.slots.inject('settings.general.item', () => scope.slots.register({
+      name: 'settings.general.item',
+      id: 'advisor-mode',
+      order: 12,
+      store: advisorRowStore,
+      locale: NS,
+      inject: (actions): AdvisorRowInjected => {
+        advisorRowActions = actions
+        syncAdvisorRow()
+        return {
+          setAdvisorMode: (enabled) => {
+            const write = async (): Promise<void> => {
+              if (!enabled) {
+                await settings.set(ADVISOR_MODE_FIELD, false)
+                return
+              }
+              const sessionId = scope.uiSession.adapter.current.getSnapshot().key
+              if (sessionId === undefined) throw new Error('select a conversation before enabling advisor mode')
+              const current = scope.modelDirectories.directoryFor(sessionId as SessionId)
+                .store.getSnapshot().current
+              if (current === null) throw new Error('select an executor model before enabling advisor mode')
+              await settings.mutate([
+                { op: 'set', path: [ADVISOR_MODE_FIELD], value: true },
+                { op: 'set', path: [ADVISOR_MODEL_FIELD], value: current as unknown as JsonValue },
+              ])
+            }
+            void write().catch((error: unknown) => {
+              actions.fail(error instanceof Error ? error.message : String(error))
+            })
+          },
+        }
+      },
+    }, AdvisorRow))
+  })
 
   // Non-slot faces (the command description, the popup option builder) read
   // through the bound translate; the seat component reads the standard seat.
@@ -184,6 +251,9 @@ export function apply(ctx: ClientContext): void {
       inject: (sessionId): ModelSelectInjected => {
         const directory = models.directoryFor(sessionId)
         const available = sessions.subagentAddress(sessionId) === undefined
+        const setAdvisorModel = async (selection: ModelSelection): Promise<void> => {
+          await settings.set(ADVISOR_MODEL_FIELD, selection)
+        }
         return {
           available,
           directory: directory.store,
@@ -196,6 +266,8 @@ export function apply(ctx: ClientContext): void {
           switchNow: (selection: ModelSelection) => available
             ? directory.switchNow(selection)
             : Promise.resolve(undefined),
+          advisorSettings,
+          setAdvisorModel,
         }
       },
     }, ModelSelect))

@@ -38,7 +38,7 @@ function harness(config: Config = {}) {
   const prepare = vi.fn(prepareExtensions)
   const adapter = new DeepSeekMessagesAdapter({
     connection: () => resolveAdapterOptions(Object.assign({ baseURL: 'https://gateway.example/custom' }, config)),
-    apiKey: async () => 'test-key', userId: () => 'test-user', attachments: () => attachments,
+    apiKey: async () => 'test-key', attachments: () => attachments,
     imageAccess: () => ({ readonlyPath: '/workspace/image.png' }), files: () => files, prepareExtensions: prepare,
   })
   return { adapter, ensureUploaded, invalidate, readImageRequest, prepare }
@@ -57,8 +57,12 @@ describe('Messages Files requests', () => {
     expect(h.readImageRequest).toHaveBeenCalledTimes(1)
     expect(h.ensureUploaded).toHaveBeenCalledWith(expect.anything(), { baseURL: 'https://gateway.example/custom', apiKey: 'test-key', protocol: 'messages' }, expect.anything(), expect.any(AbortSignal))
     const [url, init] = fetchImpl.mock.calls[0]!
+    const headers = new Headers(init?.headers)
     expect(url).toBe('https://gateway.example/custom/v1/messages')
-    expect(new Headers(init?.headers).get('anthropic-beta')).toBe('files-api-2025-04-14')
+    expect(headers.get('anthropic-beta')).toBe('files-api-2025-04-14')
+    expect(headers.has('x-deepseek-harness-user-id')).toBe(false)
+    expect(headers.has('x-deepseek-harness-session-id')).toBe(false)
+    expect(headers.has('x-deepseek-harness-compact')).toBe(false)
     const payload = JSON.parse(body(init)) as { messages: { content: unknown[] }[] }
     expect(payload.messages[2]?.content[0]).toMatchObject({ type: 'tool_result', content: [
       { type: 'text', text: expect.stringContaining('/workspace/image.png') as string }, { type: 'image', source: { type: 'file', file_id: 'file-a' } },

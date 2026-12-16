@@ -1,0 +1,10 @@
+version: 1
+scenario: advisor-swarm
+profile: sdk
+composition: sdk-advisor-swarm
+recording: authored
+header:
+  class: sdk-advisor-swarm
+  pin: true
+  childSystemPrompts: [1, 2, 3]
+  childToolSchemas: [1, 2, 3]

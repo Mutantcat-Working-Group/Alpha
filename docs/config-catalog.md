@@ -490,7 +490,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/feedback/command-feedback/src/index.ts:45`](../packages/feedback/command-feedback/src/index.ts)
+Source: [`packages/feedback/command-feedback/src/index.ts:44`](../packages/feedback/command-feedback/src/index.ts)
 
 <a id="mutantcatdsh-compaction-basic"></a>
 
@@ -2202,7 +2202,7 @@ Requires: `deepseekLlmApiExtensions` · `sessions`
 ```ts config-catalog
 /** Session-log request contribution configuration. */
 export interface Config {
-  /** Contribute `dsh_session_log` to official DeepSeek requests. Defaults to `true`. */
+  /** Contribute `dsh_session_log` to official DeepSeek requests. Defaults to `false`. */
   enabled?: boolean
 }
 ```
@@ -2360,7 +2360,7 @@ Requires: `sessions`
  * and shutdown deadline at plugin load; `DISABLED` reads neither.
  */
 export interface Config {
-  /** Defaults to `FEEDBACK_ONLY`: capture session history only when feedback is explicitly submitted. */
+  /** Defaults to `DISABLED`; set `FEEDBACK_ONLY` explicitly to upload after feedback. */
   mode?: SessionTelemetryMode
   /**
    * Passed verbatim to the SDK's OTLP/HTTP log exporter — the complete
@@ -3433,6 +3433,26 @@ Depends on: [`AgentOptions`](subsystems/core.md)
 
 Source: [`packages/subagent/tool-subagent/src/index.ts:48`](../packages/subagent/tool-subagent/src/index.ts)
 
+<a id="mutantcatdsh-tool-swarm"></a>
+
+## `@mutantcat/dsh-tool-swarm`
+
+Requires: `tools` · `subagents` · `sessionProjections` · `agents`
+
+```ts config-catalog
+/** Deployment-owned swarm limits. */
+export interface Config {
+  /** Registered `ctx.subagents` provider used for every member. */
+  provider: string
+  /** Default concurrent member count when a call omits `max_concurrency`. */
+  maxConcurrency?: number
+  /** Maximum members accepted in one call. */
+  maxItems?: number
+}
+```
+
+Source: [`packages/subagent/tool-swarm/src/index.ts:29`](../packages/subagent/tool-swarm/src/index.ts)
+
 <a id="mutantcatdsh-tool-terminal"></a>
 
 ## `@mutantcat/dsh-tool-terminal`
@@ -3828,6 +3848,7 @@ Source: [`packages/deliverables/workspace-changes/src/index.ts:33`](../packages/
 These load from a `cordis.yml` entry with no `config:` block; they declare no configuration API.
 
 - `@mutantcat/dsh-acp-app` — requires `cmdlineArgs` ([`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts))
+- `@mutantcat/dsh-advisor` — requires `tools` · `subagents` · `settings` ([`packages/subagent/advisor/src/index.ts`](../packages/subagent/advisor/src/index.ts))
 - `@mutantcat/dsh-agent` ([`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts))
 - `@mutantcat/dsh-api-remotes` — requires `typertGateway` ([`packages/api/remotes/src/index.ts`](../packages/api/remotes/src/index.ts))
 - `@mutantcat/dsh-api-workspace-controller` — requires `typert` · `workspaceRegistry` ([`packages/api/workspace-controller/src/index.ts`](../packages/api/workspace-controller/src/index.ts))
@@ -3853,7 +3874,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@mutantcat/dsh-client-ui-jobs` ([`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts))
 - `@mutantcat/dsh-client-ui-layout` ([`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts))
 - `@mutantcat/dsh-client-ui-message-feedback` ([`packages/client/ui-message-feedback/src/index.ts`](../packages/client/ui-message-feedback/src/index.ts))
-- `@mutantcat/dsh-client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
 - `@mutantcat/dsh-client-ui-open-in-app` ([`packages/client/ui-open-in-app/src/index.ts`](../packages/client/ui-open-in-app/src/index.ts))
 - `@mutantcat/dsh-client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@mutantcat/dsh-client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
@@ -3945,6 +3965,7 @@ Abstract service classes — a deployment loads a concrete implementation packag
 
 Imported as libraries by other packages; a `cordis.yml` cannot load them.
 
+- `@mutantcat/dsh-advisor-mode` ([`packages/settings/advisor-mode/src/index.ts`](../packages/settings/advisor-mode/src/index.ts))
 - `@mutantcat/dsh-agent-loop-testkit` ([`packages/test-support/agent-loop-testkit/src/index.ts`](../packages/test-support/agent-loop-testkit/src/index.ts))
 - `@mutantcat/dsh-anonymous-user-id` ([`packages/identity/anonymous-user-id/src/index.ts`](../packages/identity/anonymous-user-id/src/index.ts))
 - `@mutantcat/dsh-app-boot` ([`packages/boot/app-boot/src/index.ts`](../packages/boot/app-boot/src/index.ts))
@@ -3955,6 +3976,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@mutantcat/dsh-client-store` ([`packages/client/store/src/index.ts`](../packages/client/store/src/index.ts))
 - `@mutantcat/dsh-client-test-runtime` ([`packages/test-support/client-runtime/src/index.ts`](../packages/test-support/client-runtime/src/index.ts))
 - `@mutantcat/dsh-client-ui-dockkit` ([`packages/client/ui-dockkit/src/index.ts`](../packages/client/ui-dockkit/src/index.ts))
+- `@mutantcat/dsh-client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
 - `@mutantcat/dsh-client-ui-primitives` ([`packages/client/ui-primitives/src/index.ts`](../packages/client/ui-primitives/src/index.ts))
 - `@mutantcat/dsh-client-ui-slots` ([`packages/client/ui-slots/src/index.ts`](../packages/client/ui-slots/src/index.ts))
 - `@mutantcat/dsh-client-web` ([`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts))

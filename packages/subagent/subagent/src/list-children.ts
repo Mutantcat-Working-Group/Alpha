@@ -200,6 +200,7 @@ async function resolveCandidateRows(
   signal: AbortSignal | undefined,
 ): Promise<(SubagentListEntry | undefined)[]> {
   const { projections, query, cache, subagentParents } = listing
+  const tags = await catalogTags(listing, candidates, signal)
   const rows: (SubagentListEntry | undefined)[] = Array.from({ length: candidates.length })
   const coldReads: { index: number; header: SessionHeader }[] = []
   candidates.forEach((candidate, index) => {
@@ -223,7 +224,10 @@ async function resolveCandidateRows(
     // only mean the key was dropped at a JSON boundary. Both are no value.
     if (identity === undefined || identity === null
       || !candidate.live.isOwnSeq(identity.seq)) return
-    rows[index] = childRow(childId, identity, 'running', subagentParents.has(childId))
+    rows[index] = childRow(
+      childId, identity, 'running', subagentParents.has(childId),
+      tags.get(candidate.header.parentSession as SessionId)?.get(childId),
+    )
   })
 
   // Cold candidates came from the query corpus and are resolved concurrently.
@@ -236,6 +240,7 @@ async function resolveCandidateRows(
           rows[job.index] = await resolveColdIdentity(
             query, cache, job.header,
             subagentParents.has(job.header.id), signal,
+            tags.get(job.header.parentSession as SessionId)?.get(job.header.id),
           )
         }
       },
@@ -243,6 +248,45 @@ async function resolveCandidateRows(
   }
   assertListingNotCancelled(signal)
   return rows
+}
+
+/** Read parent-owned creation tags once per parent in this listing. */
+async function catalogTags(
+  listing: ListingRuntime,
+  candidates: readonly CorpusRecord[],
+  signal: AbortSignal | undefined,
+): Promise<ReadonlyMap<SessionId, ReadonlyMap<SessionId, 'swarm'>>> {
+  const parentIds = new Set(candidates.flatMap((candidate) => {
+    const parentId = candidate.header.parentSession
+    return parentId === undefined ? [] : [parentId]
+  }))
+  const result = new Map<SessionId, ReadonlyMap<SessionId, 'swarm'>>()
+  for (const parentId of parentIds) {
+    assertListingNotCancelled(signal)
+    let entries: readonly { id: SessionId; tag?: 'swarm' }[] | undefined
+    const live = listing.corpus.get(parentId)?.live
+    try {
+      if (live !== undefined) {
+        entries = listing.projections.snapshot(live, ['subagentCatalog']).values.subagentCatalog
+      }
+      else {
+        using observation = await listing.query.observeSession(parentId, {
+          ...(signal === undefined ? {} : { signal }),
+        })
+        entries = observation.projections?.values.subagentCatalog
+      }
+    } catch {
+      // Tags are optional discovery metadata; a missing parent observation must
+      // not hide otherwise readable children.
+      entries = undefined
+    }
+    const tags = new Map<SessionId, 'swarm'>()
+    for (const entry of entries ?? []) {
+      if (entry.tag === 'swarm') tags.set(entry.id, entry.tag)
+    }
+    result.set(parentId, tags)
+  }
+  return result
 }
 
 /** Build origin-classified candidates from the complete tree without recursion. */
@@ -300,6 +344,7 @@ async function resolveColdIdentity(
   header: SessionHeader,
   hasChildren: boolean,
   signal: AbortSignal | undefined,
+  tag: 'swarm' | undefined,
 ): Promise<SubagentListEntry> {
   const childId = header.id
   // A header deliberately exposes only whether a fork cut exists, not its
@@ -321,7 +366,7 @@ async function resolveColdIdentity(
     // sentinel, whose verdict belongs to the authoritative re-fold, not to a
     // derived row.
     if (cached !== undefined && cached !== null) {
-      return childRow(childId, cached, 'inactive', hasChildren)
+      return childRow(childId, cached, 'inactive', hasChildren, tag)
     }
   }
   assertListingNotCancelled(signal)
@@ -356,7 +401,7 @@ async function resolveColdIdentity(
     || identity.seq < ownedObservation.inheritedEventCount) {
     return { kind: 'diagnostic', id: childId, reason: 'corrupt' }
   }
-  return childRow(childId, identity, 'inactive', hasChildren)
+  return childRow(childId, identity, 'inactive', hasChildren, tag)
 }
 
 /** Materialize one served identity as its child row. */
@@ -365,13 +410,16 @@ function childRow(
   identity: SubagentIdentityProjection,
   activity: 'running' | 'inactive',
   hasChildren: boolean,
+  tag: 'swarm' | undefined,
 ): SubagentListEntry {
+  const marker = tag === undefined ? {} : { tag }
   return identity.mode === 'one-shot'
     ? {
       kind: 'child',
       id,
       mode: 'one-shot',
       ...identity.label !== undefined ? { label: identity.label } : {},
+      ...marker,
       activity,
       hasChildren,
     }
@@ -380,6 +428,7 @@ function childRow(
       id,
       mode: 'continuable',
       label: identity.label,
+      ...marker,
       activity,
       hasChildren,
     }

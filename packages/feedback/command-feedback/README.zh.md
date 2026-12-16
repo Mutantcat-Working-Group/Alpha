@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-command-feedback` 让用户记录会话反馈。Web 弹窗通过 `sessionFeedback` 存储可选分类与描述；可选的 `/feedback` 命令记录一条键入的评价，并以会话 id 与匿名用户 id 确认。记录绝不会启动模型工作、进入模型上下文或打断智能体。本包拥有共用的分类表。标准 Alpha 保留 Host 记录服务，但禁用命令与浏览器界面；自定义应用挂载后即可启用它们。
+`dsh-command-feedback` 让用户记录会话反馈。Web 弹窗通过 `sessionFeedback` 存储可选分类与描述；可选的 `/feedback` 命令记录一条键入的评价，并以会话 id 确认。记录绝不会启动模型工作、进入模型上下文或打断智能体。本包拥有共用的分类表。标准 Alpha 保留 Host 记录服务，但禁用命令与浏览器界面；自定义应用挂载后即可启用它们。
 
 ## 目录
 
@@ -29,11 +29,11 @@ kind: "package-reference"
 
 ### 可选的 `/feedback` 命令
 
-输入 `/feedback` 加你的评价并发送。成功时会以接收会话 id 与匿名用户 id 确认：
+输入 `/feedback` 加你的评价并发送。成功时会以接收会话 id 确认：
 
 | 输入 | 结果 |
 |---|---|
-| `/feedback the diff view is unreadable` | 记录评价并以两行确认：`Feedback recorded for session {sessionId}` 和 `Anonymous user: {userId}.` |
+| `/feedback the diff view is unreadable` | 记录评价并以 `Feedback recorded for session {sessionId}` 确认。 |
 | `/feedback` | 用法错误：`Feedback text is required. Usage: /feedback <text>`。仅含空白的输入视为空输入。 |
 
 前后空白会被去除，但除此之外，评价会按输入原样保留：不进行截断、大小写折叠或命令解析——`/feedback /plan felt slow` 记录的就是这段字面文本。每次执行命令都会记录自己的条目；不会发生合并或替换。
@@ -86,7 +86,7 @@ kind: "package-reference"
 
 ### 评价如何被记录
 
-生产方去除文本空白，把空白文本记为缺省，并向会话日志写入一个事件，即使条目既无文本也无分类；`/feedback` 处理器自行拒绝空输入，其余部分是该生产方的薄包装层；`sessionFeedback.record` Remote 则按 id 找到 live Session 后同样调用它，没有 live 持有者时回答 `session-not-found`。两条路径都不启动模型工作。写入是即时但未 flush 的：确认文本表示条目已到达日志，而不是已落盘。某个 harness home 首次接受的命令评价还会创建确认文本所报告的匿名用户 id。精确的生产方约定见 [`src/index.ts`](src/index.ts)；事件载荷、分类表与 Remote 词汇见 [`src/types.ts`](src/types.ts)。
+生产方去除文本空白，把空白文本记为缺省，并向会话日志写入一个事件，即使条目既无文本也无分类；`/feedback` 处理器自行拒绝空输入，其余部分是该生产方的薄包装层；`sessionFeedback.record` Remote 则按 id 找到 live Session 后同样调用它，没有 live 持有者时回答 `session-not-found`。两条路径都不启动模型工作。写入是即时但未 flush 的：确认文本表示条目已到达日志，而不是已落盘。记录反馈不会创建或报告匿名用户 id。精确的生产方约定见 [`src/index.ts`](src/index.ts)；事件载荷、分类表与 Remote 词汇见 [`src/types.ts`](src/types.ts)。
 
 ### 源码索引
 
@@ -107,7 +107,6 @@ kind: "package-reference"
 
 - [dsh-commands](../../interaction/commands/README.zh.md)——发现全局命令并定义 `recordInput` 语义的注册表。
 - [会话持久化子系统](../../../docs/subsystems/persistence.zh.md)——追加事件如何持久化、flush 屏障的含义。
-- [匿名用户身份](../../identity/anonymous-user-id/README.zh.md)——确认文本报告的 id。
 - [ui-message-feedback](../../client/ui-message-feedback/README.zh.md)——通过 `sessionFeedback` Remote 记录的 Web 反馈弹窗。
 - [反馈包索引](../README.zh.md)——展示仅写入日志的采集与逐消息反馈在包中的并列位置。
 

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-16-advisor-swarm-mode.md
+2026-12-16-advisor-swarm-mode.md: 41698d7ba9d81260fe916c0776c2790a1c5ba3ac
+2026-12-16-advisor-swarm-mode.zh.md: b298812457f72aff1353300b88af33898981406f

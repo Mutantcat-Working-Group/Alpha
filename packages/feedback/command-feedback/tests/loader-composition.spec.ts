@@ -11,7 +11,6 @@ import type { Agent, AgentStatus } from '@mutantcat/dsh-agent'
 import CommandRuntime from '@mutantcat/dsh-commands'
 import SessionStore, { SessionId } from '@mutantcat/dsh-session'
 import * as CommandFeedback from '@mutantcat/dsh-command-feedback'
-import { getOrCreateAnonymousUserId } from '@mutantcat/dsh-anonymous-user-id'
 import { unsupportedInbox } from '@mutantcat/dsh-agent-loop-testkit'
 
 let root: string | undefined
@@ -94,10 +93,9 @@ describe('/feedback real Loader composition through cordis.yml', () => {
     expect(context.commands.list(owner).map(command => command.name)).toContain('feedback')
 
     const accepted = await context.commands.execute(owner, '/feedback the diff view is unreadable', [], signal)
-    const userId = getOrCreateAnonymousUserId({ env: { ALPHA_HOME: root } })
     expect(accepted?.result).toEqual({
       kind: 'success',
-      text: `Feedback recorded for session feedback-loader-agent\nAnonymous user: ${userId}.`,
+      text: 'Feedback recorded for session feedback-loader-agent',
     })
     const rejected = await context.commands.execute(owner, '/feedback', [], signal)
     expect(rejected?.result).toEqual({

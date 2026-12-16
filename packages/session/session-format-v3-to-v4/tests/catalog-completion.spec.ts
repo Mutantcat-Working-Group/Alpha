@@ -50,6 +50,19 @@ describe('V3 parent catalog completion', () => {
     expect(migrate(source, [child, { ...child, childId: 'second' }]).events).toHaveLength(2)
   })
 
+  it('preserves a tagged one-shot catalog fact and rejects invalid tags', () => {
+    const tagged = { ...child, version: 3, mode: 'one-shot', tag: 'swarm' }
+    const source = [{ type: 'subagent/catalog', seq: 0, time: 5, data: tagged }]
+    expect(migrate(source, [])).toEqual({ cut: 0, events: source })
+    for (const data of [
+      { ...tagged, tag: 'other' },
+      { ...tagged, mode: 'continuable' },
+      { ...child, tag: 'swarm' },
+    ]) expect(() => migrate([{ ...source[0]!, data }], [])).toThrow('supported versioned catalog fact')
+    const { tag: _tag, ...missingTag } = tagged
+    expect(() => migrate([{ ...source[0]!, data: missingTag }], [])).toThrow('supported versioned catalog fact')
+  })
+
   it('does not treat inherited catalog membership as owned', () => {
     const source = [
       { type: 'subagent/catalog', seq: 0, time: 1, data: child },

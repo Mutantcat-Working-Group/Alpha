@@ -603,7 +603,7 @@ export class SubagentRuntime extends TypertRemoteService {
     const child = run.localAgent?.session
     if (child !== undefined) {
       try {
-        establishCatalogChild(request.parent.session, child.header, descriptor)
+        establishCatalogChild(request.parent.session, child.header, descriptor, request.catalogTag)
       } catch (error: unknown) {
         // No caller receives this run; the catalog error owns the failed start.
         void run.result.catch(() => undefined)

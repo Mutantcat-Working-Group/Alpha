@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { basename, delimiter, join } from 'node:path'
+import { basename, delimiter, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
@@ -127,6 +127,10 @@ interface SdkAssertions {
 }
 
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
+  'advisor-swarm': {
+    patches: [fileURLToPath(new URL('./advisor-swarm/runtime.cordis.yml', import.meta.url))],
+    expectedFinalResponse: 'SWARM_AND_ADVISOR_OK',
+  },
   'tool-error-details': {
     patches: [fileURLToPath(new URL('./tool-error-details/runtime.cordis.yml', import.meta.url))],
     expectedFinalResponse: 'ERROR_DETAILS_OK',
@@ -889,6 +893,34 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         expect(denied).toMatchObject({ data: {
           message: { content: [{ type: 'text', text: expect.stringContaining('subagent limit reached (active child limit: 1)') }], isError: true },
         } })
+      }
+      if (scenario.name === 'advisor-swarm') {
+        expect(ordered).toHaveLength(4)
+        const parentEvents = records(ordered[0]!.content)
+        expect(parentEvents.filter(event => event.type === 'swarm/mode')).toMatchObject([
+          { data: { active: true } },
+        ])
+        const request = parentEvents.find(event => event.type === 'request/header')
+        const tools = ((request?.data as JsonObject | undefined)?.header as JsonObject | undefined)?.tools
+        expect(tools).toEqual(expect.arrayContaining([
+          expect.objectContaining({ name: 'AgentSwarm', parameters: expect.objectContaining({ required: ['prompt_template', 'items'] }) }),
+          expect.objectContaining({ name: 'ask_advisor', parameters: expect.objectContaining({ required: ['question'] }) }),
+        ]))
+        const catalog = parentEvents.filter(event => event.type === 'subagent/catalog')
+        expect(catalog).toHaveLength(3)
+        expect(catalog.slice(0, 2)).toMatchObject([
+          { data: { mode: 'one-shot', tag: 'swarm' } },
+          { data: { mode: 'one-shot', tag: 'swarm' } },
+        ])
+        expect(catalog[2]).toMatchObject({ data: { mode: 'one-shot', label: 'Advisor' } })
+        expect(catalog[2]?.data).not.toHaveProperty('tag')
+        const swarmResult = parentEvents.find(event => event.type === 'tool/result'
+          && JSON.stringify(event).includes('"callId":"call_swarm"'))
+        expect(JSON.stringify(swarmResult)).toContain('Swarm: 2 completed, 0 failed, 0 aborted.')
+        expect(JSON.stringify(swarmResult)).toContain('SWARM_alpha.')
+        expect(JSON.stringify(swarmResult)).toContain('SWARM_beta.')
+        expect(ordered[3]?.content).toContain('"provider":"deepseek-official","model":"deepseek-v4-flash"')
+        expect(ordered[3]?.content).toContain('Both completed.')
       }
       if (scenario.name === 'tool-error-details') {
         const events = results.flatMap(result => result.events)

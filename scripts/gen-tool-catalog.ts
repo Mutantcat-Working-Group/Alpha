@@ -75,6 +75,7 @@ import WorkflowEngine from '@mutantcat/dsh-workflow'
 import type { WorkflowRun, WorkflowStartRequest } from '@mutantcat/dsh-workflow'
 import * as ToolRalph from '@mutantcat/dsh-tool-ralph'
 import * as ToolWorkflow from '@mutantcat/dsh-tool-workflow'
+import { createSwarmOwner, createSwarmTool } from '@mutantcat/dsh-tool-swarm'
 import { githubSlug } from './verify-md-links.ts'
 
 /** Attachment seam marker that makes the attachments-conditional `read_image` schema harvestable. */
@@ -131,6 +132,7 @@ function registerCatalogSubagentProvider(ctx: Context, name: string): void {
 
 /** Minted child-scope keys for packages whose tools are never global. */
 const catalogChildScopes = new WeakMap<Context, Agent>()
+const catalogSwarmTools = new WeakMap<Context, Agent>()
 
 /**
  * Install one scope-local tool package into an agent-like child scope for
@@ -489,6 +491,27 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap.',
+  },
+  {
+    pkg: '@mutantcat/dsh-tool-swarm',
+    dir: 'tool-swarm',
+    source: 'packages/subagent/tool-swarm/src/index.ts',
+    requires: ['ctx.tools', 'ctx.subagents', 'ctx.sessionProjections', 'ctx.agents', 'a calling Agent with swarm mode active'],
+    writes: ['tool/call', 'tool/result', 'swarm/mode through /swarm', 'child Session events during execution'],
+    async mount(ctx) {
+      const agent = { id: SessionId('tool-catalog-swarm') } as Agent
+      await mountCatalogChildScope(ctx, (childCtx) => {
+        childCtx.tools.register(createSwarmTool(ctx, {
+          provider: 'spawn',
+          maxConcurrency: 5,
+          maxItems: 128,
+        }, agent, createSwarmOwner()))
+      }, agent, ['tools'])
+      catalogSwarmTools.set(ctx, agent)
+    },
+    scope: ctx => catalogSwarmTools.get(ctx) as Agent,
+    note:
+      'Inactive by default. /swarm on registers AgentSwarm in the owning Agent scope; /swarm off removes it. Catalog harvest constructs the tool without activating a Session.',
   },
   {
     pkg: '@mutantcat/dsh-tool-skill',

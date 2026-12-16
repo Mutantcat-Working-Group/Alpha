@@ -302,6 +302,9 @@
       config:
         providerName: spawn
 
+    - id: advisor
+      name: '@mutantcat/dsh-advisor'
+
     - id: subagent-fork-in-process
       name: '@mutantcat/dsh-subagent-fork-in-process'
       config:

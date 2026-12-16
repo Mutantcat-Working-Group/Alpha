@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { Context } from '@mutantcat/cordis'
-import type { AnonymousUserId } from '@mutantcat/dsh-anonymous-user-id'
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@mutantcat/dsh-agent-loop-testkit'
 import { createUserMessage } from '@mutantcat/dsh-llm'
@@ -38,7 +37,6 @@ it('continues the parent through default Messages after a reasoning-bearing cont
     const adapter = new DeepSeekAdapter({
       options: () => connection,
       resolveApiKey: () => Promise.resolve('test-key'),
-      resolveUserId: () => '00000000-0000-4000-8000-000000000001' as AnonymousUserId,
       prepareExtensions: () => Promise.resolve({ fields: {}, accept: () => Promise.resolve() }),
     })
     await mountAgentLoopTestDependencies(ctx)
@@ -74,6 +72,11 @@ it('continues the parent through default Messages after a reasoning-bearing cont
       .toMatchObject({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
     expect(requests).toHaveLength(2)
     expect(requests.map(request => request.path)).toEqual(['/anthropic/v1/messages', '/anthropic/v1/messages'])
+    for (const request of requests) {
+      expect(request.headers).not.toHaveProperty('x-deepseek-harness-user-id')
+      expect(request.headers).not.toHaveProperty('x-deepseek-harness-session-id')
+      expect(request.headers).not.toHaveProperty('x-deepseek-harness-compact')
+    }
     const notice = parent.session.deriveMessages().find(message => message.source.kind === 'subagent-settled')
     expect(notice?.content).toEqual([
       { type: 'text', text: `Background subagent ${started.childId} finished and will do no further work unless you send it more.` },

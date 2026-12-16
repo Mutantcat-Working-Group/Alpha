@@ -177,6 +177,12 @@ importers:
       '@mutantcat/dsh-acp-app':
         specifier: workspace:^
         version: link:../../packages/bundle/acp-app
+      '@mutantcat/dsh-advisor':
+        specifier: workspace:^
+        version: link:../../packages/subagent/advisor
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../../packages/settings/advisor-mode
       '@mutantcat/dsh-agent-instructions':
         specifier: workspace:^
         version: link:../../packages/context/agent-instructions
@@ -360,6 +366,9 @@ importers:
       '@mutantcat/dsh-tool-subagent-control':
         specifier: workspace:^
         version: link:../../packages/subagent/tool-subagent-control
+      '@mutantcat/dsh-tool-swarm':
+        specifier: workspace:^
+        version: link:../../packages/subagent/tool-swarm
       '@mutantcat/dsh-tool-todo':
         specifier: workspace:^
         version: link:../../packages/todo/tool-todo
@@ -1613,6 +1622,12 @@ importers:
       '@mutantcat/cordis-plugin-timer':
         specifier: workspace:^
         version: link:../../../vendor/timer
+      '@mutantcat/dsh-advisor':
+        specifier: workspace:^
+        version: link:../../subagent/advisor
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../../settings/advisor-mode
       '@mutantcat/dsh-agent':
         specifier: workspace:^
         version: link:../../core/agent
@@ -1964,9 +1979,6 @@ importers:
       '@mutantcat/dsh-mcp-resources':
         specifier: workspace:^
         version: link:../../mcp/mcp-resources
-      '@mutantcat/dsh-plugin-package-inventory-deepseek':
-        specifier: workspace:^
-        version: link:../../llm/plugin-package-inventory-deepseek
       '@mutantcat/dsh-sandbox-local':
         specifier: workspace:^
         version: link:../../sandbox/sandbox-local
@@ -3476,6 +3488,9 @@ importers:
       '@mutantcat/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../../settings/advisor-mode
       '@mutantcat/dsh-api-remotes':
         specifier: workspace:^
         version: link:../../api/remotes
@@ -3509,6 +3524,9 @@ importers:
       '@mutantcat/dsh-client-ui-session':
         specifier: workspace:^
         version: link:../ui-session
+      '@mutantcat/dsh-client-ui-settings':
+        specifier: workspace:^
+        version: link:../ui-settings
       '@mutantcat/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
@@ -7253,9 +7271,6 @@ importers:
       '@mutantcat/dsh-agent-loop-testkit':
         specifier: workspace:^
         version: link:../../test-support/agent-loop-testkit
-      '@mutantcat/dsh-anonymous-user-id':
-        specifier: workspace:^
-        version: link:../../identity/anonymous-user-id
       '@mutantcat/dsh-commands':
         specifier: workspace:^
         version: link:../../interaction/commands
@@ -8345,9 +8360,6 @@ importers:
       '@mutantcat/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../core/agent-loop
-      '@mutantcat/dsh-anonymous-user-id':
-        specifier: workspace:^
-        version: link:../../identity/anonymous-user-id
       '@mutantcat/dsh-atomic-write':
         specifier: workspace:^
         version: link:../../util/atomic-write
@@ -9993,6 +10005,16 @@ importers:
         specifier: workspace:^
         version: link:../session-projection
 
+  packages/settings/advisor-mode:
+    dependencies:
+      '@mutantcat/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/settings/settings:
     dependencies:
       '@mutantcat/dsh-util-values':
@@ -10810,6 +10832,49 @@ importers:
         specifier: workspace:^
         version: link:../storage
 
+  packages/subagent/advisor:
+    dependencies:
+      '@mutantcat/cordis-plugin-include':
+        specifier: workspace:^
+        version: link:../../../vendor/include
+      '@mutantcat/cordis-plugin-loader':
+        specifier: workspace:^
+        version: link:../../../vendor/loader
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../../settings/advisor-mode
+      '@mutantcat/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@mutantcat/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@mutantcat/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../session/session-projection
+      '@mutantcat/dsh-settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
+      '@mutantcat/dsh-settings-file':
+        specifier: workspace:^
+        version: link:../../settings/settings-file
+      '@mutantcat/dsh-subagent':
+        specifier: workspace:^
+        version: link:../subagent
+      '@mutantcat/dsh-system-prompt':
+        specifier: workspace:^
+        version: link:../../core/system-prompt
+      '@mutantcat/dsh-tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+
   packages/subagent/subagent:
     dependencies:
       '@mutantcat/dsh-brand':
@@ -11446,6 +11511,46 @@ importers:
       '@mutantcat/dsh-tools':
         specifier: workspace:^
         version: link:../../core/tools
+
+  packages/subagent/tool-swarm:
+    dependencies:
+      '@mutantcat/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@mutantcat/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@mutantcat/dsh-commands':
+        specifier: workspace:^
+        version: link:../../interaction/commands
+      '@mutantcat/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@mutantcat/dsh-scope':
+        specifier: workspace:^
+        version: link:../../core/scope
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@mutantcat/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../session/session-projection
+      '@mutantcat/dsh-subagent':
+        specifier: workspace:^
+        version: link:../subagent
+      '@mutantcat/dsh-tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@mutantcat/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
 
   packages/subprocess/subprocess:
     devDependencies:
@@ -12361,7 +12466,7 @@ importers:
         version: link:../../../vendor/schemastery
       '@octokit/webhooks':
         specifier: ^14.2.0
-        version: 14.2.0
+        version: 14.4.0
     devDependencies:
       '@mutantcat/cordis':
         specifier: workspace:^
@@ -12949,6 +13054,9 @@ importers:
       '@mutantcat/dsh-tool-subagent-control':
         specifier: workspace:^
         version: link:../../packages/subagent/tool-subagent-control
+      '@mutantcat/dsh-tool-swarm':
+        specifier: workspace:^
+        version: link:../../packages/subagent/tool-swarm
       '@mutantcat/dsh-tool-todo':
         specifier: workspace:^
         version: link:../../packages/todo/tool-todo
@@ -14209,6 +14317,10 @@ packages:
     resolution: {integrity: sha512-EriSTlt5OC9/7SXkRSCAhfSxxoSUgBm33OH+IkwbdpgoqsSsUg7y3uh+IICI/Qg4BBWr3U2i39RpmycbxMq4ew==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
+  '@eslint-community/regexpp@4.12.4':
+    resolution: {integrity: sha512-1qH3WeISXHFS8P3QI0lntHlMrlfTh1OarxlRbPNDEkSCqoyXC3apBE7MDyRKOL8HpuW48aQtff30wvEFww/4ww==}
+    engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
+
   '@eslint/config-array@0.23.5':
     resolution: {integrity: sha512-Y3kKLvC1dvTOT+oGlqNQ1XLqK6D1HU2YXPc52NmAlJZbMMWDzGYXMiPRJ8TYD39muD/OTjlZmNJ4ib7dvSrMBA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
@@ -14852,8 +14964,8 @@ packages:
   '@octokit/openapi-types@28.0.0':
     resolution: {integrity: sha512-0rFyLuyHvIj6uuZWuDslxkowFYdPXoNIkeAv4b27dzm2Tf4vGWXnPsMcxs7d65kLdMERgP3wc1AEPlqMz8e1cQ==}
 
-  '@octokit/openapi-webhooks-types@12.1.0':
-    resolution: {integrity: sha512-WiuzhOsiOvb7W3Pvmhf8d2C6qaLHXrWiLBP4nJ/4kydu+wpagV5Fkz9RfQwV2afYzv3PB+3xYgp4mAdNGjDprA==}
+  '@octokit/openapi-webhooks-types@12.2.0':
+    resolution: {integrity: sha512-akLRXeXspSB3jZDcfxEafNbpDbTQA/86Mshg7Wq6Hn5pKSKt6epct6nSZqxlnY4hdvPkZR7G1fDXqqUn7qoAQA==}
 
   '@octokit/request-error@7.1.1':
     resolution: {integrity: sha512-+eaY7G2VVpSf2pc5Gn1+mph837V/d/TYTJAgWL9Tb0ogGYcpN3IlAVFgjL+Vv93F/sevrxkvsYCedtpLdcFLzA==}
@@ -14866,8 +14978,8 @@ packages:
     resolution: {integrity: sha512-MFlzzoDJVw/GcbfzVC1RLR36QqkTLUf79vLVO3D+xn7r0QgxnFoLZgtrzxiQErAjFUOdH6fas2KeQJ1yr/qaXQ==}
     engines: {node: '>= 20'}
 
-  '@octokit/webhooks@14.2.0':
-    resolution: {integrity: sha512-da6KbdNCV5sr1/txD896V+6W0iamFWrvVl8cHkBSPT+YlvmT3DwXa4jxZnQc+gnuTEqSWbBeoSZYTayXH9wXcw==}
+  '@octokit/webhooks@14.4.0':
+    resolution: {integrity: sha512-57GZHV1NpPeBw3I9q/R1RD0uvh0EJm5perGiGmJayUwlPMDhlx8DYYS/CNBYtA23O/0OLmc82YJI+RKp6pcLXw==}
     engines: {node: '>= 20'}
 
   '@openai/codex@0.153.4':
@@ -16857,12 +16969,19 @@ packages:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
     engines: {node: '>= 8'}
 
+  cross-spawn@7.1.2:
+    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
+    engines: {node: '>= 8'}
+
   css-tree@3.2.1:
     resolution: {integrity: sha512-X7sjQzceUhu1u7Y/ylrRZFU2FS6LRiFVp6rKLPg23y3x3c3DOKAwuXGDp+PAGjh6CSnCjYeAul8pcT8bAl+lSA==}
     engines: {node: ^10 || ^12.20.0 || ^14.13.0 || >=15.0.0}
 
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
+
+  csstype@3.2.4:
+    resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
 
   cytoscape-cose-bilkent@4.1.0:
     resolution: {integrity: sha512-wgQlVIUJF13Quxiv5e1gstZ08rnZj2XaLHGoFMYXz7SkNfCDOOteKBE6SYRfA9WxxI/iBc3ajfDoc6hb/MRAHQ==}
@@ -17167,8 +17286,8 @@ packages:
     resolution: {integrity: sha512-YGRs8knHhKHVShLkFET/rWAU8kmHbOV5LwN938RHI0pljAJ1Gf6SzXsSmRaEzcXTtOOmVqJ5+WtQPL5uigY50Q==}
     engines: {node: '>=14'}
 
-  encodeurl@2.0.0:
-    resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
+  encodeurl@2.0.3:
+    resolution: {integrity: sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==}
     engines: {node: '>= 0.8'}
 
   end-of-stream@1.4.5:
@@ -18616,6 +18735,10 @@ packages:
     resolution: {integrity: sha512-wQ0b/W4Fr01qtpHlqSqspcj3EhBvimsdh0KlHhH8HRZnMsEa0ea2fTULOXOS9ccQr3om+GcGRk4e+isrZWV8qQ==}
     engines: {node: '>=16.20.0'}
 
+  pkce-challenge@5.0.2:
+    resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
+    engines: {node: '>=16.20.0'}
+
   playwright-core@1.61.1:
     resolution: {integrity: sha512-h7Qlt6m4REp25qvIdvbDtVmD4LqVXfpRxhORv9L0jzETM05p4fuPJ3dKyuSXQxDSbXnmS79HAgi9589lGSpLkg==}
     engines: {node: '>=18'}
@@ -18879,8 +19002,8 @@ packages:
   roughjs@4.6.6:
     resolution: {integrity: sha512-ZUz/69+SYpFN/g/lUlo2FXcIjRkSu3nDarreVdGGndHEBJ6cXPdKguS8JGxwj5HA5xIbVKSmLgr5b3AWxtRfvQ==}
 
-  router@2.2.0:
-    resolution: {integrity: sha512-nLTrUKm2UyiL7rlhapu/Zl45FwNgkZGaCpZbIHajDYgwlJCOzLSk+cIPAnsEqV955GjILJnKbdQC1nVPz+gAYQ==}
+  router@2.3.0:
+    resolution: {integrity: sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==}
     engines: {node: '>= 18'}
 
   run-applescript@7.1.0:
@@ -20883,6 +21006,8 @@ snapshots:
 
   '@eslint-community/regexpp@4.12.2': {}
 
+  '@eslint-community/regexpp@4.12.4': {}
+
   '@eslint/config-array@0.23.5':
     dependencies:
       '@eslint/object-schema': 3.0.5
@@ -21391,7 +21516,7 @@ snapshots:
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       eventsource: 3.0.7
       eventsource-parser: 3.1.0
       express: 5.2.1
@@ -21399,7 +21524,7 @@ snapshots:
       hono: 4.12.29
       jose: 6.2.3
       json-schema-typed: 8.0.2
-      pkce-challenge: 5.0.1
+      pkce-challenge: 5.0.2
       raw-body: 3.0.2
       zod: 4.4.3
       zod-to-json-schema: 3.25.2(zod@4.4.3)
@@ -21501,7 +21626,7 @@ snapshots:
 
   '@octokit/openapi-types@28.0.0': {}
 
-  '@octokit/openapi-webhooks-types@12.1.0': {}
+  '@octokit/openapi-webhooks-types@12.2.0': {}
 
   '@octokit/request-error@7.1.1':
     dependencies:
@@ -21513,9 +21638,9 @@ snapshots:
 
   '@octokit/webhooks-methods@6.0.0': {}
 
-  '@octokit/webhooks@14.2.0':
+  '@octokit/webhooks@14.4.0':
     dependencies:
-      '@octokit/openapi-webhooks-types': 12.1.0
+      '@octokit/openapi-webhooks-types': 12.2.0
       '@octokit/request-error': 7.1.1
       '@octokit/webhooks-methods': 6.0.0
 
@@ -22515,7 +22640,7 @@ snapshots:
   '@types/react@18.3.31':
     dependencies:
       '@types/prop-types': 15.7.15
-      csstype: 3.2.3
+      csstype: 3.2.4
 
   '@types/readable-stream@4.0.24':
     dependencies:
@@ -23258,12 +23383,20 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
+  cross-spawn@7.1.2:
+    dependencies:
+      path-key: 3.1.1
+      shebang-command: 2.0.0
+      which: 2.0.2
+
   css-tree@3.2.1:
     dependencies:
       mdn-data: 2.27.1
       source-map-js: 1.2.1
 
   csstype@3.2.3: {}
+
+  csstype@3.2.4: {}
 
   cytoscape-cose-bilkent@4.1.0(cytoscape@3.34.0):
     dependencies:
@@ -23561,7 +23694,7 @@ snapshots:
 
   empathic@2.0.1: {}
 
-  encodeurl@2.0.0: {}
+  encodeurl@2.0.3: {}
 
   end-of-stream@1.4.5:
     dependencies:
@@ -23715,7 +23848,7 @@ snapshots:
   eslint@10.5.0(jiti@2.7.0):
     dependencies:
       '@eslint-community/eslint-utils': 4.9.1(eslint@10.5.0(jiti@2.7.0))
-      '@eslint-community/regexpp': 4.12.2
+      '@eslint-community/regexpp': 4.12.4
       '@eslint/config-array': 0.23.5
       '@eslint/config-helpers': 0.6.0
       '@eslint/core': 1.2.1
@@ -23725,7 +23858,7 @@ snapshots:
       '@humanwhocodes/retry': 0.4.3
       '@types/estree': 1.0.9
       ajv: 6.15.0
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.2
       debug: 4.4.3(supports-color@9.4.0)
       escape-string-regexp: 4.0.0
       eslint-scope: 9.1.2
@@ -23834,7 +23967,7 @@ snapshots:
       cookie-signature: 1.2.2
       debug: 4.4.3(supports-color@9.4.0)
       depd: 2.0.0
-      encodeurl: 2.0.0
+      encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
       finalhandler: 2.1.1
@@ -23848,7 +23981,7 @@ snapshots:
       proxy-addr: 2.0.8
       qs: 6.15.3
       range-parser: 1.3.0
-      router: 2.2.0
+      router: 2.3.0
       send: 1.2.1
       serve-static: 2.2.1
       statuses: 2.0.2
@@ -23921,7 +24054,7 @@ snapshots:
   finalhandler@2.1.1:
     dependencies:
       debug: 4.4.3(supports-color@9.4.0)
-      encodeurl: 2.0.0
+      encodeurl: 2.0.3
       escape-html: 1.0.3
       on-finished: 2.4.2
       parseurl: 1.3.3
@@ -25308,6 +25441,8 @@ snapshots:
 
   pkce-challenge@5.0.1: {}
 
+  pkce-challenge@5.0.2: {}
+
   playwright-core@1.61.1: {}
 
   playwright-core@1.63.0-alpha-2026-08-31: {}
@@ -25631,7 +25766,7 @@ snapshots:
       points-on-curve: 0.2.0
       points-on-path: 0.2.1
 
-  router@2.2.0:
+  router@2.3.0:
     dependencies:
       debug: 4.4.3(supports-color@9.4.0)
       depd: 2.0.0
@@ -25682,7 +25817,7 @@ snapshots:
   send@1.2.1:
     dependencies:
       debug: 4.4.3(supports-color@9.4.0)
-      encodeurl: 2.0.0
+      encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
       fresh: 2.0.0
@@ -25697,7 +25832,7 @@ snapshots:
 
   serve-static@2.2.1:
     dependencies:
-      encodeurl: 2.0.0
+      encodeurl: 2.0.3
       escape-html: 1.0.3
       parseurl: 1.3.3
       send: 1.2.1

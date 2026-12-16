@@ -28,7 +28,6 @@
   "license": "MIT",
   "peerDependencies": {
     "@mutantcat/cordis": "workspace:^",
-    "@mutantcat/dsh-anonymous-user-id": "workspace:^",
     "@mutantcat/dsh-atomic-write": "workspace:^",
     "@mutantcat/dsh-attachment": "workspace:^",
     "@mutantcat/dsh-credentials": "workspace:^",
@@ -49,7 +48,6 @@
   "devDependencies": {
     "@mutantcat/cordis": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
-    "@mutantcat/dsh-anonymous-user-id": "workspace:^",
     "@mutantcat/dsh-atomic-write": "workspace:^",
     "@mutantcat/dsh-attachment": "workspace:^",
     "@mutantcat/dsh-attachment-local": "workspace:^",

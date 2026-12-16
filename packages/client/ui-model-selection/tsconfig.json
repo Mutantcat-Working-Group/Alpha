@@ -36,6 +36,9 @@
       "path": "../ui-renderer"
     },
     {
+      "path": "../ui-settings"
+    },
+    {
       "path": "../ui-session"
     },
     {
@@ -49,6 +52,12 @@
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../settings/advisor-mode"
     },
     {
       "path": "../../util/values"

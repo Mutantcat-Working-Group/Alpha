@@ -1,0 +1,21 @@
+- id: llm-deepseek
+  name: '@mutantcat/dsh-llm-deepseek'
+  disabled: true
+
+- id: llm-pi-ai
+  name: '@mutantcat/dsh-llm-pi-ai'
+  disabled: true
+
+- insert:
+    - id: llm-replay
+      name: '@mutantcat/dsh-llm-replay'
+      config:
+        providers:
+          - id: deepseek-official
+            name: DeepSeek
+            models:
+              - id: deepseek-v4-flash
+
+- id: session-log-deepseek
+  config:
+    enabled: false

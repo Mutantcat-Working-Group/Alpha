@@ -36,6 +36,13 @@ export const zh = {
   'empty.modelsHint': '请到「设置 → 模型」添加提供方，然后重试。',
   'blocked.composer': '当前模型不可用，请先选择模型',
   'empty.efforts': '当前模型未提供推理等级。',
+  'advisor.title': '顾问模式',
+  'advisor.description': '使用一个顾问模型协助执行模型；关闭时完全沿用普通模型选择。',
+  'advisor.label': '顾问模型',
+  'executor.label': '执行模型',
+  'advisor.separator': '顾问',
+  'executor.separator': '执行',
+  'advisor.error': '顾问模型操作失败：{message}',
 } satisfies Record<string, string>
 
 /** The model namespace key union. */
@@ -69,4 +76,11 @@ export const en = {
   'empty.modelsHint': 'Add a provider under Settings → Models, then retry.',
   'blocked.composer': 'This model is unavailable — select one to continue',
   'empty.efforts': 'This model provides no reasoning effort levels.',
+  'advisor.title': 'Advisor mode',
+  'advisor.description': 'Pair an advisor model with the executor; disabling it restores the ordinary model selection.',
+  'advisor.label': 'Advisor model',
+  'executor.label': 'Executor model',
+  'advisor.separator': 'Advisor',
+  'executor.separator': 'Executor',
+  'advisor.error': 'Advisor model operation failed: {message}',
 } satisfies Record<ModelKey, string>

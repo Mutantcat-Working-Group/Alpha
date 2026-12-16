@@ -44,7 +44,6 @@
     "@mutantcat/dsh-llm-deepseek": "workspace:^",
     "@mutantcat/dsh-llm-retry": "workspace:^",
     "@mutantcat/dsh-mcp-resources": "workspace:^",
-    "@mutantcat/dsh-plugin-package-inventory-deepseek": "workspace:^",
     "@mutantcat/dsh-sandbox-local": "workspace:^",
     "@mutantcat/dsh-sandbox-policy": "workspace:^",
     "@mutantcat/dsh-scope": "workspace:^",

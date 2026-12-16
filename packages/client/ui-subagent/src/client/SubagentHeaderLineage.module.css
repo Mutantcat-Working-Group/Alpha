@@ -225,6 +225,20 @@
   font-weight: 600;
 }
 
+.labelLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.swarmTag {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .summary,
 .metrics {
   color: var(--dsw-alias-label-tertiary);

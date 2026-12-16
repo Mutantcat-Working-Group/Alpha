@@ -30,8 +30,10 @@
       "inject": [
         "@mutantcat/dsh-api-session-controller",
         "@mutantcat/dsh-client-locale",
+        "@mutantcat/dsh-client-ui-session",
         "@mutantcat/dsh-client-ui-commands",
-        "@mutantcat/dsh-api-remotes"
+        "@mutantcat/dsh-api-remotes",
+        "@mutantcat/dsh-client-ui-settings"
       ],
       "platform": "web"
     }
@@ -42,9 +44,11 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@mutantcat/cordis": "workspace:^"
+    "@mutantcat/cordis": "workspace:^",
+    "@mutantcat/dsh-advisor-mode": "workspace:^"
   },
   "devDependencies": {
+    "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-api-remotes": "workspace:^",
     "@mutantcat/dsh-api-session-controller": "workspace:^",
     "@mutantcat/dsh-client-locale": "workspace:^",
@@ -65,6 +69,7 @@
     "@mutantcat/dsh-util-values": "workspace:^",
     "@mutantcat/dsh-client-ui-renderer": "workspace:^",
     "@mutantcat/dsh-client-ui-session": "workspace:^",
+    "@mutantcat/dsh-client-ui-settings": "workspace:^",
     "clsx": "^2.1.1"
   },
   "files": [

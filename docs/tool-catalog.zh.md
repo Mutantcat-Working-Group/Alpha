@@ -39,6 +39,7 @@
 | `@mutantcat/dsh-schedule` | `schedule_create`、`schedule_delete`、`schedule_list`、`schedule_update` | `ctx.tools`、`ctx.sessions`、Session 持久化、未来创建的 live 根 Agent | `tool/call`、`schedule/change create or delete`、`tool/result` | - | 仅在选择启用的 Schedule 插件加载后创建的 live 根 Agent scope 内注册。版本 1 接受 after_seconds、显式绝对 at 和有界固定速率 every_seconds，并披露 session-local 交付；管理读取与变更必须通过共享的 Session 持久化 barrier。 |
 | `@mutantcat/dsh-tool-lsp` | `lsp` | `ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@mutantcat/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@mutantcat/dsh-tool-ralph` | `ralph` | `ctx.tools`、`ctx.workflowEngine`、`ctx.subagents`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents every fresh round)` | `tool/call`、`tool/result`、`workflow and child session events during execution` | - | 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。 |
+| `@mutantcat/dsh-tool-swarm` | `AgentSwarm` | `ctx.tools`、`ctx.subagents`、`ctx.sessionProjections`、`ctx.agents`、`a calling Agent with swarm mode active` | `tool/call`、`tool/result`、`swarm/mode through /swarm`、`child Session events during execution` | - | 默认关闭。/swarm on 在所属 Agent 作用域注册 AgentSwarm；/swarm off 移除它。目录采集构造工具但不激活会话。 |
 | `@mutantcat/dsh-tool-skill` | `skill` | `ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
 | `@mutantcat/dsh-tool-session-query` | `session_event_read`、`session_event_search`、`session_event_trace`、`session_search`、`session_trace` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for workspace authority` | `tool/call`、`tool/result` | - | 这 5 个只读工具会隐藏提供方游标，并根据不可变的调用 agent 会话为每个结果授权。该包需要选择启用；需要强制截止时间或限制行内输出的组合还会挂载通用超时或 spill 策略。 |
 | `@mutantcat/dsh-tool-subagent` | `list_subagent_models`、`subagent` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt`、`用于模型发现和所选路由校验的 ctx.llm` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent`、`subagent_fork` | 注册的委派工具名称取决于加载时 `toolName` 配置（默认为 `subagent`）；上述默认 schema 关闭模型选择，而发现 schema 则展示为已启用 Session 中可用的固定配套工具。Web preset 会在每个新顶层 Session 创建时读取插件页偏好，并为其子 Session 保留该决定；`subagent_fork` 始终使用固定路由。每个实例通过 `modelSelectionSettings`、`backgroundMode` 与 `enableRunInBackground` 独立控制是否读取模型选择设置及其后台行为。 |
@@ -1738,6 +1739,45 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 来源：[`packages/workflow/tool-ralph/src/index.ts`](../packages/workflow/tool-ralph/src/index.ts)
 
 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。
+
+<a id="mutantcatdsh-tool-swarm"></a>
+
+## `@mutantcat/dsh-tool-swarm`
+
+### `AgentSwarm`
+
+通过子代理使用共享提示模板运行独立项目。模板必须包含 {{item}}，并由每个项目替换。按项目顺序返回每个成员的输出或失败。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt_template": {
+      "type": "string",
+      "description": "Shared prompt containing {{item}}."
+    },
+    "items": {
+      "type": "array",
+      "description": "Independent items to substitute into the shared prompt.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "max_concurrency": {
+      "type": "integer",
+      "description": "Concurrent member limit, capped by deployment configuration."
+    }
+  },
+  "required": [
+    "prompt_template",
+    "items"
+  ]
+}
+```
+
+来源：[`packages/subagent/tool-swarm/src/index.ts`](../packages/subagent/tool-swarm/src/index.ts)
+
+默认关闭。/swarm on 在所属 Agent 作用域注册 AgentSwarm；/swarm off 移除它。目录采集构造工具但不激活会话。
 
 <a id="mutantcatdsh-tool-skill"></a>
 

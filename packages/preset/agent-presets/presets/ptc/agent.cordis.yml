@@ -179,6 +179,13 @@
   isolate:
     workflowEngine: true
   config:
+    - id: tool-swarm
+      name: '@mutantcat/dsh-tool-swarm'
+      config:
+        provider: spawn
+        maxConcurrency: 5
+        maxItems: 128
+
     - id: tool-subagent-control
       name: '@mutantcat/dsh-tool-subagent-control'
 

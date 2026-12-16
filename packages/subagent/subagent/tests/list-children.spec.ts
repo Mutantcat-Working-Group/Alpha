@@ -349,7 +349,7 @@ describe('SubagentRuntime.listChildren', () => {
       parentSession: coldParent,
       origin: 'subagent',
     }, childEvents(descriptorPayload('persisted parent case')))
-    const entries = await ctx.subagents.listChildren(coldParent)
+    const entries = await ctx.subagents.listChildren(coldParent, testSignal)
     expect(entries).toEqual([
       {
         kind: 'child', id: childId, label: 'persisted parent case', mode: 'continuable',
@@ -481,6 +481,72 @@ describe('SubagentRuntime.listChildren', () => {
         activity: 'inactive', hasChildren: false,
       },
     ])
+  })
+
+  it('propagates a parent swarm tag to live and cold one-shot children', async () => {
+    const { ctx, parent } = await setup([])
+    const coldId = await authorChild(ctx, '00000000-0000-4000-8000-00000000ab03', {
+      parentSession: parent.id,
+      origin: 'subagent',
+    }, childEvents({
+      version: SUBAGENT_DESCRIPTOR_VERSION,
+      mode: 'one-shot',
+      provider: 'spawn',
+    }))
+    const liveId = SessionId('tagged-live-child')
+    const live = ctx.sessions.create(liveId, {
+      meta: { parentSession: parent.id, origin: 'subagent' },
+    })
+    live.append('subagent/descriptor', {
+      version: SUBAGENT_DESCRIPTOR_VERSION,
+      mode: 'one-shot',
+      provider: 'spawn',
+    })
+    for (const id of [coldId, liveId]) {
+      parent.session.append('subagent/catalog', {
+        version: 3,
+        childId: id,
+        childCreatedAt: id === coldId ? 1 : live.header.createdAt,
+        mode: 'one-shot',
+        tag: 'swarm',
+      })
+    }
+    const entries = await ctx.subagents.listChildren(parent.id)
+    expect(entries).toContainEqual(expect.objectContaining({
+      kind: 'child', id: coldId, mode: 'one-shot', tag: 'swarm', activity: 'inactive',
+    }))
+    expect(entries).toContainEqual(expect.objectContaining({
+      kind: 'child', id: liveId, mode: 'one-shot', tag: 'swarm', activity: 'running',
+    }))
+  })
+
+  it('keeps a readable child when its parent catalog cannot be observed', async () => {
+    const { ctx } = await setup([])
+    const coldParent = SessionId('00000000-0000-4000-8000-00000000ab05')
+    await authorChild(ctx, coldParent, {}, [])
+    await authorChild(ctx, '00000000-0000-4000-8000-00000000ab04', {
+      parentSession: coldParent,
+      origin: 'subagent',
+    }, childEvents({
+      version: SUBAGENT_DESCRIPTOR_VERSION,
+      mode: 'one-shot',
+      provider: 'spawn',
+    }))
+    const original = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+    let parentReads = 0
+    ctx.sessionQuery.observeSession = async (sessionId, options) => {
+      if (sessionId === coldParent) {
+        parentReads += 1
+        throw new Error('parent catalog unavailable')
+      }
+      return original(sessionId, options)
+    }
+    const entries = await ctx.subagents.listChildren(coldParent)
+    expect(parentReads).toBeGreaterThan(0)
+    expect(entries).toEqual([
+      expect.objectContaining({ kind: 'child', mode: 'one-shot', activity: 'inactive' }),
+    ])
+    expect(entries[0]).not.toHaveProperty('tag')
   })
 
   it('reports a live child as running while keeping settled siblings complete', async () => {

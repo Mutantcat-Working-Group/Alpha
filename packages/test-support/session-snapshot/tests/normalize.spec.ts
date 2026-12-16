@@ -157,6 +157,22 @@ describe('normalizeStdout', () => {
     })
   })
 
+  it('scrubs a cwd embedded with JSON escaping', () => {
+    const windowsCtx: NormalizeContext = {
+      sessionIds: [],
+      cwd: String.raw`C:\Users\runner\AppData\Local\Temp\acp-snapshot`,
+    }
+    const raw = JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { text: `Workspace: ${JSON.stringify(windowsCtx.cwd)}.` },
+    })
+    const frame = JSON.parse(normalizeStdout(raw, windowsCtx)) as {
+      params: { text: string }
+    }
+    expect(frame.params.text).toBe('Workspace: "{{cwd}}".')
+  })
+
   it('canonicalizes generated relative path fields and text markers without rewriting other text', () => {
     const raw = JSON.stringify({
       path: String.raw`nested\AGENTS.md`,

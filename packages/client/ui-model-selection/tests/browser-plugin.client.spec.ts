@@ -14,7 +14,8 @@ import { createScope } from '@mutantcat/dsh-api-session-controller/client'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@mutantcat/dsh-client-store'
-import { RemoteError, TestRemote } from '@mutantcat/dsh-client-test-runtime'
+import { RemoteError, TestRemote, stubSettingsScope } from '@mutantcat/dsh-client-test-runtime'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type {
   ModelProviderGroup, ModelSelection, ModelSelectionProjection,
 } from '@mutantcat/dsh-api-session-controller/types'
@@ -69,6 +70,17 @@ const GROUPS = [{
 /** Boot the plugin over fake faces + a stateful fake host (current moves on selectModel). */
 async function bench(locale: 'zh' | 'en' = 'zh') {
   const ctx = new Context()
+  const advisorSettings = stubSettingsScope<AdvisorSettings>()
+  advisorSettings.publish({ status: 'ready', value: { enabled: false }, revision: 1, writable: true })
+  ctx.provide('settingsScope', { bind: () => advisorSettings.scope } as never)
+  ctx.provide('uiSession', {
+    adapter: {
+      current: {
+        getSnapshot: () => ({ key: sid('s1') }),
+        subscribe: () => () => {},
+      },
+    },
+  } as never)
   let defaultSelection: ModelSelection | null = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
   let selected = defaultSelection
   let catalogGroups: readonly ModelProviderGroup[] = GROUPS
@@ -129,10 +141,33 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     inject: ((sessionId: SessionId) => ModelSelectInjected) | undefined
     locale: string | undefined
   }>()
+  let advisorRow: { inject?: () => {
+    setAdvisorMode: (enabled: boolean) => void
+    fail: (error: string) => void
+  } } | undefined
+  const advisorErrors: string[] = []
+  const advisorActions = {
+    setAdvisorMode: () => {},
+    fail: (error: string) => { advisorErrors.push(error) },
+    sync: () => {},
+  }
   ctx.provide('slots', {
     inject(_name: string, callback: () => () => void) { return callback() },
-    register(options: { name: string; locale?: string; inject?: (sessionId: SessionId) => ModelSelectInjected }) {
-      seats.set(options.name, { inject: options.inject, locale: options.locale })
+    register(options: {
+      name: string
+      locale?: string
+      inject?: ((sessionId: SessionId) => ModelSelectInjected) | (() => typeof advisorActions)
+    }) {
+      if (options.name === 'settings.general.item') {
+        advisorRow = {
+          inject: () => (options.inject as (actions: typeof advisorActions) => typeof advisorActions)(advisorActions),
+        }
+        return () => { advisorRow = undefined; advisorErrors.length = 0 }
+      }
+      seats.set(options.name, {
+        inject: options.inject as ((sessionId: SessionId) => ModelSelectInjected) | undefined,
+        locale: options.locale,
+      })
       return () => { seats.delete(options.name) }
     },
   })
@@ -193,6 +228,9 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   }
   return {
     ctx, fiber, mint, calls, remote,
+    advisorSettings,
+    advisorErrors,
+    advisorMode: (enabled: boolean) => { advisorRow!.inject!().setAdvisorMode(enabled) },
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -217,6 +255,34 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
 const projection = (id: string) => ({ sessionId: sid(id) })
 
 describe('ui-model-selection dual entry', () => {
+  it('enables advisor mode atomically from the executor model and disables without changing it', async () => {
+    const b = await bench()
+    b.mint('s1')
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().current)
+        .toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    })
+    b.advisorMode(true)
+    expect(b.advisorSettings.mutate).toHaveBeenCalledWith([
+      { op: 'set', path: ['enabled'], value: true },
+      { op: 'set', path: ['model'], value: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
+    ])
+    expect(b.advisorSettings.set).not.toHaveBeenCalled()
+    b.advisorMode(false)
+    expect(b.advisorSettings.set).toHaveBeenCalledWith('enabled', false)
+    expect(b.advisorSettings.mutate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not publish a partial enable when the atomic write fails', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.advisorSettings.mutate.mockRejectedValueOnce(new Error('write failed'))
+    b.advisorMode(true)
+    await vi.waitFor(() => { expect(b.advisorErrors).toEqual(['write failed']) })
+    expect(b.advisorSettings.scope.getSnapshot().value).toEqual({ enabled: false })
+    expect(b.advisorErrors).toEqual(['write failed'])
+  })
+
   it('carries writer contention to the model seat and localizes the command failure', async () => {
     const b = await bench()
     b.mint('owned')

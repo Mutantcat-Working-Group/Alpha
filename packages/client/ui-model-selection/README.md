@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Web GUI lets users switch the model and reasoning effort for an existing session through either the `/model` popup or the composer's model control. Both surfaces present the same provider-grouped choices, and the selected model determines the available effort names and default. A complete selection applies to the next request; a running step keeps the model and effort it started with. If no adapter can serve the session's route, the composer remains disabled until routing becomes available.
+The Web GUI switches an existing session's model and reasoning effort through the `/model` popup or composer model control. Both surfaces share provider-grouped choices; the selected model determines available efforts and their default. Optional advisor mode adds an independent advisor picker left of the executor picker; enabling it preserves the executor, and disabling it keeps that executor selected. A complete selection applies to the next request; a running step keeps its starting selection. An unroutable session disables the composer until routing recovers.
 
 ## Table of Contents
 
@@ -30,6 +30,10 @@ Mount this plugin alongside `ui-conversation` and the commands package; the comp
 ### Model and effort
 
 Models stay grouped by provider. The composer menu shows model and effort names only. The `/model` popup shows provider names and catalog descriptions; a description whose text matches a catalog entry Alpha ships gets that entry's translation, and every other provider description stays verbatim. The popup applies the selected model's default effort; the composer can then choose any advertised effort. When a catalog refresh no longer advertises a saved effort, both surfaces omit it from the current selection; routes absent from the advisory catalog remain unchanged. An adapter without reasoning metadata leaves the Effort row absent; there is no arbitrary effort input.
+
+### Advisor mode
+
+The General settings page owns the advisor switch and stores its state in the shared `advisor-mode` namespace. With the switch on, the composer shows `Advisor` on the left and `Executor` on the right. The first enabling seeds the advisor with the current executor selection; later changes to the executor do not move the advisor. Turning the switch off leaves the advisor route stored but removes its picker and the `ask_advisor` tool from the model request.
 
 ### Unroutable sessions
 

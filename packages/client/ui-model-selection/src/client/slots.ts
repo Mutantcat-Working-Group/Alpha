@@ -7,7 +7,11 @@
 import type { RemoteResult } from '@mutantcat/dsh-typert-protocol'
 import type { ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import type { SnapshotStore } from '@mutantcat/dsh-client-store'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { ModelDirectoryState } from './directory.ts'
+
+/** One independently open model picker in advisor mode. */
+export type ModelSelectSeat = 'advisor' | 'executor'
 
 /** Injected business face of the composer model seat. */
 export interface ModelSelectInjected {
@@ -30,4 +34,8 @@ export interface ModelSelectInjected {
    * @returns the Host outcome, or undefined when this Session cannot select a model.
    */
   switchNow: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
+  /** Live advisor settings shared with the General settings switch. */
+  advisorSettings: SnapshotStore<Partial<AdvisorSettings>>
+  /** Persist the advisor model without changing the Session execution route. */
+  setAdvisorModel: (selection: ModelSelection) => Promise<void>
 }

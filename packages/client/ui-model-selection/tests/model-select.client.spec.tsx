@@ -1,25 +1,30 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RemoteError } from '@mutantcat/dsh-client-test-runtime'
 import { SessionId } from '@mutantcat/dsh-session/types'
 import type { ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import { createSnapshotStore } from '@mutantcat/dsh-client-store'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { ComponentProps } from 'react'
 import type { ModelDirectoryState } from '../src/client/directory.ts'
-import { ModelSelect } from '../src/client/ModelSelect.tsx'
+import { ModelSelect as ModelSelectView } from '../src/client/ModelSelect.tsx'
 import { zh } from '../src/client/locales.ts'
 import { zh as commonZh } from '@mutantcat/dsh-client-locale/src/locales/zh.ts'
 
 // The seat's key domain is model ∪ common; the stub mirrors the real lookup
 // chain: package dictionary, then common vocabulary, then the key.
-const t: ComponentProps<typeof ModelSelect>['t'] = (key, params) => {
+const t: ComponentProps<typeof ModelSelectView>['t'] = (key, params) => {
   const template = (zh as Record<string, string>)[key]
     ?? (commonZh as Record<string, string>)[key]
     ?? key
   return params === undefined
     ? template
     : template.replace(/\{(\w+)\}/g, (match, name: string) => name in params ? String(params[name]) : match)
+}
+
+function ModelSelect(props: Omit<ComponentProps<typeof ModelSelectView>, 'advisorSettings' | 'setAdvisorModel'> & Partial<Pick<ComponentProps<typeof ModelSelectView>, 'advisorSettings' | 'setAdvisorModel'>>) {
+  return <ModelSelectView advisorSettings={createSnapshotStore({})} setAdvisorModel={async () => {}} {...props} />
 }
 
 const reasoning = {
@@ -54,6 +59,93 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
 }
 
 afterEach(cleanup)
+
+describe('ModelSelect advisor mode', () => {
+  function renderAdvisor(executorStatus: ModelDirectoryState['status'] = 'ready') {
+    const directory = createSnapshotStore(state({ status: executorStatus }))
+    const select = vi.fn(async () => ({ ok: true as const, value: undefined }))
+    const setAdvisorModel = vi.fn(async () => {})
+    const advisorSettings = createSnapshotStore<Partial<AdvisorSettings>>({
+      enabled: true,
+      model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+    })
+    const result = render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={select}
+      switchNow={vi.fn()}
+      advisorSettings={advisorSettings}
+      setAdvisorModel={setAdvisorModel}
+      t={t}
+    />)
+    return { ...result, directory, select, setAdvisorModel, advisorSettings }
+  }
+
+  it('updates both pickers immediately when advisor settings change', () => {
+    const { advisorSettings } = renderAdvisor()
+    expect(screen.getByText('顾问模型')).toBeTruthy()
+    act(() => { advisorSettings.set({ enabled: false }) })
+    expect(screen.queryByText('顾问模型')).toBeNull()
+    expect(screen.queryByText('执行模型')).toBeNull()
+    act(() => {
+      advisorSettings.set({
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
+      })
+    })
+    expect(screen.getAllByRole('button')[0]?.getAttribute('title')).toContain('deepseek-v4-pro')
+  })
+
+  it('renders advisor left and executor right without wrapping the ordinary trigger', () => {
+    const { container } = renderAdvisor()
+    expect(screen.getAllByRole('button').map(button => button.getAttribute('aria-label')))
+      .toEqual([
+        '选择模型，当前 DeepSeek-V4-Flash，推理等级 High',
+        '选择模型，当前 DeepSeek-V4-Flash，推理等级 High',
+      ])
+    expect(screen.getByText('顾问模型').compareDocumentPosition(screen.getByText('执行模型')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(container.querySelectorAll('button')).toHaveLength(2)
+  })
+
+  it('writes advisor selection only to settings, including while executor selection is busy', async () => {
+    const { directory, select, setAdvisorModel } = renderAdvisor('selecting')
+    directory.set(state({
+      status: 'selecting',
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+          { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+        ],
+      }],
+    }))
+    fireEvent.click(screen.getAllByRole('button')[0]!)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    const rows = screen.getAllByRole('menuitemradio') as HTMLButtonElement[]
+    expect(rows.every(row => !row.disabled)).toBe(true)
+    fireEvent.click(rows[1]!)
+    await waitFor(() => { expect(setAdvisorModel).toHaveBeenCalledTimes(1) })
+    expect(setAdvisorModel).toHaveBeenCalledWith({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('closes the advisor menu on outside pointerdown and restores focus to its own trigger', () => {
+    renderAdvisor()
+    const advisor = screen.getAllByRole('button')[0]!
+    advisor.focus()
+    fireEvent.click(advisor)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(advisor)
+    fireEvent.keyDown(advisor, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(advisor)
+  })
+})
 
 describe('ModelSelect reasoning effort', () => {
   it('renders effort names without descriptions and submits the effort as part of the session selection', async () => {

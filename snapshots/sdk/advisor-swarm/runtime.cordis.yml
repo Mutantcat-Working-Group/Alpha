@@ -1,0 +1,8 @@
+- id: skill-filesystem
+  name: '@mutantcat/dsh-skill-filesystem'
+  config:
+    includeDefaultRoots: false
+
+- insert:
+    - id: snapshot-advisor-swarm-activation
+      name: './activate.mjs'

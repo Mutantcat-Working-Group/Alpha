@@ -11,6 +11,7 @@ import {
 } from '@mutantcat/dsh-session'
 import type { SessionEvent, SessionHeader } from '@mutantcat/dsh-session'
 import {
+  establishCatalogChild,
   subagentCatalogProjectionDefinition,
 } from '../src/catalog.ts'
 import type { SubagentCatalogState } from '../src/catalog.ts'
@@ -67,6 +68,30 @@ function migratedFact(
 }
 
 describe('subagent catalog projection', () => {
+  it('persists a swarm tag only for a tagged one-shot child', () => {
+    const append = vi.fn()
+    const parent = { append } as unknown as Parameters<typeof establishCatalogChild>[0]
+    const child = { ...header, id: SessionId('swarm-child') }
+    establishCatalogChild(parent, child, { mode: 'one-shot' }, 'swarm')
+    expect(append).toHaveBeenCalledWith('subagent/catalog', {
+      version: 3,
+      childId: child.id,
+      childCreatedAt: child.createdAt,
+      mode: 'one-shot',
+      tag: 'swarm',
+    })
+    const state = fold([{
+      type: 'subagent/catalog', seq: SessionSeq(0), time: 0,
+      data: append.mock.calls[0]![1] as SessionEvent<'subagent/catalog'>['data'],
+    }])
+    expect(subagentCatalogProjectionDefinition.wire.view(state)).toEqual([{
+      id: child.id, createdAt: child.createdAt, mode: 'one-shot', tag: 'swarm',
+    }])
+    expect(subagentCatalogProjectionDefinition.wire.viewSchema.parse(
+      subagentCatalogProjectionDefinition.wire.view(state),
+    )).toEqual(subagentCatalogProjectionDefinition.wire.view(state))
+  })
+
   it('publishes detached catalog views and changes only for new own facts', async () => {
     const ctx = new Context()
     try {

@@ -57,9 +57,10 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:session/title-llm-request` | event | `fa8f7d3ebf08a76c7f7a8b0781873c4d819b964da5dbb52cd3cdfa5da34f452d` | [`event:session/title-llm-request`](#persistence-type-eventsessiontitle-llm-request) |
 | `event:step/end` | event | `e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05` | [`event:step/end`](#persistence-type-eventstepend) |
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`event:step/start`](#persistence-type-eventstepstart) |
-| `event:subagent/catalog` | event | `53750b9abf61efb7992b0aadc3e247ec927449c63266df28230fd1139f5590ac` | [`event:subagent/catalog`](#persistence-type-eventsubagentcatalog) |
+| `event:subagent/catalog` | event | `b64b7162868b23efdbe46d876d17e8f2a50b69eef3707c6fba9857939c31b900` | [`event:subagent/catalog`](#persistence-type-eventsubagentcatalog) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`event:subagent/descriptor`](#persistence-type-eventsubagentdescriptor) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`event:subagent/model-selection-policy`](#persistence-type-eventsubagentmodel-selection-policy) |
+| `event:swarm/mode` | event | `70367f7ae12fd2d426082c4f78b496eca596d79b623a946a8c86368f850d3aaf` | [`event:swarm/mode`](#persistence-type-eventswarmmode) |
 | `event:system/message` | event | `69081694be231d56fd9580ba14645fd5e35373202605d5c5c841a9435b5fa3b1` | [`event:system/message`](#persistence-type-eventsystemmessage) |
 | `event:team/member` | event | `4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc` | [`event:team/member`](#persistence-type-eventteammember) |
 | `event:team/message/delivered` | event | `48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb` | [`event:team/message/delivered`](#persistence-type-eventteammessagedelivered) |
@@ -898,7 +899,7 @@ Source: [`packages/core/session/src/types.ts:295`](../packages/core/session/src/
 'subagent/catalog': SubagentCatalogEvent
 ```
 
-Source: [`packages/subagent/subagent/src/catalog.ts:53`](../packages/subagent/subagent/src/catalog.ts)
+Source: [`packages/subagent/subagent/src/catalog.ts:54`](../packages/subagent/subagent/src/catalog.ts)
 
 <a id="subagentdescriptor--log-only"></a>
 
@@ -935,6 +936,19 @@ Source: [`packages/subagent/subagent/src/descriptor.ts:38`](../packages/subagent
 ```
 
 Source: [`packages/subagent/tool-subagent/src/model-selection-state.ts:17`](../packages/subagent/tool-subagent/src/model-selection-state.ts)
+
+### `swarm/*`
+
+<a id="swarmmode--log-only"></a>
+
+#### `swarm/mode` — log-only
+
+```ts persistence-catalog
+/** Whole-value replacement of this Session's swarm mode. */
+'swarm/mode': { active: boolean }
+```
+
+Source: [`packages/subagent/tool-swarm/src/index.ts:53`](../packages/subagent/tool-swarm/src/index.ts)
 
 ### `system/*`
 
@@ -1306,6 +1320,14 @@ SHA-256: `f88f1b7b6bb733f685f5fb6a8744a5db9199fa53c90463ea1a33bad51153671d`
 SHA-256: `a0f906856fc06f1c6f2083eb970e5a657a82b1a84c06c095445e5d6d161cda80`
 
 `2`
+
+<a id="persistence-type-3"></a>
+
+### `3`
+
+SHA-256: `137ac60e26bcb192210d9a32a704b73b0924ed34019323defa1b787be95bd45e`
+
+`3`
 
 <a id="persistence-type-4"></a>
 
@@ -4005,7 +4027,7 @@ SHA-256: `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f`
 
 SHA-256: `20a57544bbf204dacd1ae6beb2ab29444365c3c869f2afdf489dcdcbc3d9c8c5`
 
-Sources: [`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts)
+Sources: [`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts) · [`packages/subagent/tool-swarm/src/index.ts:53`](../packages/subagent/tool-swarm/src/index.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4273,7 +4295,7 @@ SHA-256: `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986`
 
 ### `event:subagent/catalog`
 
-SHA-256: `53750b9abf61efb7992b0aadc3e247ec927449c63266df28230fd1139f5590ac`
+SHA-256: `b64b7162868b23efdbe46d876d17e8f2a50b69eef3707c6fba9857939c31b900`
 
 | Property | Presence | Type |
 |---|---|---|
@@ -4315,6 +4337,21 @@ SHA-256: `e2ad8f5bcd813f268ffef1b10a12d7ddd2b8ced8b9b6d0275b3f6b7ed094a187`
 
 ### `event:subagent/catalog.data.variant-2`
 
+SHA-256: `49d86ae15cf2bb63f7e232968db5ac30430dd0d04955ffdc4c7fea19e9bc20f1`
+
+| Property | Presence | Type |
+|---|---|---|
+| `childCreatedAt` | required | `number` |
+| `childId` | required | `string` |
+| `label` | optional | `string` |
+| `mode` | required | `"one-shot"` |
+| `tag` | required | `"swarm"` |
+| `version` | required | `3` |
+
+<a id="persistence-type-eventsubagentcatalogdatavariant-3"></a>
+
+### `event:subagent/catalog.data.variant-3`
+
 SHA-256: `cbbe8377ee744964537dbafd83607219e58ba79a13f6db0d0645c7ad3d5e8a09`
 
 | Property | Presence | Type |
@@ -4325,9 +4362,9 @@ SHA-256: `cbbe8377ee744964537dbafd83607219e58ba79a13f6db0d0645c7ad3d5e8a09`
 | `mode` | required | `"external"` |
 | `version` | required | `2` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-3"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-4"></a>
 
-### `event:subagent/catalog.data.variant-3`
+### `event:subagent/catalog.data.variant-4`
 
 SHA-256: `5d542ac7bdf13310c46e1a884dec9fb18ad8c6e153cff207e639cd7bf9d7e694`
 
@@ -4339,9 +4376,9 @@ SHA-256: `5d542ac7bdf13310c46e1a884dec9fb18ad8c6e153cff207e639cd7bf9d7e694`
 | `mode` | required | `"one-shot"` |
 | `version` | required | `0` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-4"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-5"></a>
 
-### `event:subagent/catalog.data.variant-4`
+### `event:subagent/catalog.data.variant-5`
 
 SHA-256: `b6896938660a1dfe4ddd100fb3164d9f8fa57feeabfe37441a80106c9942697a`
 
@@ -4353,9 +4390,9 @@ SHA-256: `b6896938660a1dfe4ddd100fb3164d9f8fa57feeabfe37441a80106c9942697a`
 | `mode` | required | `"one-shot"` |
 | `version` | required | `1` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-5"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-6"></a>
 
-### `event:subagent/catalog.data.variant-5`
+### `event:subagent/catalog.data.variant-6`
 
 SHA-256: `a0f25b5aeeebf2bf1542ce67726b095e3b139a39c71861d57e827f12dea1f499`
 
@@ -4414,6 +4451,20 @@ Sources: [`packages/subagent/tool-subagent/src/model-selection-state.ts:17`](../
 SHA-256: `ba77b58995e36f14bb13886b0493d0a1a63d5db10b1a6cd9f6ac65a72cf832ec`
 
 Array of [`packages/session/session-title/src/types.ts#SessionTitleModelIdentity`](#persistence-type-packagessessionsession-titlesrctypestssessiontitlemodelidentity).
+
+<a id="persistence-type-eventswarmmode"></a>
+
+### `event:swarm/mode`
+
+SHA-256: `70367f7ae12fd2d426082c4f78b496eca596d79b623a946a8c86368f850d3aaf`
+
+| Property | Presence | Type |
+|---|---|---|
+| `data` | required | [`event:plan/mode.data`](#persistence-type-eventplanmodedata) |
+| `ignorable` | optional | `true` |
+| `seq` | required | `number` |
+| `time` | required | `number` |
+| `type` | required | `"swarm/mode"` |
 
 <a id="persistence-type-eventsystemmessage"></a>
 
@@ -6992,18 +7043,19 @@ Sources: [`packages/skill/tool-skill/src/index.ts:34`](../packages/skill/tool-sk
 
 ### `packages/subagent/subagent/src/catalog.ts#SubagentCatalogEvent`
 
-SHA-256: `f731ffe80810b0289b3e694d8f40af6f01865c02a622ee457be90ca808b66e87`
+SHA-256: `2eaf3de0b1944e6a10c9f4a02e3302a1ac44a43f05bb88be1948cdc5649bcb54`
 
 Sources: [`packages/subagent/subagent/src/catalog.ts:37`](../packages/subagent/subagent/src/catalog.ts)
 
 One of:
 
+- [`event:subagent/catalog.data.variant-0`](#persistence-type-eventsubagentcatalogdatavariant-0)
 - [`event:subagent/catalog.data.variant-1`](#persistence-type-eventsubagentcatalogdatavariant-1)
 - [`event:subagent/catalog.data.variant-2`](#persistence-type-eventsubagentcatalogdatavariant-2)
 - [`event:subagent/catalog.data.variant-3`](#persistence-type-eventsubagentcatalogdatavariant-3)
 - [`event:subagent/catalog.data.variant-4`](#persistence-type-eventsubagentcatalogdatavariant-4)
 - [`event:subagent/catalog.data.variant-5`](#persistence-type-eventsubagentcatalogdatavariant-5)
-- [`event:subagent/catalog.data.variant-0`](#persistence-type-eventsubagentcatalogdatavariant-0)
+- [`event:subagent/catalog.data.variant-6`](#persistence-type-eventsubagentcatalogdatavariant-6)
 
 <a id="persistence-type-packagessubagentsubagentsrccontinuation-messagestsagentmessagesource"></a>
 
@@ -7711,6 +7763,22 @@ SHA-256: `0a8a062bc9c3c0d97fd97742262f2ea53dd32297f834e81114870d38ac3dc6da`
 SHA-256: `511801b0a6470d98566e8385d3dffddb2b67f79fcf73ed6056f46c3cc0a245a7`
 
 `"success"`
+
+<a id="persistence-type-swarm"></a>
+
+### `"swarm"`
+
+SHA-256: `669cf1db91aaeb7df0adb6a91c38c159269b8e886df70347d21d410e6ef8db98`
+
+`"swarm"`
+
+<a id="persistence-type-swarmmode"></a>
+
+### `"swarm/mode"`
+
+SHA-256: `579449948a4e04bbc3aee4e1a015726a284791b2eec8dbca531b12ca555269cd`
+
+`"swarm/mode"`
 
 <a id="persistence-type-system"></a>
 

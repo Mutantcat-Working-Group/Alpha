@@ -36,7 +36,7 @@ alpha --profile sdk-minimal
 
 使用 `alpha plugin --profile sdk-minimal` 管理持久外部依赖。Profile、home 与有序 `--patch` 文件可以替换完整默认配置树中的配置项，或在该配置树上方插入 bundle。随附模板只在启动时应用 patch。
 
-默认 profile 不挂载 [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.zh.md)，因此不会发送 `dsh_session_log` 字段。自定义部署可以安装并插入该包以选择启用；挂载后，插件的 `enabled` 默认值为 `true`。
+默认 profile 既不挂载 [`@mutantcat/dsh-session-log-deepseek`](../../session/session-log-deepseek/README.zh.md)，也不挂载 [`@mutantcat/dsh-plugin-package-inventory-deepseek`](../../llm/plugin-package-inventory-deepseek/README.zh.md)，因此不会发送 `dsh_session_log` 或 `dsh_plugin_packages`。自定义部署可以安装并插入这些包以选择启用。会话日志上传还必须设置 `enabled: true`，覆盖其禁用默认值。
 
 该 profile 只挂载一套持久 shell：Linux 和 macOS 使用 Bash，Windows 使用 PowerShell。两套配置都使用 300 秒超时与一个 agent 自有终端；另一平台的配置项保持禁用。
 

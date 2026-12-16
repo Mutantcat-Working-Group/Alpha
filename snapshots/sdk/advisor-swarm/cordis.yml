@@ -1,0 +1,20 @@
+- id: llm-pi-ai
+  name: '@mutantcat/dsh-llm-pi-ai'
+  config:
+    thinking: enabled
+    reasoningEffort: max
+
+- id: skill-filesystem
+  name: '@mutantcat/dsh-skill-filesystem'
+  config:
+    includeDefaultRoots: false
+
+- id: session-log-deepseek
+  config:
+    enabled: false
+
+- id: session-persistence-jsonl
+  name: '@mutantcat/dsh-session-persistence-jsonl'
+  config:
+    root: !!js dshHomePath('sessions')
+    compression: !!js "process.env.DSH_SNAPSHOT === undefined ? 'zstd' : 'none'"

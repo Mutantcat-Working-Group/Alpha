@@ -115,6 +115,7 @@
     "@mutantcat/dsh-tool-str-replace-editor": "workspace:^",
     "@mutantcat/dsh-tool-subagent": "workspace:^",
     "@mutantcat/dsh-tool-subagent-control": "workspace:^",
+    "@mutantcat/dsh-tool-swarm": "workspace:^",
     "@mutantcat/dsh-tool-todo": "workspace:^",
     "@mutantcat/dsh-tool-web": "workspace:^",
     "@mutantcat/dsh-tool-workflow": "workspace:^",

@@ -3,10 +3,38 @@
   min-width: 0;
 }
 
+.dual {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(620px, 80cqw);
+}
+
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pickLabel {
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.separator {
+  flex: 0 0 auto;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+}
+
 /* Figma 313:14108 ToggleButton: 13/20 medium secondary label, 4px gap,
    12px caption chevron; 28px chip height matches the sibling Plan /
    Read-only selects in the same tool row. */
 .trigger {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;

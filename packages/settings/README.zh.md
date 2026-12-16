@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-`settings/` 组让插件配置变为用户可编辑：插件用一个 schema 注册具名 namespace，用户在一份文档里覆盖值，无需改动 `cordis.yml`。用户覆盖优先于部署自身的配置与 schema 默认值，变更实时生效。两个包覆盖该能力：`settings/` 提供设置服务，`settings-file/` 把所有 namespace 存进一个用户可编辑的 YAML 或 JSON 文档。设置是可选的：没有挂载提供方时，配置保持组合原样。
+`settings/` 组让插件配置变为用户可编辑：插件用一个 schema 注册具名 namespace，用户在一份文档里覆盖值，无需改动 `cordis.yml`。用户覆盖优先于部署自身的配置与 schema 默认值，变更实时生效。三个包覆盖该能力：`settings/` 提供设置服务，`settings-file/` 把所有 namespace 存进一个用户可编辑的 YAML 或 JSON 文档，`advisor-mode/` 定义顾问模式共享设置 schema。设置是可选的：没有挂载提供方时，配置保持组合原样。
 
 ## 目录
 
@@ -22,11 +22,12 @@ kind: "package-group"
 <a id="packages"></a>
 ## 包
 
-两个包覆盖该能力；完整约定由各子级 README 负责，穷尽式服务接口面由子系统参考负责。
+三个包覆盖该能力；完整约定由各子级 README 负责，穷尽式服务接口面由子系统参考负责。
 
 | 包 | 角色 | ctx 键 |
 |---|---|---|
 | [`settings/`](settings/README.zh.md) | 设置服务：注册 namespace 并读取或修改其值 | `ctx.settings` |
+| [`advisor-mode/`](advisor-mode/README.zh.md) | 顾问开关与模型路由的共享 schema | 无 |
 | [`settings-file/`](settings-file/README.zh.md) | 把设置存进一个本地 YAML/JSON 文件并实时发布外部修改 | 注册 `ctx.settings` |
 
 -----

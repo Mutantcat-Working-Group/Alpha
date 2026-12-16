@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-command-feedback` lets users record session feedback. The Web dialog stores an optional category and description through `sessionFeedback`; an optional `/feedback` command records a typed remark and confirms the session and anonymous user ids. Recording never starts model work, enters model context, or interrupts the agent. The package owns the shared category taxonomy. Standard Alpha retains the Host recorder but disables the command and Browser UI; custom applications enable them when mounted.
+`dsh-command-feedback` lets users record session feedback. The Web dialog stores an optional category and description through `sessionFeedback`; an optional `/feedback` command records a typed remark and confirms the session id. Recording never starts model work, enters model context, or interrupts the agent. The package owns the shared category taxonomy. Standard Alpha retains the Host recorder but disables the command and Browser UI; custom applications enable them when mounted.
 
 ## Table of Contents
 
@@ -29,11 +29,11 @@ Standard Alpha shows no feedback controls in the Web client: the base sets `comm
 
 ### The optional `/feedback` command
 
-Type `/feedback` followed by your remark and send it. A successful entry is acknowledged with the receiving session id and the anonymous user id:
+Type `/feedback` followed by your remark and send it. A successful entry is acknowledged with the receiving session id:
 
 | Input | Result |
 |---|---|
-| `/feedback the diff view is unreadable` | Record the remark and acknowledge with two lines: `Feedback recorded for session {sessionId}` and `Anonymous user: {userId}.` |
+| `/feedback the diff view is unreadable` | Record the remark and acknowledge with `Feedback recorded for session {sessionId}`. |
 | `/feedback` | A usage error: `Feedback text is required. Usage: /feedback <text>`. Whitespace-only input counts as empty. |
 
 Surrounding whitespace is trimmed, but the remark is otherwise kept exactly as typed: no truncation, case folding, or command parsing — `/feedback /plan felt slow` records that literal text. Each command records its own entry; nothing is merged or replaced.
@@ -86,7 +86,7 @@ The remark is one append-only fact in the session log, owned by the event rather
 
 ### How a remark is recorded
 
-The producer trims the text, records blank text as absent, and writes one event into the session log even when the entry carries neither text nor category; the `/feedback` handler rejects empty input itself and is otherwise a thin wrapper over that same producer, and the `sessionFeedback.record` Remote resolves the live Session by id and calls it too, answering `session-not-found` when no live owner carries the id. Neither path starts model work. The write is eager but not flushed: the acknowledgement means the entry reached the log, not the disk. The first accepted command remark for a harness home also mints the anonymous user id the acknowledgement reports. The exact producer contract lives in [`src/index.ts`](src/index.ts); the event payload, the taxonomy, and the Remote vocabulary live in [`src/types.ts`](src/types.ts).
+The producer trims the text, records blank text as absent, and writes one event into the session log even when the entry carries neither text nor category; the `/feedback` handler rejects empty input itself and is otherwise a thin wrapper over that same producer, and the `sessionFeedback.record` Remote resolves the live Session by id and calls it too, answering `session-not-found` when no live owner carries the id. Neither path starts model work. The write is eager but not flushed: the acknowledgement means the entry reached the log, not the disk. Recording feedback does not create or report an anonymous user id. The exact producer contract lives in [`src/index.ts`](src/index.ts); the event payload, the taxonomy, and the Remote vocabulary live in [`src/types.ts`](src/types.ts).
 
 ### Source map
 
@@ -107,7 +107,6 @@ Read these pages when the package-level contract is not enough. They cover the c
 
 - [dsh-commands](../../interaction/commands/README.md) — the registry that discovers the global command and its `recordInput` semantics.
 - [Session persistence subsystem](../../../docs/subsystems/persistence.md) — how appended events become durable and what a flush barrier means.
-- [Anonymous user identity](../../identity/anonymous-user-id/README.md) — the id the acknowledgement reports.
 - [ui-message-feedback](../../client/ui-message-feedback/README.md) — the Web feedback dialog that records through the `sessionFeedback` Remote.
 - [Feedback package map](../README.md) — where log-only capture sits next to per-message feedback.
 

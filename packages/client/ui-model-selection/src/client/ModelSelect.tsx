@@ -29,7 +29,7 @@ import {
   IconDataOutline16, IconStopFill16, IconWarningOutline16, Toast,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { PropsLocale } from '@mutantcat/dsh-client-ui-slots'
-import type { ModelSelectInjected } from './slots.ts'
+import type { ModelSelectInjected, ModelSelectSeat } from './slots.ts'
 import css from './ModelSelect.module.css'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
@@ -52,15 +52,28 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * @returns the trigger and, while open, the two-level menu.
  */
 export function ModelSelect(
-  { locked, available, directory, load, select, switchNow, t }:
+  {
+    locked, available, directory, load, select, switchNow,
+    advisorSettings, setAdvisorModel, t,
+  }:
   ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
 ) {
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  const advisor = useSyncExternalStore(
+    fn => advisorSettings.subscribe(fn),
+    () => advisorSettings.getSnapshot(),
+  )
+  const advisorMode = advisor.enabled ?? false
+  const advisorModel = advisor.model ?? null
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
+  const [seat, setSeat] = useState<ModelSelectSeat>('executor')
+  useEffect(() => {
+    if (!advisorMode) setSeat('executor')
+  }, [advisorMode])
   // The in-menu error strip serves catalog loads (its Retry re-runs the
   // load); a rejected SELECTION announces through the transient toast
   // instead, so the strip renders only while the latest failure-capable
@@ -70,9 +83,9 @@ export function ModelSelect(
   const toastSeq = useRef(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const advisorTriggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [menuPos, setMenuPos] = useState<CSSProperties | null>(null)
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const id = useId()
 
   const choices = useMemo(() => state.groups.flatMap(group =>
@@ -87,10 +100,15 @@ export function ModelSelect(
           : { reasoningEffort: model.reasoning.defaultEffort },
       } satisfies ModelSelection,
     }))), [state.groups])
+  const advisorSelection = advisorMode ? advisorModel : null
   const selectedIndex = state.current === null
     ? -1
     : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
   const currentChoice = choices[selectedIndex]
+  const advisorIndex = advisorSelection === null
+    ? -1
+    : choices.findIndex(c => c.selection.provider === advisorSelection.provider && c.selection.model === advisorSelection.model)
+  const advisorChoice = choices[advisorIndex]
   const reasoning = currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
   const effortLabel = reasoning === undefined
@@ -110,6 +128,25 @@ export function ModelSelect(
         label: effort.name,
       })),
     ], [reasoning, t])
+  const advisorReasoning = advisorChoice?.model.reasoning
+  const advisorEffectiveEffort = advisorSelection?.reasoningEffort ?? advisorReasoning?.defaultEffort
+  const advisorEffortLabel = advisorReasoning === undefined
+    ? undefined
+    : advisorEffectiveEffort === undefined
+      ? t('effort.providerDefault')
+      : advisorReasoning.efforts.find(level => level.id === advisorEffectiveEffort)?.name ?? advisorEffectiveEffort
+  const advisorEffortChoices = useMemo<readonly EffortChoice[]>(() => advisorReasoning === undefined
+    ? []
+    : [
+      ...advisorReasoning.defaultEffort === undefined
+        ? [{ key: 'advisor-provider-default', effort: undefined, label: t('effort.providerDefault') }]
+        : [],
+      ...advisorReasoning.efforts.map((effort: ModelReasoningEffort) => ({
+        key: `advisor-effort:${effort.id}`,
+        effort: effort.id,
+        label: effort.name,
+      })),
+    ], [advisorReasoning, t])
   const busy = state.status === 'selecting'
 
   const reload = (): void => {
@@ -135,6 +172,9 @@ export function ModelSelect(
   // drilling on the pane's current value, coming back on the cell that opened
   // the pane left.
   const paneFocus = useRef<'drill' | 'model' | 'effort' | null>(null)
+  const menuItems = (): HTMLButtonElement[] => Array.from(
+    menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])') ?? [],
+  )
   useEffect(() => {
     const intent = paneFocus.current
     paneFocus.current = null
@@ -143,15 +183,17 @@ export function ModelSelect(
       // The checked row is the value in use; a pane without one opens on its
       // first row.
       const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
-      const target = checked ?? itemRefs.current.find(item => item !== null && !item.disabled)
+      const target = checked ?? menuItems()[0]
       // Rows a selection in flight disabled cannot take the keyboard; the
       // trigger does, so the card's keys still reach the menu.
-      ;(target ?? triggerRef.current)?.focus()
+      ;(target ?? (seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current))?.focus()
       return
     }
-    const cell = itemRefs.current[intent === 'effort' ? 1 : 0]
-    ;(cell !== null && cell !== undefined && !cell.disabled ? cell : triggerRef.current)?.focus()
-  }, [open, pane])
+    const cell = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])')[intent === 'effort' ? 1 : 0]
+    ;(cell !== undefined && !cell.disabled
+      ? cell
+      : seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current)?.focus()
+  }, [open, pane, seat])
 
   // Portaled placement (the Menu primitive's portal rules: fixed from the
   // anchor rect, measured before paint, clamped inside the viewport): above
@@ -164,7 +206,7 @@ export function ModelSelect(
     if (!open) { setMenuPos(null); return }
     const place = (): void => {
       /* v8 ignore next 2 -- the trigger ref is attached whenever the menu is open. */
-      const rect = triggerRef.current?.getBoundingClientRect()
+      const rect = (seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current)?.getBoundingClientRect()
       if (rect === undefined) return
       const MARGIN = 12
       const lw = menuRef.current?.offsetWidth ?? 0
@@ -184,21 +226,31 @@ export function ModelSelect(
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open, pane, state])
+  }, [open, pane, seat, state])
   /* jscpd:ignore-end */
 
   if (!available) return null
 
   const show = (): void => {
+    setSeat('executor')
+    setPane('root')
+    setOpen(true)
+    reload()
+  }
+
+  const showAdvisor = (): void => {
+    setSeat('advisor')
     setPane('root')
     setOpen(true)
     reload()
   }
 
   const close = (restoreFocus = false): void => {
+    const focusTarget = seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current
     setOpen(false)
     setPane('root')
-    if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
+    setSeat('executor')
+    if (restoreFocus) queueMicrotask(() => { focusTarget?.focus() })
   }
 
   const drill = (next: Pane): void => {
@@ -213,7 +265,7 @@ export function ModelSelect(
   }
 
   const moveFocus = (offset: number): void => {
-    const items = itemRefs.current.filter(item => item !== null)
+    const items = menuItems()
     if (items.length === 0) return
     const active = items.findIndex(item => item === document.activeElement)
     // Focus outside the rows (the trigger, which keeps it while the menu
@@ -249,13 +301,13 @@ export function ModelSelect(
       // control inside the card (a retry button) keeps the browser's traversal,
       // so the keystroke stays unconsumed there.
       const focused = document.activeElement
-      const rows = itemRefs.current.filter((item): item is HTMLButtonElement => item !== null)
+      const rows = menuItems()
       if (focused instanceof HTMLButtonElement && rows.includes(focused)) {
         event.preventDefault()
         focused.click()
         return
       }
-      if (focused !== triggerRef.current) return
+      if (focused !== (seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current)) return
       event.preventDefault()
       const checked = menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not([disabled])')
       ;(checked ?? rows.find(item => !item.disabled))?.focus()
@@ -299,7 +351,18 @@ export function ModelSelect(
     })
   }
 
-  const choose = (selection: ModelSelection): void => {
+  const settleAdvisorSelection = (error: unknown): void => {
+    if (error === undefined) return
+    toastSeq.current += 1
+    setToast({
+      seq: toastSeq.current,
+      text: t('advisor.error', {
+        message: error instanceof Error ? error.message : JSON.stringify(error),
+      }),
+    })
+  }
+
+  const chooseExecutor = (selection: ModelSelection): void => {
     if (state.current?.provider === selection.provider && state.current.model === selection.model) {
       close(true)
       return
@@ -308,7 +371,15 @@ export function ModelSelect(
     void select(selection).then(settleSelection)
   }
 
-  const chooseEffort = (effort: string | undefined): void => {
+  const chooseAdvisor = (selection: ModelSelection): void => {
+    if (advisorSelection?.provider === selection.provider && advisorSelection.model === selection.model) {
+      close(true)
+      return
+    }
+    void setAdvisorModel(selection).then(() => { close(true) }, settleAdvisorSelection)
+  }
+
+  const chooseExecutorEffort = (effort: string | undefined): void => {
     if (state.current === null) return
     if (effectiveEffort === effort) {
       close(true)
@@ -321,6 +392,19 @@ export function ModelSelect(
     }
     lastActionRef.current = 'select'
     void select(selection).then(settleSelection)
+  }
+
+  const chooseAdvisorEffort = (effort: string | undefined): void => {
+    if (advisorSelection === null) return
+    if (advisorEffectiveEffort === effort) {
+      close(true)
+      return
+    }
+    void setAdvisorModel({
+      provider: advisorSelection.provider,
+      model: advisorSelection.model,
+      ...effort === undefined ? {} : { reasoningEffort: effort },
+    }).then(() => { close(true) }, settleAdvisorSelection)
   }
 
   /**
@@ -340,6 +424,14 @@ export function ModelSelect(
     : currentChoice?.model.name
       ?? (state.current === null ? t('trigger.fallback') : `${state.current.provider}/${state.current.model}`)
   const triggerLabel = effortLabel === undefined ? modelLabel : `${modelLabel} · ${effortLabel}`
+  const waitingAdvisor = advisorSelection === null && state.status === 'loading'
+  const advisorModelLabel = waitingAdvisor
+    ? t('trigger.loading')
+    : advisorChoice?.model.name
+      ?? (advisorSelection === null ? t('trigger.fallback') : `${advisorSelection.provider}/${advisorSelection.model}`)
+  const advisorTriggerLabel = advisorEffortLabel === undefined
+    ? advisorModelLabel
+    : `${advisorModelLabel} · ${advisorEffortLabel}`
   const triggerAria = waiting
     ? t('trigger.loading')
     : state.current === null
@@ -347,39 +439,91 @@ export function ModelSelect(
       : effortLabel === undefined
         ? t('trigger.aria', { model: modelLabel })
         : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
-  itemRefs.current = []
-  let itemIndex = 0
-  const itemRef = () => {
-    const at = itemIndex++
-    return (node: HTMLButtonElement | null) => { itemRefs.current[at] = node }
-  }
+  const advisorTriggerAria = waitingAdvisor
+    ? t('trigger.loading')
+    : advisorSelection === null
+      ? t('trigger.selectAria')
+      : advisorEffortLabel === undefined
+        ? t('trigger.aria', { model: advisorModelLabel })
+        : t('trigger.ariaEffort', { model: advisorModelLabel, effort: advisorEffortLabel })
+  const pickerSeat = advisorMode && seat === 'advisor' ? 'advisor' : 'executor'
+  const activeBusy = pickerSeat === 'advisor' ? state.status === 'loading' : busy
+  const activeSelection = pickerSeat === 'advisor' ? advisorSelection : state.current
+  const activeChoice = pickerSeat === 'advisor' ? advisorChoice : currentChoice
+  const activeReasoning = pickerSeat === 'advisor' ? advisorReasoning : reasoning
+  const activeEffectiveEffort = pickerSeat === 'advisor' ? advisorEffectiveEffort : effectiveEffort
+  const activeEffortChoices = pickerSeat === 'advisor' ? advisorEffortChoices : effortChoices
+  const activeModelLabel = pickerSeat === 'advisor' ? advisorModelLabel : modelLabel
+  const activeEffortLabel = pickerSeat === 'advisor' ? advisorEffortLabel : effortLabel
 
-  return (
-    <div ref={rootRef} className={css.root} onKeyDown={onRootKeyDown} onBlur={onBlur}>
+  const executorButton = (
+    <button
+      ref={triggerRef}
+      type="button"
+      className={css.trigger}
+      aria-label={triggerAria}
+      aria-haspopup="menu"
+      aria-expanded={open && seat === 'executor'}
+      aria-controls={open && seat === 'executor' ? `${id}-menu` : undefined}
+      title={triggerLabel}
+      disabled={locked}
+      onClick={() => {
+        const previousSeat = seat
+        setSeat('executor')
+        if (open && previousSeat === 'executor') {
+          close()
+        } else {
+          show()
+        }
+      }}
+    >
+      <IconDataOutline16 className={css.triggerIcon} size={16} />
+      <span className={css.triggerLabel}>{modelLabel}</span>
+      {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+      <IconChevronDownOutline14 className={clsx(css.chevron, open && seat === 'executor' && css.chevronOpen)} />
+    </button>
+  )
+  const executorPicker = advisorMode
+    ? <div className={css.seat} key="executor">
+      <span className={css.pickLabel}>{t('executor.label')}</span>
+      {executorButton}
+    </div>
+    : executorButton
+
+  const advisorPicker = (
+    <div className={advisorMode ? css.seat : undefined} key="advisor">
+      <span className={css.pickLabel}>{t('advisor.label')}</span>
       <button
-        ref={triggerRef}
+        ref={advisorTriggerRef}
         type="button"
         className={css.trigger}
-        aria-label={triggerAria}
+        aria-label={advisorTriggerAria}
         aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-menu` : undefined}
-        title={triggerLabel}
+        aria-expanded={open && seat === 'advisor'}
+        aria-controls={open && seat === 'advisor' ? `${id}-menu` : undefined}
+        title={advisorTriggerLabel}
         disabled={locked}
         onClick={() => {
-          if (open) {
-            close()
-          } else {
-            show()
-          }
+          if (open && seat === 'advisor') close()
+          else showAdvisor()
         }}
       >
-        <IconDataOutline16 className={css.triggerIcon} size={16} />
-        <span className={css.triggerLabel}>{modelLabel}</span>
-        {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
-        <IconChevronDownOutline14 className={clsx(css.chevron, open && css.chevronOpen)} />
+        <span className={css.triggerLabel}>{advisorModelLabel}</span>
+        {advisorEffortLabel !== undefined && <span className={css.triggerEffort}>{advisorEffortLabel}</span>}
+        <IconChevronDownOutline14 className={clsx(css.chevron, open && seat === 'advisor' && css.chevronOpen)} />
       </button>
+    </div>
+  )
 
+  return (
+    <div ref={rootRef} className={clsx(css.root, advisorMode && css.dual)} onKeyDown={onRootKeyDown} onBlur={onBlur}>
+      {advisorMode ? (
+        <>
+          {advisorPicker}
+          <span className={css.separator} aria-hidden="true">/</span>
+          {executorPicker}
+        </>
+      ) : executorPicker}
       {/* Portaled to body (Menu primitive's portal mode) so the sidebar and
           column overflow clips cannot crop the card; synthetic events still
           bubble through this React subtree, keeping onKeyDown/onBlur live. */}
@@ -391,19 +535,19 @@ export function ModelSelect(
           style={menuPos ?? MEASURE_STYLE}
           role="menu"
           aria-label={t('menu.aria')}
-          aria-busy={state.status === 'loading' || busy}
+          aria-busy={state.status === 'loading' || activeBusy}
         >
           {pane === 'root' && (
             <>
-              <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill('model') }}>
+              <button type="button" role="menuitem" className={css.cell} onClick={() => { drill('model') }}>
                 <span className={css.cellLabel}>{t('menu.model')}</span>
-                <span className={css.cellValue}>{modelLabel}</span>
+                <span className={css.cellValue}>{activeModelLabel}</span>
                 <IconChevronRightOutline14 className={css.cellChevron} />
               </button>
-              {reasoning !== undefined && (
-                <button ref={itemRef()} type="button" role="menuitem" className={css.cell} onClick={() => { drill('effort') }}>
+              {activeReasoning !== undefined && (
+                <button type="button" role="menuitem" className={css.cell} onClick={() => { drill('effort') }}>
                   <span className={css.cellLabel}>{t('menu.effort')}</span>
-                  <span className={css.cellValue}>{effortLabel}</span>
+                  <span className={css.cellValue}>{activeEffortLabel}</span>
                   <IconChevronRightOutline14 className={css.cellChevron} />
                 </button>
               )}
@@ -417,10 +561,9 @@ export function ModelSelect(
                   and this is what makes it take effect before the turn's next
                   step. The ordinary switch consumes it, so the row disappears
                   by itself. */}
-              {state.switchPending && state.current !== null && (
+              {pickerSeat === 'executor' && state.switchPending && state.current !== null && (
                 <div className={css.switchPending}>
                   <button
-                    ref={itemRef()}
                     type="button"
                     role="menuitem"
                     className={css.switchAction}
@@ -452,10 +595,10 @@ export function ModelSelect(
               {/* The trigger falls back to the durable provider/model id
                   when no group lists it; the pane names the same fact once so
                   the raw id is a stated cause rather than a mystery. */}
-              {state.current !== null && currentChoice === undefined && (
+              {activeSelection !== null && activeChoice === undefined && (
                 <div className={css.unlisted}>
                   <span>{t('unlisted.current', {
-                    model: `${state.current.provider}/${state.current.model}`,
+                    model: `${activeSelection.provider}/${activeSelection.model}`,
                   })}</span>
                 </div>
               )}
@@ -466,18 +609,21 @@ export function ModelSelect(
                     <section role="group" aria-labelledby={headingId} className={css.group} key={group.id}>
                       <div className={css.groupTitle} id={headingId}>{group.name}</div>
                       {group.models.map((model) => {
-                        const selected = state.current?.provider === group.id && state.current.model === model.id
+                        const selected = activeSelection?.provider === group.id && activeSelection.model === model.id
                         return (
                           <button
-                            ref={itemRef()}
                             type="button"
                             role="menuitemradio"
                             aria-checked={selected}
                             className={clsx(css.option, selected && css.selected)}
                             key={model.id}
                             title={model.name}
-                            disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
+                            disabled={activeBusy}
+                            onClick={() => {
+                              const selection = { provider: group.id, model: model.id }
+                              if (pickerSeat === 'advisor') chooseAdvisor(selection)
+                              else chooseExecutor(selection)
+                            }}
                           >
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{model.name}</span>
@@ -510,24 +656,26 @@ export function ModelSelect(
                   <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
                 </div>
               )}
-              {effortChoices.length === 0
+              {activeEffortChoices.length === 0
                 ? <div className={css.empty}>{t('empty.efforts')}</div>
-                : effortChoices.map(level => (
+                : activeEffortChoices.map(level => (
                   <button
-                    ref={itemRef()}
                     type="button"
                     role="menuitemradio"
-                    aria-checked={effectiveEffort === level.effort}
-                    className={clsx(css.option, effectiveEffort === level.effort && css.selected)}
+                    aria-checked={activeEffectiveEffort === level.effort}
+                    className={clsx(css.option, activeEffectiveEffort === level.effort && css.selected)}
                     key={level.key}
-                    disabled={busy}
-                    onClick={() => { chooseEffort(level.effort) }}
+                    disabled={activeBusy}
+                    onClick={() => {
+                      if (pickerSeat === 'advisor') chooseAdvisorEffort(level.effort)
+                      else chooseExecutorEffort(level.effort)
+                    }}
                   >
                     <span className={css.optionCopy}>
                       <span className={css.modelName}>{level.label}</span>
                     </span>
                     <span className={css.check}>
-                      {effectiveEffort === level.effort ? <IconCheckOutline16 /> : null}
+                      {activeEffectiveEffort === level.effort ? <IconCheckOutline16 /> : null}
                     </span>
                   </button>
                 ))}

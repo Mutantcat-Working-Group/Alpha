@@ -35,6 +35,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@mutantcat/dsh-schedule` | `schedule_create`, `schedule_delete`, `schedule_list`, `schedule_update` | `ctx.tools`, `ctx.schedule`, `a live root Agent` | `tool/call`, `Schedule storage domain create, update, or delete`, `tool/result` | - | Registered in live root Agent scopes while the Schedule service is loaded. Accepts after_seconds, explicit absolute at, bounded fixed-rate every_seconds, daily and weekly local times in an explicit IANA zone, and cron as a five-field expression. Management uses the Host storage domain; due messages resume the original Session. |
 | `@mutantcat/dsh-tool-lsp` | `lsp` | `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@mutantcat/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@mutantcat/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
+| `@mutantcat/dsh-tool-swarm` | `AgentSwarm` | `ctx.tools`, `ctx.subagents`, `ctx.sessionProjections`, `ctx.agents`, `a calling Agent with swarm mode active` | `tool/call`, `tool/result`, `swarm/mode through /swarm`, `child Session events during execution` | - | Inactive by default. /swarm on registers AgentSwarm in the owning Agent scope; /swarm off removes it. Catalog harvest constructs the tool without activating a Session. |
 | `@mutantcat/dsh-tool-skill` | `skill` | `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
 | `@mutantcat/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@mutantcat/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The registered delegation name is the load-time `toolName` config (default `subagent`); the default schema above has model selection off, while the discovery schema is shown as the fixed companion available in an enabled Session. Web presets sample the Plugins preference for each new top-level Session and preserve that decision for its child Sessions; `subagent_fork` remains fixed-route. Each instance independently controls whether it reads model-selection settings and its background behavior through `modelSelectionSettings`, `backgroundMode`, and `enableRunInBackground`. |
@@ -1732,6 +1733,45 @@ Run a foreground fresh-agent Ralph loop toward one immutable objective. Use only
 Source: [`packages/workflow/tool-ralph/src/index.ts`](../packages/workflow/tool-ralph/src/index.ts)
 
 A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap.
+
+<a id="mutantcatdsh-tool-swarm"></a>
+
+## `@mutantcat/dsh-tool-swarm`
+
+### `AgentSwarm`
+
+Run independent items through subagents with a shared prompt template. The template must contain {{item}}, replaced by each item. Returns every member output or failure in item order.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "prompt_template": {
+      "type": "string",
+      "description": "Shared prompt containing {{item}}."
+    },
+    "items": {
+      "type": "array",
+      "description": "Independent items to substitute into the shared prompt.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "max_concurrency": {
+      "type": "integer",
+      "description": "Concurrent member limit, capped by deployment configuration."
+    }
+  },
+  "required": [
+    "prompt_template",
+    "items"
+  ]
+}
+```
+
+Source: [`packages/subagent/tool-swarm/src/index.ts`](../packages/subagent/tool-swarm/src/index.ts)
+
+Inactive by default. /swarm on registers AgentSwarm in the owning Agent scope; /swarm off removes it. Catalog harvest constructs the tool without activating a Session.
 
 <a id="mutantcatdsh-tool-skill"></a>
 

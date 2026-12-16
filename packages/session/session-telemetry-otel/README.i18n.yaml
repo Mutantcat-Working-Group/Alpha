@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-telemetry-otel/README.md
-README.md: 59f7e805096f41084aefab084d98f745561d4791
-README.zh.md: db286424d110e618d647563e65ce22d220bb297f
+README.md: a329ec33160f1f727547b30b5dc5eaac08807623
+README.zh.md: 9ee7f2501d3ec69f27e54629f5c23317b1301585
