@@ -14,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-app-${{ inputs.tag }}
+  group: release-mac-arm64-${{ inputs.tag || github.sha }}
   cancel-in-progress: false
 
 jobs:
