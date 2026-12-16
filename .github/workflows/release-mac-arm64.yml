@@ -1,6 +1,8 @@
 name: Release macOS arm64
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       tag:
@@ -28,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.tag || github.sha }}
           persist-credentials: false
           clean: true
 
@@ -88,7 +90,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag || 'v1.0.20261223' }}
           ARTIFACTS: apps/desktop/.desktop-build/targets/mac-arm64/artifacts/*
         run: |
           shopt -s nullglob
