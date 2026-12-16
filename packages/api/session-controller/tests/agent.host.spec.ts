@@ -150,6 +150,7 @@ describe('ApiSession Agent lookup and recovery', () => {
     })
     const observed = {
       source: 'prepared',
+      eventState: 'detached',
       header: meta,
       events: [],
       cursor: -1,
@@ -274,6 +275,7 @@ describe('ApiSession Agent lookup and recovery', () => {
     const meta = header('unprojected-observation')
     const observed = {
       source: 'prepared',
+      eventState: 'detached',
       header: meta,
       events: [],
       cursor: -1,

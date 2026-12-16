@@ -303,6 +303,7 @@ describe('HarnessSessionImport', () => {
     const listed = await b.operation.list({ sourceRoot: b.source }, signal)
 
     expect(listed.sessions.map(session => session.sourcePath).sort()).toEqual([firstPath, secondPath].sort())
+    expect(listed.sessions.find(session => session.sourcePath === secondPath)?.title).toBe('codex-second')
     const value = await b.operation.run({
       sourceRoot: listed.sourceRoot,
       sourcePath: secondPath,
@@ -324,8 +325,8 @@ describe('HarnessSessionImport', () => {
     const listed = await b.operation.list({ sourceRoot: b.source }, signal)
 
     expect(listed.sessions).toEqual([
-      { sourcePath: dbPath, sourceSessionId: 'zcode-first' },
-      { sourcePath: dbPath, sourceSessionId: 'zcode-second' },
+      { sourcePath: dbPath, sourceSessionId: 'zcode-first', title: 'zcode-first' },
+      { sourcePath: dbPath, sourceSessionId: 'zcode-second', title: 'zcode-second' },
     ])
     const value = await b.operation.run({
       sourceRoot: listed.sourceRoot,

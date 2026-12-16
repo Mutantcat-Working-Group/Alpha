@@ -52,6 +52,19 @@ const FOREIGN_AGENT_LAYOUTS: readonly ForeignAgentLayout[] = [
     sessionsRoot: ['.zcode'],
     installedMarkers: [['.zcode', 'cli', 'db', 'db.sqlite'], ['.zcode', 'v2', 'sessions']],
   },
+  {
+    agent: 'gemini',
+    sessionsRoot: ['.gemini'],
+    installedMarkers: [['$source']],
+  },
+  {
+    agent: 'opencode',
+    sessionsRoot: ['.local', 'share', 'opencode'],
+    installedMarkers: [
+      ['$root', 'session'], ['$root', 'storage', 'session', 'info'],
+      ['$root', 'opencode.db'], ['$root', 'opencode-next.db'],
+    ],
+  },
 ]
 
 /** Whether one path exists, treating an unreadable parent as absence. */
@@ -81,11 +94,34 @@ export async function listAgentSessionSources(
     sources.push({ agent: 'dsh', sourceRoot: configuredRoot })
   }
   for (const layout of FOREIGN_AGENT_LAYOUTS) {
+    const sourceRoot = layout.agent === 'opencode'
+      ? opencodeRoot(home)
+      : layout.agent === 'gemini'
+        ? join(geminiRoot(home), 'tmp')
+        : join(home, ...layout.sessionsRoot)
     const markers = await Promise.all(
-      layout.installedMarkers.map(marker => pathExists(join(home, ...marker))),
+      layout.installedMarkers.map(marker => pathExists(marker[0] === '$source'
+        ? sourceRoot
+        : marker[0] === '$root' ? join(sourceRoot, ...marker.slice(1)) : join(home, ...marker))),
     )
     if (!markers.some(Boolean)) continue
-    sources.push({ agent: layout.agent, sourceRoot: join(home, ...layout.sessionsRoot) })
+    sources.push({ agent: layout.agent, sourceRoot })
   }
   return { sources }
+}
+
+/** OpenCode follows XDG_DATA_HOME when the user configured it. */
+function opencodeRoot(home: string): string {
+  const data = process.env['XDG_DATA_HOME']
+  return data === undefined || data.trim() === ''
+    ? join(home, '.local', 'share', 'opencode')
+    : join(data, 'opencode')
+}
+
+/** Gemini CLI reads GEMINI_CLI_HOME before its default home layout. */
+function geminiRoot(home: string): string {
+  const configured = process.env['GEMINI_CLI_HOME']
+  return configured === undefined || configured.trim() === ''
+    ? join(home, '.gemini')
+    : configured
 }

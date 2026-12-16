@@ -2,7 +2,7 @@
  * Multi-format foreign session import adapters.
  *
  * Detects the format of a foreign sessions root and converts foreign
- * sessions (Codex, Claude Code, ZCode) into Alpha's session format. The DSH
+ * sessions (Codex, Claude Code, Gemini CLI, OpenCode, ZCode) into Alpha's session format. The DSH
  * format is handled by the existing `foreign.ts` module; this module
  * adds support for other AI coding tools.
  *
@@ -20,9 +20,11 @@ import { jsonString, parseJsonlRecord } from './json-records.ts'
 import { importedSessionEvents } from './imported-session-events.ts'
 import type { ImportedMessage } from './imported-session-events.ts'
 import { isZcodeRoot, listZcodeSessions, readZcodeSession } from './zcode-sessions.ts'
+import { isGeminiRoot, listGeminiSessions, readGeminiSession } from './gemini-sessions.ts'
+import { isOpencodeRoot, listOpencodeSessions, readOpencodeSession } from './opencode-sessions.ts'
 
 /** Supported foreign session formats. */
-export type ForeignFormat = 'dsh' | 'codex' | 'claude' | 'zcode'
+export type ForeignFormat = 'dsh' | 'codex' | 'claude' | 'gemini' | 'opencode' | 'zcode'
 
 /** One discovered foreign session file. */
 export interface ForeignSessionFile {
@@ -51,6 +53,8 @@ export interface ForeignSessionContent {
  * Checks for format-specific directory structures:
  * - Codex: `sessions/YYYY/MM/DD/rollout-*.jsonl`
  * - Claude: `projects/<project>/<session>.jsonl`
+ * - Gemini CLI: `tmp/<project>/chats/session-*.json[l]`
+ * - OpenCode: `session/<project>/<session>.json` or `storage/session/info/*.json`
  * - ZCode: `cli/db/db.sqlite` (current) or `v2/sessions/<workspaceHash>/` (legacy)
  * - DSH: `<project>/<session>/session.vN.jsonl` (handled by existing foreign.ts)
  *
@@ -84,6 +88,12 @@ export async function detectForeignFormat(root: string): Promise<ForeignFormat> 
   if (await isZcodeRoot(root)) {
     return 'zcode'
   }
+  if (await isGeminiRoot(root)) {
+    return 'gemini'
+  }
+  if (await isOpencodeRoot(root)) {
+    return 'opencode'
+  }
 
   // Default to DSH format
   return 'dsh'
@@ -111,6 +121,10 @@ export async function listForeignSessionFiles(
     await walkClaudeSessions(join(root, 'projects'), files, signal)
   } else if (format === 'zcode') {
     return listZcodeSessions(root, signal)
+  } else if (format === 'gemini') {
+    return listGeminiSessions(root, signal)
+  } else if (format === 'opencode') {
+    return listOpencodeSessions(root, signal)
   }
 
   return files
@@ -179,6 +193,8 @@ export async function readForeignSession(
   if (file.format === 'zcode') {
     return readZcodeSession(file, signal)
   }
+  if (file.format === 'gemini') return readGeminiSession(file, signal)
+  if (file.format === 'opencode') return readOpencodeSession(file, signal)
   const content = await readFile(file.path, 'utf8')
   const lines = content.split('\n').filter(line => line.trim() !== '')
 

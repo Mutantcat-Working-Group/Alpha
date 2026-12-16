@@ -324,6 +324,47 @@ describe('Agent.pause() / resume()', () => {
     }
   })
 
+  it('forces priority steering ahead of old steps and turns after resume', async () => {
+    const adapter = new MockAdapter([
+      'hang',
+      textResponse('new reply'),
+      textResponse('old step reply'),
+      textResponse('old first reply'),
+      textResponse('old second reply'),
+    ])
+    const ctx = await harness(adapter)
+    const partial = Promise.withResolvers<undefined>()
+    ctx.on('agent/assistant-stream', ({ frame }) => {
+      if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') partial.resolve(undefined)
+    })
+    const agent = await ctx.agentLoop.create(SessionId('pause-forced-steer-order'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    try {
+      send(agent, 'first prompt')
+      await partial.promise
+      send(agent, 'old first')
+      send(agent, 'old second')
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'old step' }], source: { kind: 'user' } }))
+      agent.pause()
+      agent.resume()
+      agent.steer(createUserMessage({ content: [{ type: 'text', text: 'new' }], source: { kind: 'user' } }), {
+        priority: true,
+      })
+      await agent.whenIdle()
+
+      const prompts = agent.session.snapshotEvents()
+        .filter(event => event.type === 'user/message')
+        .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+      expect(prompts).toEqual(['first prompt', 'new', 'old step', 'old first', 'old second'])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps cancellation priority when resume races the aborted driver', async () => {
     const adapter = new MockAdapter([
       'hang',

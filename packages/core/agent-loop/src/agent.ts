@@ -235,8 +235,8 @@ export class ReactLoopAgent implements Agent {
     }
   }
 
-  steer(input: UserMessage): void {
-    if (this.leftoverQueueLeads) {
+  steer(input: UserMessage, options: { readonly priority?: boolean } = {}): void {
+    if (options.priority === true || this.leftoverQueueLeads) {
       this.assertNotDisposed()
       this.submitLeading(input, 'next-step')
       return

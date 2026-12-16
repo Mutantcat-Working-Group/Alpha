@@ -227,7 +227,7 @@ Replay/fork is therefore `ctx.agents.create({ sessionId, seed, meta })` — a fo
 
 ## Preparation and restoration ownership
 
-`SessionStore.prepare()` accepts ordinary creation options or an adoptable seed through `RestoredSessionOptions`. Its `eventState` says whether event values are independently owned or shared only after deep freezing; the producer establishes that state, and slicing does not infer a different state from result length. Restoration validates and adopts those values without another copy or freeze pass. `SessionPreparation` then owns the exact unpublished Session until publication or rollback; disposal is synchronous and idempotent. agent-loop's resume reads this result through the session's write handle and appends independently owned `interruptedTurnClosers` before preparation.
+`SessionStore.prepare()` accepts ordinary creation options, an adoptable stored log through `RestoredSessionOptions`, or a fresh fork prefix through `ForkSessionOptions`. Its `eventState` says whether event values are independently owned or shared only after deep freezing; the producer establishes that state, and slicing does not infer a different state from result length. Restoration and fork creation validate and adopt those values without another copy or freeze pass. `SessionPreparation` then owns the exact unpublished Session until publication or rollback; disposal is synchronous and idempotent. agent-loop's resume reads this result through the session's write handle and appends independently owned `interruptedTurnClosers` before preparation.
 
 ```ts type-equiv
 /**
@@ -244,13 +244,29 @@ type SessionSeedEventState = 'detached' | 'shared-frozen'
  */
 interface RestoredSessionOptions {
   /** Events that are independently owned or already deeply frozen. */
-  readonly seed: SessionEvent[]
+  readonly seed: readonly SessionEvent[]
   /** Independently owned storage metadata to validate and freeze in place. */
   readonly meta: SessionHeader
   /** Exact number of fork-inherited leading events decoded from storage. */
   readonly inheritedEventCount: SessionLogOffset
   /** Aliasing state carried from the operation that produced the seed. */
   readonly eventState: SessionSeedEventState
+  /** Marks an existing stored log rather than a fresh fork child. */
+  readonly seedKind?: 'restore'
+}
+```
+
+```ts type-equiv
+/** Fresh fork history whose immutable prefix can be adopted without copying. */
+interface ForkSessionOptions extends CreateSessionOptions {
+  /** Exact parent prefix inherited by the new child. */
+  readonly seed: readonly SessionEvent[]
+  /** Number of leading events inherited from the parent. */
+  readonly inheritedEventCount: SessionLogOffset
+  /** Aliasing state carried from the Session or persistence reader that produced the prefix. */
+  readonly eventState: SessionSeedEventState
+  /** Distinguishes a new fork child from restoration of an existing stored log. */
+  readonly seedKind: 'fork'
 }
 ```
 
@@ -259,6 +275,7 @@ interface RestoredSessionOptions {
 type PrepareSessionOptions =
   | (CreateSessionOptions & { readonly eventState?: undefined })
   | RestoredSessionOptions
+  | ForkSessionOptions
 ```
 
 ```ts type-equiv

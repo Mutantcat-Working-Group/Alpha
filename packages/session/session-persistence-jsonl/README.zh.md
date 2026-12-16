@@ -89,7 +89,7 @@ kind: "package-reference"
 
 ### 读取另一套安装的根目录
 
-`@mutantcat/dsh-session-persistence-jsonl/foreign` 入口用于读取本后端并未写入的 sessions 根目录，复用相同的路径布局、物理分帧与格式目录（format catalog）。`listForeignSessionGenerations(root)` 报告每个 Session 目录的最高规范世代，把同版本并列解析为 Zstandard 产物，并把根目录缺失视为没有 Session。`readForeignSessionHeader(generation)` 把单个 header 还原为已安装格式，并拒绝 header 无法标识自身路径的世代；`readForeignSessionContent(header, corpus)` 把整份日志解码为连续的当前格式事件，并从扫描到的语料中取得 V3 父会话的子项证据。该入口不会写入、移动或改写它所读取根目录下的任何内容，也不会有任何迁移在那里发布后继：把外部 Session 采纳进另一套存储属于调用方的职责。
+`@mutantcat/dsh-session-persistence-jsonl/foreign` 入口用于读取本后端并未写入的 sessions 根目录，复用相同的路径布局、物理分帧与格式目录（format catalog）。`listForeignSessionGenerations(root)` 报告每个 Session 目录的最高规范世代，把同版本并列解析为 Zstandard 产物，并把根目录缺失视为没有 Session。`readForeignSessionHeader(generation)` 把单个 header 还原为已安装格式，并拒绝 header 无法标识自身路径的世代；`readForeignSessionContent(header, corpus)` 把整份日志解码为连续的当前格式事件，并从扫描到的语料中取得 V3 父会话的子项证据。`readForeignSessionDisplayMetadata(path)` 只读取普通或 Zstandard 世代的有界前缀来取得已存标题或首条提示，不还原整份日志。该入口不会写入、移动或改写它所读取根目录下的任何内容，也不会有任何迁移在那里发布后继：把外部 Session 采纳进另一套存储属于调用方的职责。
 
 -----
 

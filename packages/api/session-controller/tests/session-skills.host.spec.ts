@@ -14,6 +14,7 @@ function observation(
   const events = Object.freeze([])
   const lease = (): SessionObservation => ({
     source: 'live',
+    eventState: 'detached',
     header: {
       version: SESSION_FORMAT_VERSION,
       id: sessionId,

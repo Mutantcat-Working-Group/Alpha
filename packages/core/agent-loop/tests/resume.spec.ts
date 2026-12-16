@@ -272,6 +272,70 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx.fiber.dispose()
   })
 
+  it('stores a large shared fork prefix without copying it into the child Session', async () => {
+    const { ctx, root } = await persistentHarness(new MockAdapter([]))
+    const sourceId = SessionId('large-fork-source')
+    const childId = SessionId('large-fork-child')
+    const turns = 600
+    const text = 'large fork payload '.repeat(64)
+    const sourceEvents: SessionEvent[] = []
+    for (let turn = 1; turn <= turns; turn++) {
+      const seq = SessionSeq(sourceEvents.length)
+      sourceEvents.push({ type: 'turn/start', seq, time: seq, data: { turn } })
+      sourceEvents.push({
+        type: 'user/message',
+        seq: SessionSeq(sourceEvents.length),
+        time: seq,
+        data: createUserMessage({
+          content: [{ type: 'text', text: `${String(turn)} ${text}` }],
+          source: { kind: 'user' },
+        }),
+        surfaceOp: 'append',
+      })
+      sourceEvents.push({
+        type: 'turn/end',
+        seq: SessionSeq(sourceEvents.length),
+        time: seq,
+        data: { turn, reason: { kind: 'completed' } },
+      })
+    }
+    const source = ctx.sessions.prepare(sourceId, { meta: { cwd: '/w' } })
+    const sourceWriter = await ctx.sessionPersistence.create(source.header)
+    await sourceWriter.append(sourceEvents)
+    await sourceWriter.close()
+    const prefix = await readStoredEvents(ctx, sourceId)
+
+    const handle = await ctx.agents.create({
+      sessionId: childId,
+      seed: prefix,
+      forkSeedEventState: 'shared-frozen',
+      inheritedEventCount: SessionLogOffset(prefix.length),
+      meta: { cwd: '/w', parentSession: sourceId, isSeeded: true },
+    })
+    const child = handle.agent.session
+    expect(child.snapshotEvents(SessionLogOffset(0), child.inheritedEventCount)[1]).toBe(prefix[1])
+    expect(child.snapshotEvents().at(-1)).toMatchObject({
+      type: 'session/end-seed', data: { inherited: true },
+    })
+    child.append('turn/start', { turn: turns + 1 })
+    child.append('turn/end', { turn: turns + 1, reason: { kind: 'completed' } })
+    expect(prefix).toHaveLength(turns * 3)
+    await handle.dispose()
+
+    const stored = await readStoredEvents(ctx, childId)
+    expect(stored.slice(0, prefix.length)).toEqual(prefix)
+    expect(stored.slice(prefix.length).map(event => event.type)).toEqual([
+      'session/end-seed', 'turn/start', 'turn/end',
+    ])
+    await ctx.fiber.dispose()
+
+    const reopened = await mountPersistentHarness(root, new MockAdapter([]))
+    const resumed = await reopened.agents.resume({ resumeSessionId: childId })
+    expect(resumed.agent.session.deriveMessages()).toEqual(child.deriveMessages())
+    expect(resumed.agent.session.inheritedEventCount).toBe(SessionLogOffset(prefix.length))
+    await reopened.fiber.dispose()
+  })
+
   it('a rejecting final writer close releases the registries, then rejects disposal', async () => {
     const { ctx } = await persistentHarness(new MockAdapter([textResponse('hi')]))
     const sessionId = SessionId('drain-close-fails')

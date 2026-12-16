@@ -777,11 +777,30 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
-    const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
-      ...options.seed === undefined ? {} : { seed: options.seed },
-      ...options.meta === undefined ? {} : { meta: options.meta },
-      ...options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount },
-    }))
+    if (options.forkSeedEventState !== undefined && options.seed === undefined) {
+      throw new Error('fork seed event state requires an explicit seed')
+    }
+    const forkSeed = options.forkSeedEventState === undefined ? undefined : options.seed
+    let session: Session
+    if (forkSeed === undefined) {
+      session = this.runtime.ctx.sessions.prepare(options.sessionId, {
+        ...options.seed === undefined ? {} : { seed: options.seed },
+        ...options.meta === undefined ? {} : { meta: options.meta },
+        ...options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount },
+      })
+    } else {
+      if (options.forkSeedEventState === undefined || options.inheritedEventCount === undefined) {
+        throw new Error('fork seeds require event state and an inherited event count')
+      }
+      session = this.runtime.ctx.sessions.prepare(options.sessionId, {
+        seed: forkSeed,
+        eventState: options.forkSeedEventState,
+        seedKind: 'fork',
+        inheritedEventCount: options.inheritedEventCount,
+        ...options.meta === undefined ? {} : { meta: options.meta },
+      })
+    }
+    const preparation = SessionPreparation.create(session)
     const published = (async () => {
       let stored: StoredSession | undefined
       try {

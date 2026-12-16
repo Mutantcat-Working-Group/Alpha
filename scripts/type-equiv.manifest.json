@@ -687,6 +687,11 @@
     },
     {
       "doc": "docs/subsystems/persistence.md",
+      "symbol": "ForkSessionOptions",
+      "source": "packages/core/session/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/persistence.md",
       "symbol": "PrepareSessionOptions",
       "source": "packages/core/session/src/types.ts"
     },

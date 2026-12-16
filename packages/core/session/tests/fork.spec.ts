@@ -59,6 +59,31 @@ function inherited(session: Session): readonly SessionEvent[] {
 }
 
 describe('SessionStore.fork', () => {
+  it('adopts a frozen fork prefix without copying it and keeps child writes independent', async () => {
+    const { ctx, sessions } = await setup()
+    const source = ctx.sessions.create(SessionId('shared-parent'), { meta: { cwd: '/workspace' } })
+    appendClosedTurn(source, 1, 'hello')
+    const prefix = source.snapshotEvents()
+
+    const child = sessions.prepare(SessionId('shared-child'), {
+      seed: prefix,
+      eventState: 'shared-frozen',
+      seedKind: 'fork',
+      inheritedEventCount: SessionLogOffset(prefix.length),
+      meta: { cwd: '/workspace', parentSession: source.id, isSeeded: true },
+    })
+
+    expect(child.snapshotEvents(SessionLogOffset(0), child.inheritedEventCount)[1]).toBe(prefix[1])
+    expect(child.snapshotEvents().at(-1)).toMatchObject({
+      type: 'session/end-seed', data: { inherited: true },
+    })
+    expect(child.firstLifecycleSeq).toBe(prefix.length)
+    child.append('turn/start', { turn: 2 })
+    expect(source.seq).toBe(prefix.length)
+    expect(source.snapshotEvents()).toEqual(prefix)
+    expect(child.deriveMessages()).toEqual(source.deriveMessages())
+  })
+
   it('forks an empty live session as an empty child with lineage metadata', async () => {
     const { ctx, sessions } = await setup()
     const source = ctx.sessions.create(SessionId('empty-parent'), { meta: { cwd: '/workspace' } })

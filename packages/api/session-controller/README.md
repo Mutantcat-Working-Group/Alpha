@@ -47,6 +47,8 @@ The user-invocable `skills/list` metadata includes the winning provider’s opti
 
 Fork copies history through the selected completed turn, including its `turn/end`. Events after that point, including queued input and model-setting changes, are excluded. An omitted or past-end anchor selects the last completed turn; an anchor inside an unfinished turn is rejected.
 
+Fork creation adopts the observation's immutable prefix without copying or freezing each event again. The child still validates the complete log and persistence stores the complete prefix before publication.
+
 A resume blocked by an existing write handle returns `session/writer-held` with the Session id; other resume failures retain `gateway/internal`.
 
 When model metadata resolves, the Host drops a stale reasoning effort before calling the provider and clears the matching installed selection. Explicit `session.selectModel` choices still reject an effort the model does not advertise; a metadata lookup failure leaves the request unchanged.
@@ -70,7 +72,9 @@ References keep local Session data, scoped Contexts, and history streams alive, 
 
 One import call returns zero or one result for the selected Session — `imported`, `already-present`, or `refused` with its cause. An unreadable or corrupt selection does not import its siblings, and a repeated call for the same selection adopts nothing. The operation never watches, polls, or synchronizes. `harnessSessionSources` lists the Agent session stores installed on the Host machine — Alpha's own store from the configured root, plus each foreign Agent whose marker directory is present — so a picker offers only what exists. The Client face is the `harnessSessionsImport` service: `listSessions()` reads the enumeration, and `importSessions()` imports the selection and re-pulls the Session list once the Host has published what it adopted.
 
-When the source root is not a DeepSeek Harness tree, enumeration and import detect a foreign coding-agent format and convert only the selected Session into Alpha's current-format events: Codex (`sessions/YYYY/MM/DD/rollout-*.jsonl`), Claude Code (`projects/<project>/*.jsonl`), and Z.ai ZCode (the current SQLite store at `cli/db/db.sqlite`, opened read-only, and the legacy `v2/sessions/<workspaceHash>/<taskId>.json` snapshots). Detection keys off the root's directory structure, so the source root should be the tool's own data root (for ZCode, the `.zcode` directory).
+When the source root is not a DeepSeek Harness tree, enumeration and import detect a foreign coding-agent format and convert only the selected Session into Alpha's current-format events: Codex (`sessions/YYYY/MM/DD/rollout-*.jsonl`), Claude Code (`projects/<project>/*.jsonl`), Gemini CLI (`.jsonl` append-only recordings and legacy `.json` snapshots under `tmp/<project>/chats`), OpenCode (current and legacy JSON session directories, plus read-only `opencode.db` and `opencode-next.db` SQLite stores), and Z.ai ZCode (the current SQLite store at `cli/db/db.sqlite`, opened read-only, and the legacy `v2/sessions/<workspaceHash>/<taskId>.json` snapshots). Detection keys off the root's directory structure, so the source root should be the tool's own data root (for Gemini CLI, its `tmp` directory; for OpenCode, its `XDG_DATA_HOME/opencode` directory or `~/.local/share/opencode`; for ZCode, the `.zcode` directory).
+
+Enumeration attaches a best-effort local `title` to each selectable Session. Alpha reads a stored title or summary, falling back to the first human prompt; it never calls a model to name imported history. Title extraction is bounded and runs at most eight files at a time, and a missing or unreadable title leaves the source identity unchanged.
 
 -----
 

@@ -464,6 +464,9 @@ export class Session {
   /** Number of leading events inherited from this Session's fork parent. */
   readonly inheritedEventCount: SessionLogOffset
 
+  /** Whether accepted events are detached or deeply frozen and safe to share. */
+  readonly eventState: SessionSeedEventState
+
   /** The session identity, derived from its durable header's single copy. */
   get id(): SessionId {
     return this.header.id
@@ -545,6 +548,30 @@ export class Session {
     )
   }
 
+  /**
+   * Create a fresh fork child by adopting independently owned or deeply frozen
+   * prefix events. The child appends its own inherited marker and later events
+   * without mutating or copying the shared prefix.
+   * @param id - fresh child session identity.
+   * @param seed - exact parent prefix, contiguous from seq 0.
+   * @param header - independently owned child storage metadata.
+   * @param inheritedEventCount - number of inherited prefix events.
+   * @param eventState - aliasing state of the prefix events.
+   * @param projections - pure interpreters for plugin-owned message changes.
+   * @returns the unpublished fork child.
+   * @throws when the prefix or child metadata fails Session validation.
+   */
+  static adoptForkSeed(
+    id: SessionId,
+    seed: readonly SessionEvent[],
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+    eventState: SessionSeedEventState,
+    projections?: readonly SessionMessageProjection[],
+  ): Session {
+    return new Session(id, seed, header, eventState, inheritedEventCount, projections, true)
+  }
+
   private constructor(
     id: SessionId,
     seed?: readonly SessionEvent[],
@@ -552,7 +579,9 @@ export class Session {
     mode: 'snapshot' | SessionSeedEventState = 'snapshot',
     suppliedInheritedEventCount?: SessionLogOffset,
     projections: readonly SessionMessageProjection[] = [],
+    freshFork = false,
   ) {
+    this.eventState = mode === 'snapshot' ? 'shared-frozen' : mode
     this.surfaceManager = new SurfaceManager(this.log, SessionLogOffset(0), projections)
     const restoredHeader = mode === 'snapshot' ? undefined : validateRestoredSessionHeader(id, header)
     if (seed !== undefined) {
@@ -602,6 +631,9 @@ export class Session {
     }
     const seedMarker = this.log[inheritedEventCount]
     const markedSeed = seedMarker?.type === 'session/end-seed' && seedMarker.data.inherited === true
+    if (freshFork && this.header.isSeeded && suppliedInheritedEventCount !== this.log.length) {
+      throw new Error('fork seed must equal its inherited prefix')
+    }
     if (mode === 'snapshot' && this.header.isSeeded && inheritedEventCount !== this.log.length && !markedSeed) {
       throw new Error('seeded session constructor seed must equal its inherited prefix or mark its inherited cut')
     }
@@ -609,13 +641,13 @@ export class Session {
       throw new Error('session inherited event count must identify the final inherited marker')
     }
     this.inheritedEventCount = inheritedEventCount
-    this.firstLifecycleSeq = mode === 'snapshot' && this.header.isSeeded ? inheritedEventCount : this.firstLiveSeq
+    this.firstLifecycleSeq = (mode === 'snapshot' || freshFork) && this.header.isSeeded ? inheritedEventCount : this.firstLiveSeq
     // A fresh seeded child always owns one tagged marker at its inherited cut,
     // even when the copied prefix already ends in an ancestor marker. Restore
     // retains that durable marker and appends only the ordinary resume marker.
-    if (seed !== undefined && mode === 'snapshot' && this.header.isSeeded && !markedSeed) {
+    if (seed !== undefined && (mode === 'snapshot' || freshFork) && this.header.isSeeded && !markedSeed) {
       this.append('session/end-seed', { inherited: true })
-    } else if (seed !== undefined && !(mode === 'snapshot' && this.header.isSeeded) && this.log.at(-1)?.type !== 'session/end-seed') {
+    } else if (seed !== undefined && !((mode === 'snapshot' || freshFork) && this.header.isSeeded) && this.log.at(-1)?.type !== 'session/end-seed') {
       this.append('session/end-seed', {})
     }
   }
@@ -1006,26 +1038,6 @@ export class SessionStore extends Service {
       sessionId = brandString<SessionId>(id)
     }
     if (this.store.has(sessionId)) throw new Error(`session "${sessionId}" already exists`)
-    if (options !== undefined) {
-      const { eventState } = options
-      switch (eventState) {
-        case 'detached':
-        case 'shared-frozen':
-          return Session.fromRestore(
-            sessionId,
-            options.seed,
-            options.meta,
-            options.inheritedEventCount,
-            eventState,
-            this.projections,
-          )
-        case undefined:
-          break
-        /* v8 ignore next -- closed-union exhaustiveness guard */
-        default:
-          assertNever(eventState, 'SessionStore.prepare event state')
-      }
-    }
     const seed = options?.seed
     const meta = options?.meta
     const header: SessionHeader = {
@@ -1038,6 +1050,35 @@ export class SessionStore extends Service {
       ...meta?.origin === undefined ? {} : { origin: meta.origin },
       ...meta?.delegationDepth === undefined ? {} : { delegationDepth: meta.delegationDepth },
       ...meta?.agentPreset === undefined ? {} : { agentPreset: meta.agentPreset },
+    }
+    if (options !== undefined) {
+      const { eventState } = options
+      switch (eventState) {
+        case 'detached':
+        case 'shared-frozen':
+          return options.seedKind === 'fork'
+            ? Session.adoptForkSeed(
+              sessionId,
+              options.seed,
+              header,
+              options.inheritedEventCount,
+              eventState,
+              this.projections,
+            )
+            : Session.fromRestore(
+              sessionId,
+              options.seed,
+              header,
+              options.inheritedEventCount,
+              eventState,
+              this.projections,
+            )
+        case undefined:
+          break
+        /* v8 ignore next -- closed-union exhaustiveness guard */
+        default:
+          assertNever(eventState, 'SessionStore.prepare event state')
+      }
     }
     return Session.create(sessionId, seed, header, options?.inheritedEventCount, this.projections)
   }

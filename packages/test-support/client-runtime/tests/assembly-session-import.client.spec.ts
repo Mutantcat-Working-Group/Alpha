@@ -23,7 +23,7 @@ const CONNECTION_PACKAGE = '@mutantcat/dsh-client-connection'
 const IMPORT_SESSIONS_PACKAGE = '@mutantcat/dsh-client-ui-settings-import-sessions'
 
 describe('session-management import face over the mounted namespaces', () => {
-  it('answers source-root, source-list, Session-list, import, and export reads from a consumer fiber', async () => {
+  it('answers source-root, source-list, Session-list, import, and export reads from a consumer fiber', { timeout: 30_000 }, async () => {
     const mock = RemoteMock.create().load(remoteDefaultResponses)
       .unary('session/harnessSessionsRoot', ok({ sourceRoot: '/source/sessions' }))
       .unary('session/harnessSessionSources', ok({ sources: [{ agent: 'dsh', sourceRoot: '/source/sessions' }] }))

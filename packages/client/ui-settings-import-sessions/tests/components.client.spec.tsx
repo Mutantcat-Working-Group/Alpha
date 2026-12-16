@@ -91,6 +91,34 @@ function props(options: {
 }
 
 describe('ImportSessionsSection', () => {
+  it('shows the source title and keeps same-titled shared-store Sessions distinct', async () => {
+    const importSessions = vi.fn(async () => value([]))
+    render(<ImportSessionsSection {...props({
+      sources: [{ agent: 'zcode', sourceRoot: '/home/.zcode' }],
+      listSessions: async () => ({
+        sourceRoot: '/home/.zcode',
+        sessions: [
+          { sourcePath: '/home/.zcode/db', sourceSessionId: 'first', title: 'Fix parser' },
+          { sourcePath: '/home/.zcode/db', sourceSessionId: 'second', title: 'Fix parser' },
+          { sourcePath: '/home/.zcode/db', sourceSessionId: 'third', title: '   ' },
+        ],
+      }),
+      importSessions,
+    })} />)
+
+    const options = await screen.findAllByRole('option', { name: 'Fix parser' })
+    expect(options).toHaveLength(2)
+    expect(new Set(options.map(option => (option as HTMLOptionElement).value)).size).toBe(2)
+    expect(screen.getByRole('option', { name: en.sessionNamed.replace('{id}', 'third') })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(en.sourceSession), { target: { value: (options[1] as HTMLOptionElement).value } })
+    fireEvent.click(screen.getByRole('button', { name: en.import }))
+    await waitFor(() => {
+      expect(importSessions).toHaveBeenCalledWith({
+        sourceRoot: '/home/.zcode', sourcePath: '/home/.zcode/db', sourceSessionId: 'second',
+      })
+    })
+  })
+
   it('selects the first installed Agent and imports only the selected Session', async () => {
     const listSessions = vi.fn(async (request: SessionImportHarnessSessionsRequest) => sessionList(request))
     const importSessions = vi.fn(async () => value([

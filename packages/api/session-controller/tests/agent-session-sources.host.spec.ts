@@ -52,12 +52,33 @@ describe('Agent session source discovery', () => {
     await mkdir(join(root, '.claude', 'projects'), { recursive: true })
     await mkdir(join(root, '.zcode', 'cli', 'db'), { recursive: true })
     await writeFile(join(root, '.zcode', 'cli', 'db', 'db.sqlite'), '')
+    await mkdir(join(root, '.gemini', 'tmp'), { recursive: true })
+    await mkdir(join(root, '.local', 'share', 'opencode', 'session'), { recursive: true })
 
     await expect(listAgentSessionSources(join(root, 'absent'))).resolves.toEqual({
       sources: [
         { agent: 'codex', sourceRoot: join(root, '.codex') },
         { agent: 'claude', sourceRoot: join(root, '.claude') },
         { agent: 'zcode', sourceRoot: join(root, '.zcode') },
+        { agent: 'gemini', sourceRoot: join(root, '.gemini', 'tmp') },
+        { agent: 'opencode', sourceRoot: join(root, '.local', 'share', 'opencode') },
+      ],
+    })
+  })
+
+  it('follows Gemini CLI and OpenCode configured data roots', async () => {
+    const root = await home()
+    const gemini = join(root, 'custom-gemini')
+    const data = join(root, 'xdg-data')
+    await mkdir(join(gemini, 'tmp'), { recursive: true })
+    await mkdir(join(data, 'opencode', 'session'), { recursive: true })
+    vi.stubEnv('GEMINI_CLI_HOME', gemini)
+    vi.stubEnv('XDG_DATA_HOME', data)
+
+    await expect(listAgentSessionSources(join(root, 'absent'))).resolves.toEqual({
+      sources: [
+        { agent: 'gemini', sourceRoot: join(gemini, 'tmp') },
+        { agent: 'opencode', sourceRoot: join(data, 'opencode') },
       ],
     })
   })

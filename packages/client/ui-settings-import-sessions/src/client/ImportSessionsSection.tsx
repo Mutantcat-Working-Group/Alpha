@@ -63,10 +63,12 @@ export type ImportSessionsSectionProps =
 type Translate = ImportSessionsSectionProps['t']
 
 /** One source Agent's presentation label key. */
-const AGENT_KEY: Readonly<Record<SessionImportHarnessAgentSource['agent'], 'agent.dsh' | 'agent.codex' | 'agent.claude' | 'agent.zcode'>> = {
+const AGENT_KEY: Readonly<Record<SessionImportHarnessAgentSource['agent'], 'agent.dsh' | 'agent.codex' | 'agent.claude' | 'agent.gemini' | 'agent.opencode' | 'agent.zcode'>> = {
   dsh: 'agent.dsh',
   codex: 'agent.codex',
   claude: 'agent.claude',
+  gemini: 'agent.gemini',
+  opencode: 'agent.opencode',
   zcode: 'agent.zcode',
 }
 
@@ -121,6 +123,7 @@ function sessionKey(session: SessionImportHarnessSession): string {
 
 /** Compact localized identity of one selectable source Session. */
 function sessionLabel(session: SessionImportHarnessSession, t: Translate): string {
+  if (session.title !== undefined && session.title.trim() !== '') return session.title
   if (session.sourceSessionId !== undefined) return t('sessionNamed', { id: session.sourceSessionId })
   return session.sourcePath.split(/[\\/]/).pop() ?? session.sourcePath
 }

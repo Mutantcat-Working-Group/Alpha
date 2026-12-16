@@ -9,6 +9,7 @@
  */
 
 import { readdir } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   createSessionFormatCatalogWithChildren,
@@ -28,7 +29,7 @@ import {
   type JsonlCompression,
 } from './format.ts'
 import { readDecodedJsonlSource, readStableJsonlFile } from './generation.ts'
-import { createZstdFrameDecoder, scanZstdFrames } from './zstd.ts'
+import { createZstdFrameDecoder, decompressZstdFrame, scanZstdFrames } from './zstd.ts'
 
 /** One authoritative generation discovered under a foreign sessions root. */
 export interface ForeignSessionGeneration {
@@ -51,6 +52,11 @@ export interface ForeignSessionHeader {
   readonly record: Record<string, unknown>
 }
 
+/** Read-only display title from a foreign generation's local title or first prompt. */
+export interface ForeignSessionDisplayMetadata {
+  readonly title?: string
+}
+
 /** Complete current-format logical content of one foreign generation. */
 export interface ForeignSessionContent {
   readonly generation: ForeignSessionGeneration
@@ -62,6 +68,104 @@ export interface ForeignSessionContent {
 
 function isENOENT(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+}
+
+/**
+ * Read a bounded display title without restoring or migrating the Session.
+ * @param path generation artifact selected from a foreign sessions root.
+ * @param signal optional cancellation for the source read.
+ * @returns the latest title, or the first prompt when no title was recorded.
+ */
+export async function readForeignSessionDisplayMetadata(
+  path: string,
+  signal?: AbortSignal,
+): Promise<ForeignSessionDisplayMetadata> {
+  signal?.throwIfAborted()
+  const handle = await open(path, 'r')
+  const chunk = Buffer.alloc(64 * 1024)
+  const chunks: Buffer[] = []
+  let size = 0
+  try {
+    // Read at most the first 4 MiB of physical bytes or 32 complete frames.
+    while (size < 4 * 1024 * 1024) {
+      signal?.throwIfAborted()
+      const remaining = 4 * 1024 * 1024 - size
+      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, remaining), null)
+      signal?.throwIfAborted()
+      if (bytesRead === 0) break
+      chunks.push(Buffer.from(chunk.subarray(0, bytesRead)))
+      size += bytesRead
+    }
+    const content = Buffer.concat(chunks, size)
+    if (!path.endsWith('.zstd')) return displayMetadata(content, signal)
+    const { frames } = scanZstdFrames(content, 32)
+    let plaintext = Buffer.alloc(0)
+    for (const frame of frames) {
+      signal?.throwIfAborted()
+      const remaining = 8 * 1024 * 1024 - plaintext.length
+      if (remaining <= 0) break
+      let decoded: Buffer
+      try {
+        decoded = await decompressZstdFrame(content.subarray(frame.start, frame.end), remaining)
+      } catch {
+        // One damaged frame must not hide metadata from earlier complete frames.
+        break
+      }
+      const accepted = decoded.subarray(0, remaining)
+      plaintext = Buffer.concat([plaintext, accepted], plaintext.length + accepted.length)
+    }
+    return displayMetadata(plaintext, signal)
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Fold title and first-prompt records from an uncompressed prefix. */
+function displayMetadata(bytes: Buffer, signal?: AbortSignal): ForeignSessionDisplayMetadata {
+  let title: string | undefined
+  let prompt: string | undefined
+  let linesRead = 0
+  for (const line of bytes.toString('utf8').split('\n')) {
+    signal?.throwIfAborted()
+    if (linesRead >= 4096) break
+    let value: unknown
+    try { value = JSON.parse(line) } catch { continue }
+    linesRead++
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
+    const event = value as Record<string, unknown>
+    if (event['type'] === 'session/title') {
+      const data = event['data']
+      if (typeof data === 'object' && data !== null && typeof (data as Record<string, unknown>)['title'] === 'string') {
+        title = (data as Record<string, unknown>)['title'] as string
+      }
+    }
+    if (event['type'] === 'user/message' && prompt === undefined) {
+      const data = event['data']
+      if (typeof data === 'object' && data !== null) {
+        const content = (data as Record<string, unknown>)['content']
+        if (Array.isArray(content)) {
+          prompt = content.flatMap((part) => {
+            if (typeof part !== 'object' || part === null) return []
+            const block = part as Record<string, unknown>
+            return block['type'] === 'text' && typeof block['text'] === 'string' ? [block['text']] : []
+          }).join('\n')
+        }
+      }
+    }
+  }
+  const titleText = compactMetadataText(title)
+  const text = titleText ?? compactMetadataText(prompt)
+  return text === undefined ? {} : { title: text }
+}
+
+/** Normalize one bounded display-title candidate. */
+function compactMetadataText(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined
+  const compact = text.replace(/\u001B\[[0-?]*[ -/]*[@-~]/gu, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/gu, '')
+    .replace(/\s+/gu, ' ').trim()
+  const bounded = Array.from(compact).slice(0, 2048).slice(0, 60).join('')
+  return bounded === '' ? undefined : bounded
 }
 
 /**

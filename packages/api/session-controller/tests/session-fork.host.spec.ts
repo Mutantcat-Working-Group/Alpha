@@ -33,6 +33,9 @@ async function composed(workspaces: readonly Workspace[] = []): Promise<Context>
     createAgent: async (ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> => {
       const session = ctx.sessions.create(options.sessionId, {
         ...options.seed === undefined ? {} : { seed: [...options.seed] },
+        ...options.forkSeedEventState === undefined
+          ? {}
+          : { eventState: options.forkSeedEventState, seedKind: 'fork' as const },
         ...options.meta === undefined ? {} : { meta: options.meta },
         ...options.inheritedEventCount === undefined
           ? {}
@@ -149,6 +152,31 @@ describe('sessions.fork', () => {
     ])
     expect(child?.header.parentSession).toBe(source.id)
     expect(child?.header.cwd).toBe('/proj')
+    await ctx.fiber.dispose()
+  })
+
+  it('shares immutable prefix events with the child', async () => {
+    const ctx = await composed()
+    const source = await liveAgent(ctx, 'session-shared-fork', 2)
+    const sourceEvents = source.snapshotEvents()
+    const snapshot = vi.spyOn(ctx.sessionProjections, 'snapshot')
+    const observe = vi.spyOn(ctx.sessionQuery, 'observeSession')
+
+    const response = await remote(ctx).fork(request({ sessionId: source.id }))
+
+    expect(response.ok).toBe(true)
+    if (!response.ok) return
+    const child = ctx.sessions.get(response.value.sessionId)!
+    const childEvents = child.snapshotEvents()
+    expect(childEvents.slice(0, sourceEvents.length)).toEqual(sourceEvents)
+    expect(childEvents[1]).toBe(sourceEvents[1])
+    expect(childEvents.at(-1)).toMatchObject({
+      type: 'session/end-seed', data: { inherited: true },
+    })
+    expect(child.firstLifecycleSeq).toBe(sourceEvents.length)
+    expect(observe).toHaveBeenCalledWith(source.id)
+    expect(snapshot).toHaveBeenCalled()
+    expect(source.snapshotEvents()).toEqual(sourceEvents)
     await ctx.fiber.dispose()
   })
 

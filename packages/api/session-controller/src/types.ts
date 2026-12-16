@@ -413,6 +413,8 @@ export interface SessionImportHarnessSession {
   readonly sourcePath: string
   /** Native Session identity inside a multi-Session store such as ZCode SQLite. */
   readonly sourceSessionId?: string
+  /** Local display title, absent when the source contains no readable title or prompt. */
+  readonly title?: string
 }
 
 /** One source Session's import outcome, isolated from its siblings' outcomes. */
@@ -467,7 +469,7 @@ export interface SessionImportHarnessSourceValue {
 }
 
 /** One Agent whose session store this import can adopt. */
-export type SessionImportHarnessAgent = 'dsh' | 'codex' | 'claude' | 'zcode'
+export type SessionImportHarnessAgent = 'dsh' | 'codex' | 'claude' | 'gemini' | 'opencode' | 'zcode'
 
 /** One installed Agent's session store, as the import source picker offers it. */
 export interface SessionImportHarnessAgentSource {

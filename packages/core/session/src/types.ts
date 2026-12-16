@@ -171,19 +171,34 @@ export type SessionSeedEventState = 'detached' | 'shared-frozen'
  */
 export interface RestoredSessionOptions {
   /** Events that are independently owned or already deeply frozen. */
-  readonly seed: SessionEvent[]
+  readonly seed: readonly SessionEvent[]
   /** Independently owned storage metadata to validate and freeze in place. */
   readonly meta: SessionHeader
   /** Exact number of fork-inherited leading events decoded from storage. */
   readonly inheritedEventCount: SessionLogOffset
   /** Aliasing state carried from the operation that produced the seed. */
   readonly eventState: SessionSeedEventState
+  /** Marks an existing stored log rather than a fresh fork child. */
+  readonly seedKind?: 'restore'
+}
+
+/** Fresh fork history whose immutable prefix can be adopted without copying. */
+export interface ForkSessionOptions extends CreateSessionOptions {
+  /** Exact parent prefix inherited by the new child. */
+  readonly seed: readonly SessionEvent[]
+  /** Number of leading events inherited from the parent. */
+  readonly inheritedEventCount: SessionLogOffset
+  /** Aliasing state carried from the Session or persistence reader that produced the prefix. */
+  readonly eventState: SessionSeedEventState
+  /** Distinguishes a new fork child from restoration of an existing stored log. */
+  readonly seedKind: 'fork'
 }
 
 /** Inputs accepted while constructing an unpublished Session. */
 export type PrepareSessionOptions =
   | (CreateSessionOptions & { readonly eventState?: undefined })
   | RestoredSessionOptions
+  | ForkSessionOptions
 
 /** Why an active agent driver was cancelled. */
 export type AgentCancelCause =

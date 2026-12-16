@@ -338,10 +338,11 @@ declare module './types.ts' {
      * A rejected step leaves steering parked in the inbox until the next
      * wake; cancellation or disposal may discard pending steering.
      * @param message - identified steering content and the source that supplied it.
+     * @param options - force this message ahead of all older queued work for one submission.
      * @throws synchronously with {@link AgentDisposedError} after disposal begins,
      *   or {@link AgentBusyError} while the inbox is being cleared.
      */
-    steer(message: UserMessage): void
+    steer(message: UserMessage, options?: { readonly priority?: boolean }): void
 
     /**
      * Queue model-facing context for the next pre-step without waking the

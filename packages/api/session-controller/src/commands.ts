@@ -19,7 +19,7 @@ import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@mutan
 import { SessionQueryError, type SessionObservation } from '@mutantcat/dsh-session-query'
 import { SessionTitleInvalidError } from '@mutantcat/dsh-session-title'
 import { canonicalClientTimeZone } from '@mutantcat/dsh-util-time'
-import { assertNever } from '@mutantcat/dsh-util-values'
+import { assertNever, deepFreeze, snapshotJsonValue } from '@mutantcat/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@mutantcat/dsh-typert-protocol'
 import type { Workspace } from '@mutantcat/dsh-workspace'
 import {
@@ -267,9 +267,17 @@ export class SessionCommandController {
     const childId = brandString<SessionId>(`session-${randomUUID()}`)
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
+      const seed = source.events.slice(0, cut)
+      const frozenSeed = source.eventState === 'shared-frozen'
+        ? seed
+        : deepFreeze(snapshotJsonValue(seed))
+      if (frozenSeed === undefined) {
+        throw new Error('fork source contains non-JSON event data')
+      }
       await this.ctx.agents.create({
         sessionId: childId,
-        seed: source.events.slice(0, cut),
+        seed: frozenSeed,
+        forkSeedEventState: 'shared-frozen',
         inheritedEventCount: cut,
         meta: {
           ...(source.header.cwd === undefined ? {} : { cwd: source.header.cwd }),
@@ -305,7 +313,8 @@ export class SessionCommandController {
 
   /**
    * Reject empty content, then admit one prompt after Agent and attachment validation.
-   * A paused turn receives the prompt as steering before resuming; queued turns stay pending.
+   * A paused queued turn resumes and receives the new prompt before older queued work;
+   * other queued turns stay pending.
    * @param request - Session identity, prompt content, source metadata, and delivery mode.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
@@ -385,7 +394,13 @@ export class SessionCommandController {
         }
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
         const resumePaused = agent.status === 'paused'
-        if (resumePaused || request.mode === 'steer') agent.steer(message)
+        if (resumePaused && request.mode === 'queue') {
+          agent.resume()
+          agent.steer(message, { priority: true })
+          binding.commit()
+          return { accepted: true }
+        }
+        if (request.mode === 'steer') agent.steer(message)
         else agent.followup(message)
         binding.commit()
         if (resumePaused) agent.resume()

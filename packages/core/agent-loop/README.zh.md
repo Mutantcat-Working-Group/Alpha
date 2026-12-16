@@ -72,7 +72,7 @@ const handle = await ctx.agents.create({
 
 ### 一个步骤做什么
 
-取消、失败或暂停之后的第一条 `followup()` 或 `steer()` 优先于保留的排队步骤或轮次输入，包括取消或失败收尾期间，以及恢复已中止或失败的 Session 后。之后的唤醒消息追加到队尾，保留消息的相对顺序不变。底层 `send()` 仍在各自目标内保持 FIFO，而 `inject()` 只添加上下文，不唤醒驱动器。
+取消、失败或暂停之后的第一条 `followup()` 或 `steer()` 优先于保留的排队步骤或轮次输入，包括取消或失败收尾期间，以及恢复已中止或失败的 Session 后。之后的唤醒消息追加到队尾，保留消息的相对顺序不变。底层 `send()` 仍在各自目标内保持 FIFO，而 `inject()` 只添加上下文，不唤醒驱动器。`steer(message, { priority: true })` 强制一条消息先于旧步骤和轮次输入，且不会消耗自动的首条消息优先级。
 
 每个步骤都会发送会话的派生历史——最新的非空 `system/message` 节点是有效提示词，渲染提示词为空时则没有系统消息——及其可见工具 schema；模型的工具调用经过受守卫的工具流水线，每个被接纳的事实都会在下一步据此派生之前追加到会话日志。并行安全调用最多可重叠 `maxParallelToolCalls` 个；独占调用单独运行并构成排序屏障。取消是协作式的：`agent.cancel()` 中止当前活动，并在未设置 `keepInbox` 时清除待处理工作；被取消的流会终结已送达用户的文本。`agent.interruptModelStep()` 是步骤级的对应物：它只切断正在等待的提供方调用，以同样方式终结已交付的前缀，并接纳同一轮次的下一步，因此期间装入的选择——会话运行中请求的模型切换——会立刻生效，而不必等到下一轮。没有模型步骤正在等待提供方时返回 `false`。
 
@@ -115,6 +115,8 @@ const handle = await ctx.agents.create({
 ### 持久化集成
 
 循环是会话写句柄在生产环境中的获取点。挂载 `ctx.sessionPersistence` 后，`create`/`createAgent` 调用 `persistence.create(header)`——在发布之前存储持久身份并取得写所有权——并通过句柄追加构造 seed；`resume` 先调用 `persistence.open(id, 'write')`（排除同 id 的并发恢复），通过句柄读取物理上有效的日志，并为在轮次中途崩溃的日志把 `interruptedTurnClosers` 作为普通批次追加——语义崩溃修复是 agent 层的职责，而非存储入口。发布前的最后一刻，`appendUnstoredSuffix` 存储 setup 窗口期间追加的事件（seed 标记、委派策略记录），它们绝不会经由 `session/event` 重新发出。发布之后，挂载的后端按会话 id 把该会话的 `session/event` 批次、`session/flush` 屏障与 `session/disposed` 退役路由进活跃写句柄；循环只通过它拥有的句柄触碰存储。记忆化的 teardown 在循环提交会话的收尾事件之后关闭句柄——close 会排空任何已路由的缓冲——可证明地释放写所有权。没有后端时，会话只存在于内存中，其余一切不变。
+
+`createAgent` 只有在同时提供显式 seed 和继承事件数时才接受 `forkSeedEventState`。该选项创建新的 fork 子会话，并采用已校验的冻结前缀事件，不再额外复制或冻结。普通创建与恢复保留原有的快照和持久化校验行为。
 
 ### 轮次与步骤流程
 

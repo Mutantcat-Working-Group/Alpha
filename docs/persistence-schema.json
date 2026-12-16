@@ -21912,7 +21912,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:206"
+        "packages/core/session/src/types.ts:221"
       ]
     },
     {
@@ -22558,7 +22558,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:204"
+        "packages/core/session/src/types.ts:219"
       ]
     },
     {
@@ -29566,7 +29566,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:421"
+        "packages/core/session/src/types.ts:436"
       ]
     },
     {
@@ -31092,7 +31092,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:337"
+        "packages/core/session/src/types.ts:352"
       ]
     },
     {
@@ -31610,7 +31610,7 @@
         "packages/core/session/src/types.ts#TurnEndCancelCause"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:196"
+        "packages/core/session/src/types.ts:211"
       ]
     },
     {
@@ -35207,7 +35207,7 @@
         "packages/core/session/src/types.ts#SurfaceOp"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:456"
+        "packages/core/session/src/types.ts:471"
       ]
     },
     {
@@ -35490,7 +35490,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:386"
+        "packages/core/session/src/types.ts:401"
       ]
     },
     {
@@ -44741,7 +44741,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:193"
+        "packages/core/session/src/types.ts:208"
       ]
     },
     {
@@ -44781,7 +44781,7 @@
         "packages/workflow/workflow/src/types.ts#WorkflowRunId"
       ],
       "sources": [
-        "packages/api/session-controller/src/types.ts:500",
+        "packages/api/session-controller/src/types.ts:502",
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:20",
@@ -48054,7 +48054,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:307"
+        "packages/core/session/src/types.ts:322"
       ]
     },
     {
@@ -48930,7 +48930,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:371"
+        "packages/core/session/src/types.ts:386"
       ]
     },
     {
@@ -48969,7 +48969,7 @@
         "packages/core/session/src/types.ts#RequestHeaderReason"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:269"
+        "packages/core/session/src/types.ts:284"
       ]
     },
     {
@@ -49883,7 +49883,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:351"
+        "packages/core/session/src/types.ts:366"
       ]
     },
     {
@@ -49987,7 +49987,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:221"
+        "packages/core/session/src/types.ts:236"
       ]
     },
     {
@@ -58287,7 +58287,7 @@
       },
       "names": [],
       "sources": [
-        "packages/api/session-controller/src/types.ts:505"
+        "packages/api/session-controller/src/types.ts:507"
       ]
     },
     {
@@ -58787,7 +58787,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:326"
+        "packages/core/session/src/types.ts:341"
       ]
     },
     {
@@ -58814,7 +58814,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:191"
+        "packages/core/session/src/types.ts:206"
       ]
     },
     {
@@ -58864,7 +58864,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:192"
+        "packages/core/session/src/types.ts:207"
       ]
     },
     {
@@ -59068,7 +59068,7 @@
         "packages/core/session/src/types.ts#EpochHeader"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:240"
+        "packages/core/session/src/types.ts:255"
       ]
     },
     {
@@ -60108,7 +60108,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:212"
+        "packages/core/session/src/types.ts:227"
       ]
     },
     {
@@ -70124,7 +70124,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:379",
+        "packages/core/session/src/types.ts:394",
         "packages/core/tools/src/types.ts:24"
       ]
     },
@@ -71074,7 +71074,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:214",
+        "packages/core/session/src/types.ts:229",
         "packages/llm/llm/src/types.ts:160"
       ]
     },
@@ -71180,7 +71180,7 @@
         "packages/interaction/commands/src/types.ts#CommandSource"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:190",
+        "packages/core/session/src/types.ts:205",
         "packages/interaction/commands/src/types.ts:75",
         "packages/interaction/commands/src/types.ts:79",
         "packages/llm/llm/src/message.ts:111",
@@ -71563,7 +71563,7 @@
         "packages/core/session/src/types.ts#RequestContext"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:250"
+        "packages/core/session/src/types.ts:265"
       ]
     },
     {
@@ -73174,7 +73174,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:202"
+        "packages/core/session/src/types.ts:217"
       ]
     },
     {
@@ -74195,7 +74195,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:458"
+        "packages/core/session/src/types.ts:473"
       ]
     },
     {
@@ -83293,7 +83293,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:293"
+        "packages/core/session/src/types.ts:308"
       ]
     },
     {
@@ -83344,7 +83344,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:357"
+        "packages/core/session/src/types.ts:372"
       ]
     },
     {
@@ -84059,7 +84059,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:196"
+        "packages/core/session/src/types.ts:211"
       ]
     },
     {
@@ -84192,7 +84192,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:228"
+        "packages/core/session/src/types.ts:243"
       ]
     },
     {
@@ -87295,8 +87295,8 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:295",
-        "packages/core/session/src/types.ts:297"
+        "packages/core/session/src/types.ts:310",
+        "packages/core/session/src/types.ts:312"
       ]
     },
     {
@@ -87638,7 +87638,7 @@
         "packages/core/session/src/types.ts#TurnEndReason"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:232"
+        "packages/core/session/src/types.ts:247"
       ]
     },
     {
@@ -91019,7 +91019,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:284",
+        "packages/core/session/src/types.ts:299",
         "packages/deliverables/workspace-changes/src/types.ts:106"
       ]
     },

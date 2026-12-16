@@ -19,6 +19,7 @@ import { expandHomePath } from '@mutantcat/dsh-home-paths'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
 import type { SessionPersistence } from '@mutantcat/dsh-session-persistence'
 import {
+  readForeignSessionDisplayMetadata,
   listForeignSessionGenerations,
   readForeignSessionContent,
   readForeignSessionHeader,
@@ -32,6 +33,7 @@ import {
   type ForeignFormat,
 } from './foreign-format-adapters.ts'
 import { listAgentSessionSources } from './agent-session-sources.ts'
+import { readForeignSessionMetadata } from './foreign-session-metadata.ts'
 import { RemoteError } from '@mutantcat/dsh-typert-protocol'
 import type {
   SessionImportHarnessRequest,
@@ -139,11 +141,28 @@ export class HarnessSessionImport {
     const format = await detectForeignFormat(sourceRoot)
     const sessions: SessionImportHarnessSession[] = format === 'dsh'
       ? await this.listDshSessions(sourceRoot, signal)
-      : (await listForeignSessionFiles(sourceRoot, format, signal)).map(file => ({
+      : await this.listForeignSessions(sourceRoot, format, signal)
+    return { sourceRoot, sessions }
+  }
+
+  /** Enumerate foreign files while keeping title reads to eight concurrent files. */
+  private async listForeignSessions(
+    sourceRoot: string,
+    format: ForeignFormat,
+    signal: AbortSignal,
+  ): Promise<SessionImportHarnessSession[]> {
+    const files = await listForeignSessionFiles(sourceRoot, format, signal)
+    const sessions: SessionImportHarnessSession[] = []
+    for (let start = 0; start < files.length; start += 8) {
+      signal.throwIfAborted()
+      const batch = await Promise.all(files.slice(start, start + 8).map(async file => ({
         sourcePath: file.path,
         ...file.sessionId === undefined ? {} : { sourceSessionId: file.sessionId },
-      }))
-    return { sourceRoot, sessions }
+        ...await readForeignSessionMetadata(file, signal),
+      })))
+      sessions.push(...batch)
+    }
+    return sessions
   }
 
   /**
@@ -250,7 +269,12 @@ export class HarnessSessionImport {
       signal.throwIfAborted()
       try {
         const restored = await readForeignSessionHeader(generation, signal)
-        sessions.push({ sourcePath: generation.path, sourceSessionId: String(restored.header.id) })
+        const metadata = await readForeignSessionDisplayMetadata(generation.path, signal).catch(() => ({}))
+        sessions.push({
+          sourcePath: generation.path,
+          sourceSessionId: String(restored.header.id),
+          ...metadata,
+        })
       } catch {
         signal.throwIfAborted()
         sessions.push({ sourcePath: generation.path })

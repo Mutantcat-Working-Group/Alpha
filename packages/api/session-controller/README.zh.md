@@ -47,7 +47,9 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 分叉复制截至选中已结束轮次的历史，并包含其 `turn/end`。该位置之后的事件均被排除，包括排队输入和模型设置变更。省略锚点或锚点超出日志末尾时，选择最后一个已结束轮次；位于未结束轮次内的锚点会被拒绝。
 
-恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
+  创建 fork 时会直接采用观察结果中的不可变前缀，不再逐个复制或冻结事件。子会话仍会校验完整日志，持久化会在发布前存储完整前缀。
+
+  恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
 
 模型元数据解析成功后，Host 会在调用提供方前删除陈旧的推理强度，并清除该路由对应的已安装选择中的同一强度。显式的 `session.selectModel` 选择仍会拒绝模型未公布的强度；元数据查询失败时，请求保持不变。
 
@@ -70,7 +72,9 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 一次导入调用只为选中的 Session 返回零条或一条结果——`imported`、`already-present`，或带原因的 `refused`。不可读或损坏的选择不会导入其同级会话；对同一选择的重复调用不会采纳任何内容。该操作从不监视、轮询或同步。`harnessSessionSources` 列出 Host 机器上已安装的 Agent 会话存储——Alpha 自己的存储取自配置的根目录，外加标记目录存在的每个外来 Agent——使选择器只提供真实存在的选项。Client 侧接口是 `harnessSessionsImport` 服务：`listSessions()` 读取枚举结果，`importSessions()` 导入所选会话，并在 Host 发布采纳结果后重新拉取 Session 列表。
 
-当来源根目录不是 DeepSeek Harness 目录树时，枚举与导入会识别外来编码 Agent 的格式，并且只把选中的 Session 转换为 Alpha 的当前格式事件：Codex（`sessions/YYYY/MM/DD/rollout-*.jsonl`）、Claude Code（`projects/<project>/*.jsonl`），以及 Z.ai ZCode（位于 `cli/db/db.sqlite` 的当前 SQLite 存储，以只读方式打开，以及位于 `v2/sessions/<workspaceHash>/<taskId>.json` 的旧版快照）。识别依据是根目录的目录结构，因此来源根目录应使用工具自己的数据根目录（ZCode 使用 `.zcode` 目录）。
+当来源根目录不是 DeepSeek Harness 目录树时，枚举与导入会识别外来编码 Agent 的格式，并且只把选中的 Session 转换为 Alpha 的当前格式事件：Codex（`sessions/YYYY/MM/DD/rollout-*.jsonl`）、Claude Code（`projects/<project>/*.jsonl`）、Gemini CLI（`tmp/<project>/chats` 下的 `.jsonl` 追加记录与旧版 `.json` 快照）、OpenCode（当前与旧版 JSON 会话目录，以及以只读方式打开的 `opencode.db`、`opencode-next.db` SQLite 存储），以及 Z.ai ZCode（位于 `cli/db/db.sqlite` 的当前 SQLite 存储，以只读方式打开，以及位于 `v2/sessions/<workspaceHash>/<taskId>.json` 的旧版快照）。识别依据是根目录的目录结构，因此来源根目录应使用工具自己的数据根目录（Gemini CLI 使用其 `tmp` 目录；OpenCode 使用 `XDG_DATA_HOME/opencode` 或 `~/.local/share/opencode`；ZCode 使用 `.zcode` 目录）。
+
+枚举会为每个可选 Session 附加上尽力而为的本地 `title`。Alpha 读取已存标题或摘要，回退到第一条用户提示；它从不调用模型为导入历史命名。标题提取有字节上限且最多同时读取八个文件，标题缺失或不可读不会改变来源身份。
 
 -----
 

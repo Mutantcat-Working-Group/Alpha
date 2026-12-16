@@ -229,6 +229,7 @@ describe('SessionHistoryController', () => {
     const attached = ctx.sessions.create(sessionId, { meta: header, seed: [event('fixture/seed', SessionSeq(0))] })
     observed.resolve({
       source: 'live',
+      eventState: 'detached',
       header: attached.header,
       events: attached.snapshotEvents(),
       cursor: attached.seq - 1,
@@ -376,6 +377,7 @@ describe('SessionHistoryController', () => {
     ctx.provide('sessionQuery', {
       observeSession: () => Promise.resolve({
         source: 'live',
+        eventState: 'detached',
         header: meta,
         inheritedEventCount: SessionLogOffset(0),
         events: [],
@@ -648,6 +650,7 @@ describe('SessionHistoryController', () => {
     ctx.provide('sessionQuery', {
       observeSession: () => Promise.resolve({
         source: 'live',
+        eventState: 'detached',
         header: meta,
         inheritedEventCount: SessionLogOffset(0),
         events: [],

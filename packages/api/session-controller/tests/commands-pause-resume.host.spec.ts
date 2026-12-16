@@ -153,7 +153,7 @@ describe('SessionCommandController.resume()', () => {
 })
 
 describe('SessionCommandController.prompt() while paused', () => {
-  it('steers the new prompt into the resumed turn before older queued steps and turns', async () => {
+  it('queues the new prompt while paused and resumes the turn before older queued work', async () => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
@@ -186,6 +186,9 @@ describe('SessionCommandController.prompt() while paused', () => {
       for (const text of ['old first', 'old second']) {
         agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
       }
+      expect(agent.inbox.nextStep.map(message => message.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['old step']])
 
       const remote = createSessionTestRemote(ctx, {
         defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
@@ -198,6 +201,7 @@ describe('SessionCommandController.prompt() while paused', () => {
         content: [{ type: 'text', text: 'continue' }],
       })
       expect(response).toEqual({ ok: true, value: { accepted: true } })
+      expect(agent.status).toBe('running')
       await agent.whenIdle()
 
       expect(claimed).toEqual(['active', 'continue', 'old step', 'old first', 'old second'])

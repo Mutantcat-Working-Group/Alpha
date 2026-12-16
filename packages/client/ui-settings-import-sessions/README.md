@@ -29,11 +29,11 @@ Open Settings and select **Import sessions**, pick the Agent whose history you w
 
 ### Choosing the source Agent
 
-The dropdown names the Agent session stores installed on the machine the Host runs on, discovered under the user's home directory. Alpha's own entry reads the deployment-configured Harness sessions root, which defaults to the official DeepSeek Harness home's `sessions` directory, so a configured root outside that default stays the one this import opens. The foreign entries cover the layouts those Agents write — Codex's `~/.codex` directory, Claude Code's `~/.claude/projects`, and ZCode's `~/.zcode` directory — and each appears only while its installation is present, so a store that is not installed is never offered. The page is read-only over every store it opens: it copies what it adopts into Alpha's own store and never moves, rewrites, or deletes anything there.
+The dropdown names the Agent session stores installed on the machine the Host runs on, discovered under the user's home directory. Alpha's own entry reads the deployment-configured Harness sessions root, which defaults to the official DeepSeek Harness home's `sessions` directory, so a configured root outside that default stays the one this import opens. The foreign entries cover Codex's `~/.codex`, Claude Code's `~/.claude/projects`, Gemini CLI's `~/.gemini/tmp` (or `GEMINI_CLI_HOME/tmp`), OpenCode's `XDG_DATA_HOME/opencode` or `~/.local/share/opencode`, and ZCode's `~/.zcode`. Each appears only while its installation is present, so a store that is not installed is never offered. The page is read-only over every store it opens: it copies what it adopts into Alpha's own store and never moves, rewrites, or deletes anything there.
 
 ### Choosing the source session
 
-The second dropdown lists the Sessions found under the selected Agent. The Import button stays disabled until exactly one Session is selected. Sessions from a shared store remain distinct through their native identities, so two rows in the same SQLite database cannot be confused.
+The second dropdown lists the Sessions found under the selected Agent. Each option shows the locally recorded title or summary, falling back to the first human prompt and then the native identity or filename. Title reading is bounded and uses no model. The Import button stays disabled until exactly one Session is selected. Sessions from a shared store remain distinct through their native identities even when their titles match, so two rows in the same SQLite database cannot be confused.
 
 ### Reading the results
 

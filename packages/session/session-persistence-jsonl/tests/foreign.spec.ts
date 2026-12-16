@@ -8,12 +8,13 @@
 import { SESSION_FORMAT_VERSION, SessionId } from '@mutantcat/dsh-session'
 import type { SessionFormatJsonObject } from '@mutantcat/dsh-session-format'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { generationLogPath, type JsonlCompression } from '../src/format.ts'
 import {
   listForeignSessionGenerations,
+  readForeignSessionDisplayMetadata,
   readForeignSessionContent,
   readForeignSessionHeader,
 } from '../src/foreign.ts'
@@ -260,5 +261,61 @@ describe('readForeignSessionContent', () => {
 
     const parentContent = await readForeignSessionContent(headers.find(item => item.header.id === SessionId('parent'))!, headers)
     expect(parentContent.events.map(event => event.type)).toContain('subagent/catalog')
+  })
+})
+
+describe('readForeignSessionDisplayMetadata', () => {
+  it('reads a title or first prompt from plain and compressed generations', async () => {
+    await fixture()
+    const prompt = await write('prompt', 3, 'none', releasedTurn)
+    const titlePath = generationLogPath(root, CWD, SessionId('titled'), 3, 'zstd')
+    await mkdir(dirname(titlePath), { recursive: true })
+    const header = JSON.stringify({
+      type: 'session', version: 3, id: 'titled', createdAt: 1000, cwd: CWD,
+      isSeeded: false, delegationDepth: 0,
+    }) + '\n'
+    const title = JSON.stringify({ type: 'session/title', seq: 0, time: 1001, data: { title: 'Stored title' } }) + '\n'
+    await writeFile(titlePath, Buffer.concat([await compressZstdFrame(header), await compressZstdFrame(title)]))
+
+    await expect(readForeignSessionDisplayMetadata(prompt)).resolves.toEqual({ title: 'Inspect the imported history.' })
+    await expect(readForeignSessionDisplayMetadata(titlePath)).resolves.toEqual({ title: 'Stored title' })
+  })
+
+  it('retains complete-frame metadata when the final compressed frame is torn', async () => {
+    await fixture()
+    const titlePath = generationLogPath(root, CWD, SessionId('torn-title'), 3, 'zstd')
+    await mkdir(dirname(titlePath), { recursive: true })
+    const header = await compressZstdFrame(JSON.stringify({
+      type: 'session', version: 3, id: 'torn-title', createdAt: 1000, cwd: CWD,
+      isSeeded: false, delegationDepth: 0,
+    }) + '\n')
+    const title = await compressZstdFrame(JSON.stringify({
+      type: 'session/title', seq: 0, time: 1001, data: { title: 'Surviving title' },
+    }) + '\n')
+    const torn = await compressZstdFrame(JSON.stringify({ type: 'unrelated' }) + '\n')
+    await writeFile(titlePath, Buffer.concat([header, title, torn.subarray(0, torn.length - 2)]))
+
+    await expect(readForeignSessionDisplayMetadata(titlePath)).resolves.toEqual({ title: 'Surviving title' })
+  })
+
+  it('normalizes stored title text', async () => {
+    await fixture()
+    const path = await write('unsafe-title', 3, 'none', releasedTurn)
+    await appendFile(path, JSON.stringify({
+      type: 'session/title', seq: 1, time: 1001,
+      data: { title: `\u001b[31m${'x'.repeat(300)}\u001b[0m` },
+    }) + '\n')
+
+    await expect(readForeignSessionDisplayMetadata(path)).resolves.toEqual({ title: 'x'.repeat(60) })
+  })
+
+  it('falls back to the first prompt when a stored title normalizes to empty', async () => {
+    await fixture()
+    const path = await write('empty-title', 3, 'none', releasedTurn)
+    await appendFile(path, JSON.stringify({
+      type: 'session/title', seq: 1, time: 1001, data: { title: '\u001b[31m\u0000' },
+    }) + '\n')
+
+    await expect(readForeignSessionDisplayMetadata(path)).resolves.toEqual({ title: 'Inspect the imported history.' })
   })
 })

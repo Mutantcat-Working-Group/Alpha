@@ -464,6 +464,8 @@ declare class Session {
   readonly header: SessionHeader;
   /** Number of leading events inherited from this Session's fork parent. */
   readonly inheritedEventCount: SessionLogOffset;
+  /** Whether accepted events are detached or deeply frozen and safe to share. */
+  readonly eventState: SessionSeedEventState;
   /** The session identity, derived from its durable header's single copy. */
   get id(): SessionId;
   /**
@@ -521,6 +523,27 @@ declare class Session {
    * @throws when a seed event requires a missing message interpreter or fails validation.
    */
   static fromRestore(
+    id: SessionId,
+    seed: readonly SessionEvent[],
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+    eventState: SessionSeedEventState,
+    projections?: readonly SessionMessageProjection[],
+    ): Session;
+  /**
+   * Create a fresh fork child by adopting independently owned or deeply frozen
+   * prefix events. The child appends its own inherited marker and later events
+   * without mutating or copying the shared prefix.
+   * @param id - fresh child session identity.
+   * @param seed - exact parent prefix, contiguous from seq 0.
+   * @param header - independently owned child storage metadata.
+   * @param inheritedEventCount - number of inherited prefix events.
+   * @param eventState - aliasing state of the prefix events.
+   * @param projections - pure interpreters for plugin-owned message changes.
+   * @returns the unpublished fork child.
+   * @throws when the prefix or child metadata fails Session validation.
+   */
+  static adoptForkSeed(
     id: SessionId,
     seed: readonly SessionEvent[],
     header: SessionHeader,

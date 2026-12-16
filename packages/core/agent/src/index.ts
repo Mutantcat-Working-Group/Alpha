@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { isPromise } from 'node:util/types'
 import { scopeTarget } from '@mutantcat/dsh-scope'
 import type { Scoped } from '@mutantcat/dsh-scope'
-import type { SessionEvent, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
+import type { SessionEvent, SessionId, SessionLogOffset, SessionSeedEventState } from '@mutantcat/dsh-session'
 import type { Agent } from './types.ts'
 import type {
   AgentOptions,
@@ -98,6 +98,12 @@ export interface CreateAgentOptions {
    * The factory validates and snapshots the seed before publication.
    */
   readonly seed?: readonly SessionEvent[]
+  /**
+   * Ownership of a fresh fork seed at the factory boundary. `shared-frozen`
+   * reuses immutable events already validated by a Session or persistence
+   * reader. Ordinary creation and resume omit this option.
+   */
+  readonly forkSeedEventState?: SessionSeedEventState
   /** Per-agent options (model, …). */
   readonly agentOptions?: AgentOptions
   /** Optional creation-only cancellation signal; detached before the returned handle becomes visible. */

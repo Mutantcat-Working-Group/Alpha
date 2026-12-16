@@ -41,6 +41,7 @@ export class SubagentInbox {
   /**
    * Submit through the Agent only while its Activation remains resident.
    * @param message - the accepted input to submit.
+   * @param message - the accepted input to submit.
    * @param delivery - whether to queue a distinct turn or steer the nearest step.
    */
   deliver(message: UserMessage, delivery: SubagentDelivery): void {
@@ -51,6 +52,7 @@ export class SubagentInbox {
       )
     }
     if (delivery === 'steer') this.agent.steer(message)
+    else if (this.agent.status === 'idle') this.agent.send(message, 'next-turn', true)
     else this.agent.followup(message)
   }
 

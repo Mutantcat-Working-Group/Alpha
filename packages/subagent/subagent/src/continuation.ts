@@ -56,6 +56,8 @@ import type {
 type ChildDeliveryOptions =
   | {
     readonly delivery: 'steer'
+    /** Model-authored wake-ups queue when the target has no running work. */
+    readonly idleDelivery?: 'queue'
     /**
      * A provided host source is preserved on the user message; omission attributes
      * an adjacent-Agent message to the parent.
@@ -63,7 +65,11 @@ type ChildDeliveryOptions =
     readonly source?: MessageSource
     readonly signal: AbortSignal
   }
-  | { readonly delivery: 'queue'; readonly source: MessageSource; readonly signal: AbortSignal }
+  | {
+    readonly delivery: 'queue'
+    readonly source: MessageSource
+    readonly signal: AbortSignal
+  }
 
 /** Package-private hooks supplied by the owning service. */
 interface ContinuationHost {
@@ -230,6 +236,7 @@ export class SubagentContinuationManager {
     return this.deliverToChild(sender, targetId, content, {
       signal: options.signal,
       delivery: 'steer',
+      idleDelivery: 'queue',
     })
   }
 
@@ -312,7 +319,12 @@ export class SubagentContinuationManager {
             return undefined
           }
         }
-        const messageId = this.submitAdmitted(activation, content, options, parent)
+        const delivery = options.delivery === 'steer'
+          && options.idleDelivery === 'queue'
+          && activation.handle.agent.status === 'idle'
+          ? 'queue'
+          : options.delivery
+        const messageId = this.submitAdmitted(activation, content, options, parent, delivery)
         activation.announced = true
         return messageId
       })
@@ -492,6 +504,7 @@ export class SubagentContinuationManager {
     content: ContentBlock[],
     options: ChildDeliveryOptions,
     parent: Agent,
+    delivery?: ChildDeliveryOptions['delivery'],
   ): MessageId {
     const message = options.source === undefined
       ? createAgentMessage(parent, content)
@@ -499,7 +512,7 @@ export class SubagentContinuationManager {
     return this.activations.submitAdmitted(
       activation,
       message,
-      options.delivery,
+      delivery ?? options.delivery,
       parent,
       options.signal,
     )

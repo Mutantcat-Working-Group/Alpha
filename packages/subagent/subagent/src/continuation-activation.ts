@@ -10,6 +10,7 @@
  */
 
 import type { Context } from '@mutantcat/cordis'
+import { AgentDisposedError } from '@mutantcat/dsh-agent'
 import type {
   Agent,
   AgentHandle,
@@ -880,6 +881,7 @@ export class ContinuableActivationRegistry {
       }
       this.sendWaking(parent, message, parent.status === 'idle' ? 'queue' : 'steer')
     } catch (error: unknown) {
+      if (error instanceof AgentDisposedError) return
       this.ctx.logger.warn(
         `subagent "${activation.childId}" settlement notice was not delivered to its parent: `
         + errorChain(error),

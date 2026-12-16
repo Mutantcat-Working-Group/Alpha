@@ -2,7 +2,7 @@
 
 import type { Context } from '@mutantcat/cordis'
 import { SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
-import type { Session, SessionEvent, SessionHeader, SessionId , SessionLogOffset as SessionLogOffsetType , SessionSeqCursor } from '@mutantcat/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId, SessionLogOffset as SessionLogOffsetType, SessionSeedEventState, SessionSeqCursor } from '@mutantcat/dsh-session'
 import type SessionPersistence from '@mutantcat/dsh-session-persistence'
 import type {
   SessionPersistenceRevision,
@@ -27,6 +27,8 @@ export interface SessionObservation extends Disposable {
    * header, cursor, or projections never copies the log.
    */
   readonly events: readonly SessionEvent[]
+  /** Whether event values are detached or deeply frozen and safe to share. */
+  readonly eventState: SessionSeedEventState
   /** Last observed event seq, or -1 for an empty log. */
   readonly cursor: SessionSeqCursor
   /** Durable source revision for a cold prepared observation. */
@@ -62,6 +64,8 @@ interface PreparedEntry {
   readonly session: Session
   /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
   readonly events: readonly SessionEvent[]
+  /** Aliasing state transferred from the stored log reader. */
+  readonly eventState: SessionSeedEventState
   /** Active observation leases; a pinned entry (`refs > 0`) is never evicted. */
   refs: number
 }
@@ -141,6 +145,7 @@ export class SessionObservationReader {
           persistence,
           revision: snapshot.revision,
           session,
+          eventState: loaded.eventState,
           events: Object.freeze(seed),
           refs: 0,
         }
@@ -249,6 +254,7 @@ export class SessionObservationReader {
       let disposed = false
       return {
         source: 'prepared',
+        eventState: entry.eventState,
         header: entry.session.header,
         inheritedEventCount: entry.session.inheritedEventCount,
         events: entry.events,
@@ -286,6 +292,7 @@ export class SessionObservationReader {
       let disposed = false
       return {
         source: 'live',
+        eventState: session.eventState,
         header: session.header,
         inheritedEventCount: session.inheritedEventCount,
         get events() {

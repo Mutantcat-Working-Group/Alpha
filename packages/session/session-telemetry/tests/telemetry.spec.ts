@@ -517,7 +517,7 @@ describe('SessionTelemetryCoordinator adoption', () => {
     // telemetry therefore receives a current-format object with the complete
     // migrated canonical seed.
     const resumed = ctx.sessions.prepare(SessionId('resumed'), {
-      seed: structuredClone(donor.snapshotEvents()) as SessionEvent[],
+      seed: structuredClone(donor.snapshotEvents()),
       meta: {
         version: SESSION_FORMAT_VERSION,
         id: SessionId('resumed'),

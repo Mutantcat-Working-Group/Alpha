@@ -29,11 +29,11 @@ kind: "package-reference"
 
 ### 选择来源 Agent
 
-下拉框列出宿主机所运行的机器上已安装的 Agent 会话存储，检测范围是用户主目录。Alpha 自己的条目读取部署配置的 Harness sessions 根目录，默认为官方 DeepSeek Harness 主目录下的 `sessions` 目录，因此配置成该默认布局之外的根目录时，导入打开的仍是它。外来条目覆盖这些 Agent 写入的布局——Codex 的 `~/.codex` 目录、Claude Code 的 `~/.claude/projects`、ZCode 的 `~/.zcode` 目录——且只有在其安装存在时才会出现，未安装的存储绝不会被提供。页面对它打开的每个存储都只读：它把采纳的会话复制进 Alpha 自己的存储，绝不移动、改写或删除那里的任何内容。
+下拉框列出宿主机所运行的机器上已安装的 Agent 会话存储，检测范围是用户主目录。Alpha 自己的条目读取部署配置的 Harness sessions 根目录，默认为官方 DeepSeek Harness 主目录下的 `sessions` 目录，因此配置成该默认布局之外的根目录时，导入打开的仍是它。外来条目覆盖 Codex 的 `~/.codex`、Claude Code 的 `~/.claude/projects`、Gemini CLI 的 `~/.gemini/tmp`（或 `GEMINI_CLI_HOME/tmp`）、OpenCode 的 `XDG_DATA_HOME/opencode` 或 `~/.local/share/opencode`，以及 ZCode 的 `~/.zcode`。每个条目只有在其安装存在时才会出现，未安装的存储绝不会被提供。页面对它打开的每个存储都只读：它把采纳的会话复制进 Alpha 自己的存储，绝不移动、改写或删除那里的任何内容。
 
 ### 选择来源会话
 
-第二个下拉框列出所选 Agent 下的 Session。只有准确选中一个 Session 后，导入按钮才会启用。共享存储中的不同 Session 通过各自的原生标识区分，因此同一个 SQLite 数据库中的两行不会被混淆。
+第二个下拉框列出所选 Agent 下的 Session。每个选项显示本地记录的标题或摘要，回退到第一条用户提示，再回退到原生标识或文件名。标题读取有字节上限且不使用模型。只有准确选中一个 Session 后，导入按钮才会启用。共享存储中的不同 Session 通过各自的原生标识区分，即使标题相同也不会混淆，因此同一个 SQLite 数据库中的两行不会被混淆。
 
 ### 阅读结果
 

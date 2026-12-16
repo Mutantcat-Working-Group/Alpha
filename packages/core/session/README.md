@@ -69,6 +69,8 @@ Session log positions use two numeric types. `SessionSeq` identifies an existing
 
 The logical `SessionHeader.isSeeded` field reports whether fork history exists without exposing a positional integer. `Session.inheritedEventCount` retains the exact checked `SessionLogOffset`; `ownEvents()` returns events at and after that cut, and `isOwnSeq(seq)` accepts only an existing child-owned position. A low-level seeded constructor must supply an explicit `seed` and `inheritedEventCount` because the constructor seed can contain child-owned setup events after the inherited prefix.
 
+`SessionStore.prepare` accepts `seedKind: 'fork'` with `eventState` for a new child whose prefix is detached or deeply frozen. It validates the full log while adopting the prefix without another copy or freeze pass, then appends the child's inherited marker. Omitting `seedKind` restores an existing log instead.
+
 ### Flush durable state
 
 `ctx.sessions.flush(session)` dispatches the awaited durability checkpoint: every persistence listener flushes and the call settles after all of them. A producer that needs an immediate durability barrier awaits it instead of assuming the write-behind drained.

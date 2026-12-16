@@ -115,10 +115,11 @@ export async function compressZstdFrame(input: Buffer | string): Promise<Buffer>
 /**
  * Decompress one complete frame and validate its checksum.
  * @param input - one structurally complete Zstandard frame.
+ * @param maxOutputLength - optional plaintext byte limit for metadata reads.
  * @returns the frame plaintext.
  */
-export async function decompressZstdFrame(input: Buffer): Promise<Buffer> {
-  return zstdDecompressAsync(input)
+export async function decompressZstdFrame(input: Buffer, maxOutputLength?: number): Promise<Buffer> {
+  return zstdDecompressAsync(input, maxOutputLength === undefined ? {} : { maxOutputLength })
 }
 
 /** Common lifecycle for interchangeable synchronous multi-frame decoders. */

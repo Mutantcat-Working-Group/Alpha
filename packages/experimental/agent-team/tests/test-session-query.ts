@@ -15,6 +15,7 @@ function cut(
     source,
     header,
     inheritedEventCount: SessionLogOffset(0),
+    eventState: 'detached',
     events,
     cursor: events.at(-1)?.seq ?? -1,
     retain: lease,

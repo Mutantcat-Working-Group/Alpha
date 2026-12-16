@@ -392,12 +392,17 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     // Parked, not resumed: the steering waits for another waking send.
     expect(adapter.requests).toHaveLength(1)
     expect(child.inbox.nextStep).toHaveLength(1)
+    expect(child.status).toBe('idle')
+    const send = vi.spyOn(child, 'send')
+    const steer = vi.spyOn(child, 'steer')
 
     const waking = await callTool(ctx, 'send_message', {
       agent_id: started.childId,
       message: 'wake up',
     }, parent)
     expect(waking.isError).toBe(false)
+    expect(send).toHaveBeenCalledOnce()
+    expect(steer).not.toHaveBeenCalled()
     await waitNoActivation(ctx, started.childId)
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
     const prompts = loaded.events.flatMap(event => event.type === 'user/message' && event.data.source.kind !== 'runtime-context'

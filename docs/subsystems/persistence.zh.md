@@ -227,7 +227,7 @@ interface CreateSessionOptions {
 
 ## 准备与恢复所有权
 
-`SessionStore.prepare()` 接收普通创建选项，或通过 `RestoredSessionOptions` 接收可直接接管的 seed。它的 `eventState` 表明 event value 是独占对象，还是只有深度冻结后的共享对象；生产者负责建立该状态，slice 不会根据结果长度推断其他状态。恢复流程会校验并直接接管这些值，不再复制或冻结。`SessionPreparation` 随后持有该精确的未发布 Session，直至发布或回滚；dispose 是同步且幂等的。agent-loop 的 resume 通过该会话的写句柄读取这份结果，并在准备之前追加独占的 `interruptedTurnClosers`。
+`SessionStore.prepare()` 接收普通创建选项、通过 `RestoredSessionOptions` 接收可直接接管的存储日志，或通过 `ForkSessionOptions` 接收新的 fork 前缀。它的 `eventState` 表明 event value 是独占对象，还是只有深度冻结后的共享对象；生产者负责建立该状态，slice 不会根据结果长度推断其他状态。恢复与创建 fork 都会校验并直接接管这些值，不再复制或冻结。`SessionPreparation` 随后持有该精确的未发布 Session，直至发布或回滚；dispose 是同步且幂等的。agent-loop 的 resume 通过该会话的写句柄读取这份结果，并在准备之前追加独占的 `interruptedTurnClosers`。
 
 ```ts type-equiv
 /**
@@ -244,13 +244,29 @@ type SessionSeedEventState = 'detached' | 'shared-frozen'
  */
 interface RestoredSessionOptions {
   /** Events that are independently owned or already deeply frozen. */
-  readonly seed: SessionEvent[]
+  readonly seed: readonly SessionEvent[]
   /** Independently owned storage metadata to validate and freeze in place. */
   readonly meta: SessionHeader
   /** Exact number of fork-inherited leading events decoded from storage. */
   readonly inheritedEventCount: SessionLogOffset
   /** Aliasing state carried from the operation that produced the seed. */
   readonly eventState: SessionSeedEventState
+  /** Marks an existing stored log rather than a fresh fork child. */
+  readonly seedKind?: 'restore'
+}
+```
+
+```ts type-equiv
+/** Fresh fork history whose immutable prefix can be adopted without copying. */
+interface ForkSessionOptions extends CreateSessionOptions {
+  /** Exact parent prefix inherited by the new child. */
+  readonly seed: readonly SessionEvent[]
+  /** Number of leading events inherited from the parent. */
+  readonly inheritedEventCount: SessionLogOffset
+  /** Aliasing state carried from the Session or persistence reader that produced the prefix. */
+  readonly eventState: SessionSeedEventState
+  /** Distinguishes a new fork child from restoration of an existing stored log. */
+  readonly seedKind: 'fork'
 }
 ```
 
@@ -259,6 +275,7 @@ interface RestoredSessionOptions {
 type PrepareSessionOptions =
   | (CreateSessionOptions & { readonly eventState?: undefined })
   | RestoredSessionOptions
+  | ForkSessionOptions
 ```
 
 ```ts type-equiv
