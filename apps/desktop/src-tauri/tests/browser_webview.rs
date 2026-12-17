@@ -44,7 +44,10 @@ mod macos {
     ) -> (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>) {
         super::browser_webview::placement(
             super::browser_webview::viewport_origin(app),
-            2.0,
+            app.get_window("main")
+                .expect("main window")
+                .scale_factor()
+                .expect("window scale factor"),
             rect["x"].as_f64().unwrap(),
             rect["y"].as_f64().unwrap(),
             rect["width"].as_f64().unwrap(),
@@ -77,26 +80,12 @@ mod macos {
             .with_webview(move |native| {
                 let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
                 let frame = view.frame();
-                let scale = view
-                    .window()
-                    .map(|window| window.backingScaleFactor())
-                    .unwrap_or(1.0);
-                let window_rect = view.convertRect_toView(frame, None);
-                let content_height = view
-                    .window()
-                    .and_then(|window| window.contentView())
-                    .map(|content| content.bounds().size.height)
-                    .unwrap_or(0.0);
-                let _ = send.send((
-                    (content_height - window_rect.origin.y - window_rect.size.height) * scale,
-                    frame.size.width * scale,
-                    frame.size.height * scale,
-                ));
+                let _ = send.send((frame.origin.y, frame.size.width, frame.size.height));
             })
             .unwrap();
-        let (actual_bottom, width, height) = receive.recv_timeout(WAIT).unwrap();
+        let (bottom_offset, width, height) = receive.recv_timeout(WAIT).unwrap();
         let observed = json!({
-            "bottomAligned": (actual_bottom - bottom).abs() <= 1.0,
+            "bottomAligned": (bottom_offset - bottom).abs() <= 1.0,
             "widthMatches": (width - rect["width"].as_f64().unwrap()).abs() <= 1.0,
             "heightMatches": (height - rect["height"].as_f64().unwrap()).abs() <= 1.0,
         });
@@ -104,7 +93,7 @@ mod macos {
             || observed["widthMatches"] != true
             || observed["heightMatches"] != true
         {
-            eprintln!("native bottom={actual_bottom}, expected={bottom}, size={width}x{height}, carrier={rect}");
+            eprintln!("native bottom={bottom_offset}, expected={bottom}, size={width}x{height}, carrier={rect}");
         }
         observed
     }
