@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-hmr",
   "description": "Coordinated module and profile configuration hot reload",
-  "version": "1.0.20261226",
+  "version": "1.0.20261227",
   "publishConfig": {
     "access": "public"
   },
