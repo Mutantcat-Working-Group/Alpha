@@ -258,6 +258,16 @@ export class ReactLoopInbox implements InboxContract {
     return this.mutate(target, start, deleteCount, inserted, true)
   }
 
+  /**
+   * Park tool-result context after its owning Agent has completed disposal.
+   * Public mutations remain closed; this loop-only path preserves late accepted
+   * facts for a future resumed Agent without making the disposed inbox pending.
+   */
+  acceptResultContext(context: UserMessage): void {
+    if (this.clearing || (this.isDisposed() && !this.clearCompleted)) return
+    this.mutate('next-step', this.nextStep.length, 0, [context], true)
+  }
+
   /** Locate one pending identity across both owned lists. */
   private locate(messageId: MessageId): { target: InboxTarget; index: number } | undefined {
     const state = this.current()

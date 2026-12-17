@@ -814,7 +814,10 @@ export class ReactLoopAgent implements Agent {
         if (toolCalls.length === 0) return { kind: 'completed' }
         const { concluded } = await executeToolCalls(
           this.loopCtx, turn, step, toolCalls, signal,
-          context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
+          (context) => {
+            if (this.disposed) this.inbox.acceptResultContext(context)
+            else this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
+          },
         )
         return concluded ? { kind: 'completed' } : null
       } catch (error: unknown) {

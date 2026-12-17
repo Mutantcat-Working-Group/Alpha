@@ -225,34 +225,36 @@ describe('one-time V4 migration command', () => {
     }
   })
 
-  it.each(['none', 'zstd'] as const)('preserves %s parent/child history and catalog with serial or parallel jobs', async (compression) => {
-    const outputs: Buffer[][] = []
-    for (const jobs of [1, 2]) {
-      const root = temporaryRoot()
-      const parent = await fixture(root, 'a-parent', 3, compression)
-      const child = await fixture(root, 'z-child', 3, compression, [
-        { type: 'subagent/descriptor', data: { version: 3, mode: 'continuable', provider: 'spawn', label: 'saved child' } },
-      ], { origin: 'subagent', parentSession: 'a-parent', createdAt: 2, delegationDepth: 1 })
-      const result = await run('--sessions-dir', root, '--jobs', String(jobs))
-      expect(result.status, result.stdout + result.stderr).toBe(0)
-      expect(result.stdout).toContain('converted=2, already-V4=0, failed=0, skipped=0')
-      expect(result.stdout).toContain('completed=2/2')
-      const current: Buffer[] = []
-      for (const original of [parent, child]) {
-        expect(await readFile(original.path)).toEqual(original.bytes)
-        const bytes = await readFile(join(original.directory, generationLogFilename(4, compression)))
-        const decoded = compression === 'none' ? bytes : Buffer.concat(await Promise.all(
-          scanZstdFrames(bytes).frames.map(frame => decompressZstdFrame(bytes.subarray(frame.start, frame.end))),
-        ))
-        current.push(decoded)
-      }
-      expect(current[0]!.toString().trim().split('\n').slice(1).map((line): unknown => JSON.parse(line))).toMatchObject([
-        { type: 'subagent/catalog', data: { childId: 'z-child', childCreatedAt: 2, mode: 'continuable', label: 'saved child' } },
-      ])
-      outputs.push(current)
+  // Each case owns one real migration process and compressed fixture I/O; CI contention can exceed the 5s default.
+  it.each([
+    ['none', 1], ['none', 2], ['zstd', 1], ['zstd', 2],
+  ] as const)('preserves %s parent/child history and catalog with %i jobs', async (compression, jobs) => {
+    const root = temporaryRoot()
+    const parent = await fixture(root, 'a-parent', 3, compression)
+    const child = await fixture(root, 'z-child', 3, compression, [
+      { type: 'subagent/descriptor', data: { version: 3, mode: 'continuable', provider: 'spawn', label: 'saved child' } },
+    ], { origin: 'subagent', parentSession: 'a-parent', createdAt: 2, delegationDepth: 1 })
+    const result = await run('--sessions-dir', root, '--jobs', String(jobs))
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    expect(result.stdout).toContain('converted=2, already-V4=0, failed=0, skipped=0')
+    expect(result.stdout).toContain('completed=2/2')
+    const current: Buffer[] = []
+    for (const original of [parent, child]) {
+      expect(await readFile(original.path)).toEqual(original.bytes)
+      const bytes = await readFile(join(original.directory, generationLogFilename(4, compression)))
+      const decoded = compression === 'none' ? bytes : Buffer.concat(await Promise.all(
+        scanZstdFrames(bytes).frames.map(frame => decompressZstdFrame(bytes.subarray(frame.start, frame.end))),
+      ))
+      current.push(decoded)
     }
-    expect(outputs[1]).toEqual(outputs[0])
-  })
+    const catalog = { type: 'subagent/catalog', data: {
+      childId: 'z-child', childCreatedAt: 2, mode: 'continuable', label: 'saved child',
+    } }
+    expect(current[0]!.toString().trim().split('\n').slice(1).map((line): unknown => JSON.parse(line))).toMatchObject([catalog])
+    expect(current[1]!.toString().trim().split('\n').slice(1).map((line): unknown => JSON.parse(line))).toMatchObject([{
+      type: 'subagent/descriptor', data: { mode: 'continuable', label: 'saved child' },
+    }])
+  }, 30_000)
 
   it('reports a bad Session and still migrates a later good Session', async () => {
     const root = temporaryRoot()

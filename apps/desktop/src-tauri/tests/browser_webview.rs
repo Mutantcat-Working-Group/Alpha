@@ -54,22 +54,59 @@ mod macos {
     }
 
     fn observe(child: &Webview, rect: &Value, bottom: f64) -> Value {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let observed = observe_once(child, rect, bottom);
+            if observed["bottomAligned"] == true
+                && observed["widthMatches"] == true
+                && observed["heightMatches"] == true
+            {
+                return observed;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return observed;
+            }
+            std::thread::sleep(Duration::from_millis(25).min(remaining));
+        }
+    }
+
+    fn observe_once(child: &Webview, rect: &Value, bottom: f64) -> Value {
         let (send, receive) = mpsc::channel();
         child
             .with_webview(move |native| {
-                // Tauri runs this callback on AppKit's main thread while the view is live.
                 let view = unsafe { &*(native.inner() as *const objc2_app_kit::NSView) };
                 let frame = view.frame();
-                let _ = send.send((frame.origin.y, frame.size.width, frame.size.height));
+                let scale = view
+                    .window()
+                    .map(|window| window.backingScaleFactor())
+                    .unwrap_or(1.0);
+                let window_rect = view.convertRect_toView(frame, None).unwrap_or(frame);
+                let content_height = view
+                    .window()
+                    .and_then(|window| window.contentView())
+                    .map(|content| content.bounds().size.height)
+                    .unwrap_or(0.0);
+                let _ = send.send((
+                    (content_height - window_rect.origin.y - window_rect.size.height) * scale,
+                    frame.size.width * scale,
+                    frame.size.height * scale,
+                ));
             })
             .unwrap();
         let (actual_bottom, width, height) = receive.recv_timeout(WAIT).unwrap();
-        eprintln!("native bottom={actual_bottom}, expected={bottom}, size={width}x{height}, carrier={rect}");
-        json!({
+        let observed = json!({
             "bottomAligned": (actual_bottom - bottom).abs() <= 1.0,
             "widthMatches": (width - rect["width"].as_f64().unwrap()).abs() <= 1.0,
             "heightMatches": (height - rect["height"].as_f64().unwrap()).abs() <= 1.0,
-        })
+        });
+        if observed["bottomAligned"] != true
+            || observed["widthMatches"] != true
+            || observed["heightMatches"] != true
+        {
+            eprintln!("native bottom={actual_bottom}, expected={bottom}, size={width}x{height}, carrier={rect}");
+        }
+        observed
     }
 
     pub fn run() {

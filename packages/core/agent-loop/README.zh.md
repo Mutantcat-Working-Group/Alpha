@@ -68,7 +68,7 @@ const handle = await ctx.agents.create({
 })
 ```
 
-每次 inbox 变更都会提交一条规范化的 `agent/inbox/spliced` 事件。投影注册表会同步折叠该事件，因此 `Session.append()` 返回时，实时投影已经反映该 splice。插入、编辑、移除、重排、领取与取消都通过同一组标准 splice 坐标回放。重排把一条待处理消息在它自己所属列表内向前移动一位，因此它提交为一条 splice，把该消息与其前一条交换；已经在列表首位的消息保持原位，且不提交任何事件。重排从不在两个列表之间移动消息，因为 `next-step` 是步骤边界输入，`next-turn` 是轮次输入。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除，并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message }`。`MessageId` 在两个待处理列表之间保持唯一。需要被移除消息的消费方应使用 claimed 或 discarded 通知，而不依赖 splice 前的 `session/event` 投影视图。
+每次 inbox 变更都会提交一条规范化的 `agent/inbox/spliced` 事件。投影注册表会同步折叠该事件，因此 `Session.append()` 返回时，实时投影已经反映该 splice。插入、编辑、移除、重排、领取与取消都通过同一组标准 splice 坐标回放。重排把一条待处理消息在它自己所属列表内向前移动一位，因此它提交为一条 splice，把该消息与其前一条交换；已经在列表首位的消息保持原位，且不提交任何事件。重排从不在两个列表之间移动消息，因为 `next-step` 是步骤边界输入，`next-turn` 是轮次输入。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除，并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message }`。`MessageId` 在两个待处理列表之间保持唯一。需要被移除消息的消费方应使用 claimed 或 discarded 通知，而不依赖 splice 前的 `session/event` 投影视图。销毁会清除待处理输入并关闭公开变更入口。销毁后才接纳的工具结果上下文仍会提交到 `next-step`，供之后恢复的 Agent 使用，但已销毁的 inbox 不会报告待处理工作，也不会唤醒其驱动器。
 
 ### 一个步骤做什么
 

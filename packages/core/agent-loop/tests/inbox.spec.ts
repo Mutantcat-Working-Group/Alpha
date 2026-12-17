@@ -44,7 +44,7 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
   }
 }
 
-async function inboxAgent(rawId: string): Promise<{
+async function inboxAgent(rawId: string, isDisposed: () => boolean = () => false): Promise<{
   ctx: Context
   session: Session
   agent: Agent
@@ -57,7 +57,7 @@ async function inboxAgent(rawId: string): Promise<{
   ctx.sessionProjections.register(inboxProjectionDefinition)
   const session = ctx.sessions.create(SessionId(rawId))
   const agent = stubAgent(rawId, { ctx, session })
-  const inbox = new ReactLoopInbox(ctx.sessionProjections, session, agentEvents(ctx, agent))
+  const inbox = new ReactLoopInbox(ctx.sessionProjections, session, agentEvents(ctx, agent), isDisposed)
   Object.assign(agent, { inbox })
   return { ctx, session, agent, inbox }
 }
@@ -543,5 +543,59 @@ describe('ReactLoopInbox', () => {
     expect(append).toHaveBeenCalledTimes(2)
     expect(inbox.nextTurn).toEqual([])
     expect(inbox.nextStep).toEqual([])
+  })
+
+  it('parks late accepted result context after disposal without reopening the inbox', async () => {
+    const { ctx, session, agent, inbox } = await inboxAgent('disposed-inbox-late-result')
+    const context = createUserMessage({
+      content: [{ type: 'text', text: 'late tool context' }],
+      source: { kind: 'test' },
+    })
+    const before = session.snapshotEvents()
+    inbox.acceptResultContext(context)
+    expect(session.snapshotEvents().slice(before.length)).toHaveLength(1)
+
+    inbox.dispose()
+    inbox.acceptResultContext(context)
+    expect(inbox.hasPending).toBe(false)
+    expect(inbox.nextStep).toEqual([context])
+    inbox.append('next-turn', context)
+    expect(inbox.nextTurn).toEqual([])
+
+    const replayed = new ReactLoopInbox(ctx.sessionProjections, session, agentEvents(ctx, agent))
+    expect(replayed.hasPending).toBe(true)
+    expect(replayed.nextStep).toEqual([context])
+    expect(replayed.nextTurn).toEqual([])
+  })
+
+  it('does not park late result context before disposal clearing completes', async () => {
+    let disposed = false
+    const { ctx, session, agent, inbox } = await inboxAgent('disposed-inbox-late-result-clearing', () => disposed)
+    const context = createUserMessage({
+      content: [{ type: 'text', text: 'late tool context' }],
+      source: { kind: 'test' },
+    })
+    inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'pending turn input' }],
+      source: { kind: 'user' },
+    }))
+    const append = vi.spyOn(session, 'append').mockImplementationOnce(() => { throw new Error('disposal clear failed') })
+    onTestFinished(() => { append.mockRestore() })
+    expect(() => { inbox.dispose() }).toThrow('disposal clear failed')
+    disposed = true
+    const events = session.snapshotEvents()
+    inbox.acceptResultContext(context)
+    expect(session.snapshotEvents()).toEqual(events)
+    inbox.dispose()
+    inbox.acceptResultContext(context)
+    expect(inbox.hasPending).toBe(false)
+    expect(inbox.nextStep).toEqual([context])
+    inbox.append('next-turn', context)
+    expect(inbox.nextTurn).toEqual([])
+
+    const replayed = new ReactLoopInbox(ctx.sessionProjections, session, agentEvents(ctx, agent))
+    expect(replayed.hasPending).toBe(true)
+    expect(replayed.nextStep).toEqual([context])
+    expect(replayed.nextTurn).toEqual([])
   })
 })
