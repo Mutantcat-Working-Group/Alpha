@@ -285,6 +285,16 @@ type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 `SessionEventType = keyof SessionEventMap`. Because `SessionEventMap` is merge-extensible, switches over `SessionEvent` must NOT use `assertNever` — a plugin-added variant is a valid unknown value; handle the known cases and fall through `default`.
 
+### `IgnorableSessionEventType` — log-only events safe for older readers to skip
+
+```ts type-equiv
+/**
+ * Log-only events a writer may mark safe for older readers to skip.
+ * Surface events carry reconstruction semantics and cannot use the marker.
+ */
+type IgnorableSessionEventType = Exclude<SessionEventType, SurfaceEventType>
+```
+
 Every surface event requires `surfaceOp`; known log-only events forbid both surface metadata fields. Native unknown or obsolete ignorable envelopes remain opaque. `assistant/message` embeds its provider stream and forbids `sourceEventSeqs`. System, user, and tool surface events may cite a complete non-empty set of unique earlier events when source attribution or replacement coverage requires it. A `tool/result` may carry `data.error` only when its message has `isError: true`; failure identity remains optional for failed results.
 
 ## Surface types
@@ -629,6 +639,20 @@ declare class Session {
     type: T,
     data: SessionEventMap[T],
     ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
+    ): SessionEvent<T>;
+  /**
+   * Append one log-only event that older readers may safely skip.
+   *
+   * Use this only for informational state whose loss reconstructs an older but
+   * valid Session. Surface events are excluded because dropping one changes
+   * model history.
+   * @param type - a log-only event type.
+   * @param data - the event payload.
+   * @returns the logged event carrying `ignorable: true`.
+   */
+  appendIgnorable<T extends IgnorableSessionEventType>(
+    type: T,
+    data: SessionEventMap[T],
     ): SessionEvent<T>;
   /**
    * The {@link EpochHeader} in force after the log's last header event — the

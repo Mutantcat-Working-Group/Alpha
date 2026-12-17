@@ -111,6 +111,8 @@ export interface SwarmOwner {
   disposed: boolean
   /** Abort owned members and wait for their settlement; repeated calls share cleanup. */
   cleanup: () => Promise<void>
+  /** Provider startups still pending, including late disposal after cancellation. */
+  readonly starting: Set<Promise<void>>
 }
 
 /**
@@ -118,9 +120,14 @@ export interface SwarmOwner {
  * @returns an owner with no active members.
  */
 export function createSwarmOwner(): SwarmOwner {
+  let cleanup: Promise<void> | undefined
+  const runCleanup = (): Promise<void> => {
+    cleanup ??= disposeOwner(owner)
+    return cleanup
+  }
   const owner: SwarmOwner = {
-    controller: new AbortController(), runs: new Map(), disposed: false,
-    cleanup: () => disposeOwner(owner),
+    controller: new AbortController(), runs: new Map(), starting: new Set(), disposed: false,
+    cleanup: runCleanup,
   }
   return owner
 }
@@ -201,31 +208,62 @@ async function executeItem(
     signal,
     catalogTag: 'swarm',
   })
-  const run = await waitForStart(starting, signal)
-  if (run === undefined) {
-    return {
-      index, item, prompt, status: 'aborted', output: '',
-      diagnostic: 'swarm was cancelled before this member finished starting',
+  let startupSettled!: () => void
+  const startup = new Promise<void>((resolve) => { startupSettled = resolve })
+  owner.starting.add(startup)
+  let lateDisposal = Promise.resolve()
+  const pending = waitForStart(starting, signal, (lateStart) => {
+    lateDisposal = disposeLateRun(lateStart)
+    return lateDisposal
+  })
+  try {
+    const settledStartup = await settle(pending)
+    if (settledStartup.status === 'rejected') {
+      if (!owner.controller.signal.aborted) throw settledStartup.reason
+      return {
+        index, item, prompt, status: 'aborted', output: '',
+        diagnostic: settledStartup.reason instanceof Error
+          ? settledStartup.reason.message
+          : String(settledStartup.reason),
+      }
+    }
+    const run = settledStartup.value
+    if (run === undefined) {
+      return {
+        index, item, prompt, status: 'aborted', output: '',
+        diagnostic: 'swarm was cancelled before this member finished starting',
+      }
+    }
+    const settlement = (async () => {
+      const outcome = await settle(run.result)
+      await settle(run.dispose())
+      return outcome
+    })()
+    owner.runs.set(run, { settlement, dispose: () => run.dispose() })
+    try {
+      return memberResult(index, item, prompt, run, await settlement)
+    }
+    finally {
+      owner.runs.delete(run)
     }
   }
-  const settlement = (async () => {
-    const outcome = await settle(run.result)
-    await settle(run.dispose())
-    return outcome
-  })()
-  owner.runs.set(run, { settlement, dispose: () => run.dispose() })
-  try {
-    return memberResult(index, item, prompt, run, await settlement)
-  }
   finally {
-    owner.runs.delete(run)
+    // Cleanup waits for both startup and disposal of a run returned after cancellation.
+    void lateDisposal.finally(() => {
+      owner.starting.delete(startup)
+      startupSettled()
+    })
   }
 }
 
 /** Stop awaiting startup on cancellation and dispose a run that arrives late. */
-function waitForStart(starting: Promise<SubagentRun>, signal: AbortSignal): Promise<SubagentRun | undefined> {
+function waitForStart(
+  starting: Promise<SubagentRun>,
+  signal: AbortSignal,
+  disposeLate: (starting: Promise<SubagentRun>) => Promise<void>,
+): Promise<SubagentRun | undefined> {
   if (signal.aborted) {
-    void disposeLateRun(starting)
+    void disposeLate(starting)
     return Promise.resolve(undefined)
   }
   return new Promise((resolve, reject) => {
@@ -234,7 +272,7 @@ function waitForStart(starting: Promise<SubagentRun>, signal: AbortSignal): Prom
       if (settled) return
       settled = true
       signal.removeEventListener('abort', abort)
-      void disposeLateRun(starting)
+      void disposeLate(starting)
       resolve(undefined)
     }
     signal.addEventListener('abort', abort, { once: true })
@@ -243,7 +281,7 @@ function waitForStart(starting: Promise<SubagentRun>, signal: AbortSignal): Prom
       signal.removeEventListener('abort', abort)
       settled = true
       if (signal.aborted) {
-        void disposeLateRun(Promise.resolve(run))
+        void disposeLate(Promise.resolve(run))
         resolve(undefined)
       }
       else resolve(run)
@@ -395,7 +433,7 @@ export function createSwarmTool(
             ctx.subagents, config.provider, agent, owner, item, prompt, index, AbortSignal.any([exec.signal, owner.controller.signal]),
           ).catch((error: unknown): MemberResult => ({
             index, item, prompt,
-            status: exec.signal.aborted ? 'aborted' : 'failed', output: '',
+            status: exec.signal.aborted || owner.controller.signal.aborted ? 'aborted' : 'failed', output: '',
             diagnostic: (error as Error).message,
           }))
         }
@@ -432,42 +470,76 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
   ctx.effect(() => ctx.sessionProjections.register(swarmProjectionDefinition), 'tool-swarm: projection')
   const compositionScope: ScopeKey | undefined = scopeOf(ctx)
   let installs = new WeakMap<Agent, { fiber: ReturnType<Context['inject']>; owner: SwarmOwner }>()
-  const installing = new WeakSet<Agent>()
+  let reconciling = new WeakMap<Agent, Promise<void>>()
+  const uninstalls = new WeakMap<Agent, Promise<void>>()
+  const pendingUninstalls = new Set<Promise<void>>()
+  const removed = new WeakSet<Agent>()
+  const rerun = new Set<Agent>()
+  let disposed = false
   const belongs = (agent: Agent): boolean => session === undefined
     ? compositionScope !== undefined
       && scopeChainOf(scopeOf(agent.ctx)).includes(compositionScope)
     : agent.session === session
   const active = (agent: Agent): boolean =>
     ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
-  const reconcile = async (agent: Agent): Promise<void> => {
-    if (!belongs(agent) || installing.has(agent)) return
-    const existing = installs.get(agent)
-    if (!active(agent)) {
-      if (existing !== undefined) {
-        installs.delete(agent)
-        await existing.owner.cleanup()
-        await existing.fiber.dispose().catch((error: unknown) => {
-          ctx.logger.warn(`tool-swarm: failed to remove AgentSwarm: ${String(error)}`)
-        })
-      }
-      return
-    }
-    if (existing !== undefined) {
-      await existing.fiber.await()
-      return
-    }
-    installing.add(agent)
-    try {
-      const owner = createSwarmOwner()
-      const fiber = agent.ctx.inject(['tools'], (runtimeCtx) => {
-        runtimeCtx.tools.register(createSwarmTool(ctx, limits, agent, owner))
-        runtimeCtx.effect(() => async () => { await owner.cleanup() }, 'tool-swarm: member runs')
+  const stopped = (agent: Agent): boolean => disposed || removed.has(agent) || !belongs(agent)
+  const uninstall = (
+    agent: Agent,
+    entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner },
+  ): Promise<void> => {
+    const pending = uninstalls.get(agent)
+    if (pending !== undefined) return pending
+    const operation = entry.owner.cleanup()
+      .then(() => entry.fiber.dispose())
+      .finally(() => {
+        if (uninstalls.get(agent) === operation) uninstalls.delete(agent)
+        pendingUninstalls.delete(operation)
       })
-      installs.set(agent, { fiber, owner })
-      await fiber.await()
-    } finally {
-      installing.delete(agent)
+    uninstalls.set(agent, operation)
+    pendingUninstalls.add(operation)
+    return operation
+  }
+  const reconcile = (agent: Agent): Promise<void> => {
+    if (stopped(agent)) return Promise.resolve()
+    const queued = reconciling.get(agent)
+    if (queued !== undefined) {
+      rerun.add(agent)
+      return queued
     }
+    const operation = (async () => {
+      for (;;) {
+        const existing = installs.get(agent)
+        if (stopped(agent) || !active(agent)) {
+          if (existing === undefined) return
+          installs.delete(agent)
+          await uninstall(agent, existing).catch((error: unknown) => {
+            ctx.logger.warn(`tool-swarm: failed to remove AgentSwarm: ${String(error)}`)
+          })
+          continue
+        }
+        if (existing !== undefined) {
+          await existing.fiber.await()
+          if (active(agent)) return
+          continue
+        }
+        const owner = createSwarmOwner()
+        const fiber = agent.ctx.inject(['tools'], (runtimeCtx) => {
+          runtimeCtx.tools.register(createSwarmTool(ctx, limits, agent, owner))
+          runtimeCtx.effect(() => async () => { await owner.cleanup() }, 'tool-swarm: member runs')
+        })
+        installs.set(agent, { fiber, owner })
+        await fiber.await()
+        if (stopped(agent) || !active(agent)) continue
+        return
+      }
+    })()
+    reconciling.set(agent, operation)
+    void operation.finally(() => {
+      if (reconciling.get(agent) !== operation) return
+      reconciling.delete(agent)
+      if (rerun.delete(agent)) void reconcile(agent)
+    }).catch(() => undefined)
+    return operation
   }
   ctx.on('session/event', (changed, event) => {
     if (event.type !== 'swarm/mode') return
@@ -476,29 +548,41 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
     }
   })
   ctx.on('agent/created', async ({ agent }) => {
+    removed.delete(agent)
+    const pending = uninstalls.get(agent)
+    if (pending !== undefined) await pending.catch(() => undefined)
     await reconcile(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {
-    const fiber = installs.get(agent)
-    if (fiber === undefined) return
-    installs.delete(agent)
-    void fiber.owner.cleanup()
-      .then(() => fiber.fiber.dispose())
-      .catch((error: unknown) => {
+    removed.add(agent)
+    const pending = reconciling.get(agent)
+    const cleanup = (entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner } | undefined) => {
+      if (entry === undefined) return
+      installs.delete(agent)
+      void uninstall(agent, entry).catch((error: unknown) => {
         ctx.logger.warn(`tool-swarm: failed to clean up AgentSwarm: ${String(error)}`)
       })
+    }
+    if (pending === undefined) {
+      cleanup(installs.get(agent))
+      return
+    }
+    void pending.then(() => { cleanup(installs.get(agent)) }).catch(() => undefined)
   })
   ctx.effect(() => async () => {
-    const entries: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner }[] = []
+    disposed = true
+    rerun.clear()
+    const entries: { agent: Agent; entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner } }[] = []
     for (const agent of ctx.agents.list()) {
       const entry = installs.get(agent)
-      if (entry !== undefined) entries.push(entry)
+      if (entry !== undefined) entries.push({ agent, entry })
     }
     installs = new WeakMap()
-    await Promise.all(entries.map(async ({ fiber, owner }) => {
-      await owner.cleanup()
-      await fiber.dispose()
-    }))
+    reconciling = new WeakMap()
+    await Promise.allSettled([
+      ...[...pendingUninstalls].map(pending => pending.catch(() => undefined)),
+      ...entries.map(({ agent, entry }) => uninstall(agent, entry)),
+    ])
   }, 'tool-swarm: dynamic tools')
   for (const agent of ctx.agents.list()) void reconcile(agent)
 
@@ -516,7 +600,7 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
         const current = ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
         if (argument === '') return { kind: 'success', text: `Swarm mode is ${current ? 'on' : 'off'}.` }
         const target = argument === 'on'
-        if (target !== current) agent.session.append('swarm/mode', { active: target })
+        if (target !== current) agent.session.appendIgnorable('swarm/mode', { active: target })
         await reconcile(agent)
         return { kind: 'success', text: `Swarm mode ${target ? 'on' : 'off'}.` }
       },
@@ -526,15 +610,18 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
 
 /** Abort and dispose every started member, then wait for owned settlement. */
 async function disposeOwner(owner: SwarmOwner): Promise<void> {
-  if (owner.disposed) {
-    await Promise.allSettled([...owner.runs.values()].map(run => run.settlement))
-    return
+  if (!owner.disposed) {
+    owner.disposed = true
+    owner.controller.abort()
   }
-  owner.disposed = true
-  owner.controller.abort()
-  const runs = [...owner.runs.entries()]
-  await Promise.allSettled(runs.map(async ([, run]) => {
-    await run.dispose()
-    await run.settlement
-  }))
+  const starting = [...owner.starting]
+  const runs = [...owner.runs.values()]
+  await Promise.allSettled([
+    ...starting,
+    ...runs.map(run => run.settlement),
+    ...runs.map(async (run) => {
+      await run.dispose()
+      await run.settlement
+    }),
+  ])
 }

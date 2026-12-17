@@ -35207,7 +35207,7 @@
         "packages/core/session/src/types.ts#SurfaceOp"
       ],
       "sources": [
-        "packages/core/session/src/types.ts:471"
+        "packages/core/session/src/types.ts:477"
       ]
     },
     {
@@ -74195,7 +74195,7 @@
       },
       "names": [],
       "sources": [
-        "packages/core/session/src/types.ts:473"
+        "packages/core/session/src/types.ts:479"
       ]
     },
     {

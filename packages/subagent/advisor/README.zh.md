@@ -34,6 +34,8 @@ kind: "package-reference"
 
 模型选择器存储 `provider`、`model` 与可选 `reasoningEffort`；Host 不从中推断或持久化执行路由。
 
+每次调用都会解析所选路由当前支持的推理强度，并省略路由不再提供的已保存值。如果 LLM 服务或路由查询不可用，则保留已保存值，交给提供方校验。
+
 -----
 
 <a id="understand-the-implementation"></a>

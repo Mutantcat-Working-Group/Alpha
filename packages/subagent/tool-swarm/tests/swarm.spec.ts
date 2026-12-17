@@ -421,7 +421,7 @@ describe('tool-swarm', () => {
       provider: 'swarm-test', maxConcurrency: 2, maxItems: 8,
     }, agent, owner)
     await expect(abortedTool.execute(args(['a', 'b'], { max_concurrency: 1 }), directExecution(agent)))
-      .resolves.toMatchObject({ total: 2, completed: 0, failed: 1, aborted: 1 })
+      .resolves.toMatchObject({ total: 2, completed: 0, failed: 0, aborted: 2 })
     startup.resolve(run)
     await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
   })
@@ -527,10 +527,10 @@ describe('tool-swarm', () => {
     await vi.waitFor(() => { expect(start).toHaveBeenCalledOnce() })
     startup.resolve(run)
     await expect(pending).resolves.toMatchObject({
-      total: 2, completed: 0, failed: 1, aborted: 1,
+      total: 2, completed: 0, failed: 0, aborted: 2,
       results: [
         { index: 0, status: 'aborted', diagnostic: 'swarm was cancelled before this member finished starting' },
-        { index: 1, status: 'failed', diagnostic: 'This operation was aborted' },
+        { index: 1, status: 'aborted', diagnostic: 'This operation was aborted' },
       ],
     })
     expectDisposed(run.dispose).toHaveBeenCalledOnce()
@@ -850,6 +850,35 @@ describe('tool-swarm', () => {
     await fiber.dispose()
   })
 
+  it('does not reinstall swarm tools for an agent disposed during reconciliation', async () => {
+    const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'disposed-during-reconcile', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    const detachSession = composition.ctx.sessions.enter(agent.session)
+    composition.ctx.sessions.announce(agent.session)
+    await ctx.agents.announce(agent, 'startup')
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      detach()
+      return installed
+    })
+
+    agent.session.append('swarm/mode', { active: true })
+    await vi.waitFor(() => { expect(inject).toHaveBeenCalledOnce() })
+
+    await vi.waitFor(() => {
+      expect(ctx.agents.get(agent.id)).toBeUndefined()
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    })
+    inject.mockRestore()
+    detachSession()
+    detach()
+    await fiber.dispose()
+  })
+
   it('ignores agents outside an unscoped composition and reconciles already-live agents on mount', async () => {
     const { ctx, provider } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 }, false)
     const agent = makeAgent(ctx, 'unscoped-existing')
@@ -1022,5 +1051,32 @@ describe('tool-swarm', () => {
     await vi.waitFor(() => { expect(provider.starts).toHaveLength(1) })
     await vi.waitFor(() => { expect(provider.starts[0]?.dispose).toHaveBeenCalledOnce() })
     expect(provider.starts).toHaveLength(1)
+  })
+
+  it('waits for late startup disposal during owner cleanup', async () => {
+    const { ctx, provider, agent } = await setup({ maxConcurrency: 1, maxItems: 8 })
+    await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
+    const owner = createSwarmOwner()
+    const tool = createSwarmTool(ctx, {
+      provider: 'swarm-test', maxConcurrency: 1, maxItems: 8,
+    }, agent, owner)
+    const startup = deferred<SubagentRun>()
+    const start = vi.fn(() => startup.promise)
+    provider.start = start
+    let releaseDispose!: () => void
+    const dispose = vi.fn(() => new Promise<void>((resolve) => { releaseDispose = resolve }))
+    const pending = tool.execute(args(), directExecution(agent))
+    await vi.waitFor(() => { expect(start).toHaveBeenCalledOnce() })
+    const cleanup = owner.cleanup()
+    startup.resolve(runWith(Promise.resolve({ output: [], stopReason: 'completed' }), dispose))
+    await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
+    let cleaned = false
+    void cleanup.then(() => { cleaned = true })
+    await Promise.resolve()
+    expect(cleaned).toBe(false)
+    releaseDispose()
+    await cleanup
+    await pending
+    expect(cleaned).toBe(true)
   })
 })

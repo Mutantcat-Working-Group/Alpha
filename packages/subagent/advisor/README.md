@@ -34,6 +34,8 @@ The plugin registers the shared `advisor-mode` settings namespace. The tool exis
 
 The model picker stores `provider`, `model`, and optional `reasoningEffort`; the Host does not infer or persist an execution route from it.
 
+Each call resolves the selected route's current reasoning efforts and omits a saved effort that the route no longer advertises. If the LLM service or route lookup is unavailable, the saved effort is retained for the provider to validate.
+
 -----
 
 <a id="understand-the-implementation"></a>

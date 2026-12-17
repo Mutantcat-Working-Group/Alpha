@@ -25,6 +25,36 @@ function advisorSettings(ctx: Context): Partial<AdvisorSettings> {
   return (ctx.settings.get(ADVISOR_SETTINGS_NAMESPACE) ?? {})
 }
 
+/**
+ * Keep only a reasoning effort the advisor route advertises. A stale saved
+ * effort must not prevent the advisor from starting after the model changes.
+ */
+async function advisorOptions(
+  ctx: Context,
+  provider: string,
+  model: string,
+  effort: string | undefined,
+) {
+  let resolvedEffort = effort
+  if (resolvedEffort !== undefined) {
+    const llm = ctx.get('llm')
+    try {
+      const info = llm === undefined ? undefined : await llm.resolveModelInfo(provider, model)
+      if (info !== undefined && info.reasoning?.efforts.some(level => level.id === resolvedEffort) !== true) {
+        resolvedEffort = undefined
+      }
+    } catch {
+      // Provider readiness owns the failure; keep the saved effort when no
+      // capability answer exists so a missing adapter cannot silently drop it.
+    }
+  }
+  return {
+    provider,
+    model,
+    ...resolvedEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(resolvedEffort) },
+  }
+}
+
 function outputText(result: SubagentResult): string {
   return result.output
     .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
@@ -113,7 +143,7 @@ export function apply(ctx: Context): void {
           prompt: promptOf(args),
           parent,
           signal: exec.signal,
-          agentOptions: advisorOptions(model.provider, model.model, model.reasoningEffort),
+          agentOptions: await advisorOptions(ctx, model.provider, model.model, model.reasoningEffort),
           toolFilter: { deny: ['ask_advisor'] },
         })
         return { text: await settle(run) }
@@ -130,12 +160,4 @@ export function apply(ctx: Context): void {
     if (provider === 'spawn') reconcile()
   })
   reconcile()
-}
-
-function advisorOptions(provider: string, model: string, effort: string | undefined) {
-  return {
-    provider,
-    model,
-    ...effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) },
-  }
 }

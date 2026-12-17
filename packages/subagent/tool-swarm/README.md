@@ -46,6 +46,8 @@ Run `/swarm on` to expose `AgentSwarm`, `/swarm` to inspect the current state, a
 
 The `swarm/mode` event records the whole active state and the `swarm` projection folds it. The plugin listens for committed mode events and agent lifecycle events, then installs or removes the tool in each owning Agent scope. A bounded worker pool starts at most the configured concurrency; every started run settles through `result` and is disposed. Cancellation prevents unstarted items from launching, disposes runs that finish starting late, and returns the runtime's aborted tool result.
 
+`/swarm on` and `/swarm off` append ignorable mode events, so an older reader can retain the Session without knowing swarm state. Per-Agent installation, removal, and startup are serialized. Disposal waits for an in-flight installation and removes its tool; publication of the same Agent waits for removal before installing again. Cleanup is idempotent across mode changes, Agent disposal, and plugin teardown.
+
 The subagent catalog's version 3 payload carries the optional `swarm` tag for a local one-shot member. Listing propagates that parent-owned tag beside the child descriptor's mode and label. The catalog projection version is 4; older payload versions remain readable.
 
 -----

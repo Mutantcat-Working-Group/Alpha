@@ -440,6 +440,12 @@ export interface SessionEventMap {
 export type SessionEventType = keyof SessionEventMap
 
 /**
+ * Log-only events a writer may mark safe for older readers to skip.
+ * Surface events carry reconstruction semantics and cannot use the marker.
+ */
+export type IgnorableSessionEventType = Exclude<SessionEventType, SurfaceEventType>
+
+/**
  * The subset of {@link SessionEventType} values whose events produce LLM
  * messages and are eligible to appear on the ordered surface. Only these
  * event types may carry {@link SurfaceOp}; system, user, and tool events may also cite

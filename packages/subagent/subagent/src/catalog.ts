@@ -98,7 +98,7 @@ const taggedOneShotCatalogSchema = z.object({
   mode: z.literal('one-shot'),
   label: z.string().optional(),
   tag: z.literal('swarm'),
-})
+}).strict()
 const eventDataSchema = z.union([
   oneShotCatalogSchema,
   externalCatalogSchema,

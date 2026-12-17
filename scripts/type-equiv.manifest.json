@@ -37,6 +37,11 @@
       "source": "packages/llm/llm/src/message.ts"
     },
     {
+      "doc": "docs/subsystems/session.md",
+      "symbol": "IgnorableSessionEventType",
+      "source": "packages/core/session/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/llm-streaming.md",
       "symbol": "ContextFormed",
       "source": "packages/llm/llm/src/message.ts"

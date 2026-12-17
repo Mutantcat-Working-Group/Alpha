@@ -520,6 +520,34 @@ describe('SubagentRuntime.listChildren', () => {
     }))
   })
 
+  it('does not propagate a stale swarm tag from before a child lifecycle re-publication', async () => {
+    const { ctx, parent } = await setup([])
+    const id = SessionId('00000000-0000-4000-8000-00000000ab06')
+    await authorChild(ctx, id, {
+      parentSession: parent.id,
+      createdAt: 2,
+      origin: 'subagent',
+    }, childEvents({
+      version: SUBAGENT_DESCRIPTOR_VERSION,
+      mode: 'one-shot',
+      provider: 'spawn',
+    }))
+    parent.session.append('subagent/catalog', {
+      version: 3,
+      childId: id,
+      childCreatedAt: 1,
+      mode: 'one-shot',
+      tag: 'swarm',
+    })
+    await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual([{
+      kind: 'child',
+      id,
+      mode: 'one-shot',
+      activity: 'inactive',
+      hasChildren: false,
+    }])
+  })
+
   it('keeps a readable child when its parent catalog cannot be observed', async () => {
     const { ctx } = await setup([])
     const coldParent = SessionId('00000000-0000-4000-8000-00000000ab05')
@@ -695,7 +723,6 @@ describe('SubagentRuntime.listChildren', () => {
   })
 
   it.each([
-    ['id', (meta: SessionHeader): SessionHeader => ({ ...meta, id: SessionId('another-lifecycle') })],
     ['createdAt', (meta: SessionHeader): SessionHeader => ({ ...meta, createdAt: meta.createdAt + 1 })],
     ['cwd', (meta: SessionHeader): SessionHeader => ({ ...meta, cwd: '/elsewhere' })],
     ['parentSession', (meta: SessionHeader): SessionHeader => ({ ...meta, parentSession: SessionId('another-parent') })],
@@ -711,6 +738,43 @@ describe('SubagentRuntime.listChildren', () => {
     // The id was re-published as a different lifecycle after enumeration.
     mutateStoredHeader(ctx, reborn, mutate)
     const entries = await ctx.subagents.listChildren(parent.id)
+    expect(entries).toContainEqual({ kind: 'diagnostic', id: reborn, reason: 'corrupt' })
+    expect(entries).toContainEqual({
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      activity: 'inactive', hasChildren: false,
+    })
+  })
+
+  it('diagnoses an inspection whose header names another session id as corrupt', async () => {
+    const { ctx, parent } = await setup([textResponse('done')])
+    const healthy = await startChild(ctx, parent, 'healthy sibling')
+    const reborn = await authorChild(ctx, '00000000-0000-4000-8000-00000000ae04', {
+      parentSession: parent.id,
+      origin: 'subagent',
+    }, childEvents(descriptorPayload('reborn child')))
+    // SessionStore.prepare normalizes a restored header to the requested id.
+    // Exercise the listing guard against a query source that returns another
+    // lifecycle directly.
+    const originalObserve = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+    ctx.sessionQuery.observeSession = async (id, options) => {
+      const observation = await originalObserve(id, options)
+      if (id !== reborn) return observation
+      return {
+        source: observation.source,
+        header: { ...observation.header, id: SessionId('another-lifecycle') },
+        inheritedEventCount: observation.inheritedEventCount,
+        events: observation.events,
+        eventState: observation.eventState,
+        cursor: observation.cursor,
+        ...observation.revision === undefined ? {} : { revision: observation.revision },
+        ...observation.projections === undefined ? {} : { projections: observation.projections },
+        retain: () => { return observation.retain() },
+        [Symbol.dispose]: () => { observation[Symbol.dispose]() },
+      }
+    }
+
+    const entries = await ctx.subagents.listChildren(parent.id)
+
     expect(entries).toContainEqual({ kind: 'diagnostic', id: reborn, reason: 'corrupt' })
     expect(entries).toContainEqual({
       kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',

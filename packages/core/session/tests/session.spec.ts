@@ -1252,6 +1252,19 @@ describe('Session', () => {
     ])
     expect(marked.snapshotEvents()[0]?.ignorable).toBe(true)
   })
+
+  it('appends log-only events with the ignorable marker and keeps them out of surfaces', () => {
+    const session = Session.create(SessionId('append-ignorable'))
+    const event = session.appendIgnorable('swarm/mode', { active: true })
+
+    expect(event).toMatchObject({ type: 'swarm/mode', seq: 0, data: { active: true }, ignorable: true })
+    expect(session.snapshotEvents()).toEqual([event])
+    // @ts-expect-error -- surface events cannot opt out of reconstruction.
+    expect(() => session.appendIgnorable('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'surface event' }],
+      source: { kind: 'user' },
+    }))).toThrow('surface-eligible and requires a surfaceOp marker')
+  })
 })
 
 

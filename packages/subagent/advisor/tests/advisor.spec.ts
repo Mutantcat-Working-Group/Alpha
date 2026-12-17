@@ -313,6 +313,85 @@ describe('advisor', () => {
     expect(starts[0]?.agentOptions).not.toHaveProperty('reasoningEffort')
   })
 
+  it('drops a saved reasoning effort only when the resolved model declares other efforts', async () => {
+    const resolveModelInfo = vi.fn(async (_provider: string, _model: string) => ({
+      provider: 'advisor-provider',
+      id: 'advisor-model',
+      name: 'Advisor',
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }] },
+    }))
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', { resolveModelInfo } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    await enableAdvisor(ctx)
+    const { exec } = executionContext(ctx)
+
+    await ctx.tools.get('ask_advisor')!.execute(exec.arguments, exec)
+
+    expect(resolveModelInfo).toHaveBeenCalledWith('advisor-provider', 'advisor-model')
+    expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model' })
+  })
+
+  it('drops a saved reasoning effort when the resolved model has no reasoning metadata', async () => {
+    const { ctx } = await mountAdvisor()
+    const resolveModelInfo = vi.fn(async () => ({
+      provider: 'advisor-provider',
+      id: 'advisor-model',
+      name: 'Advisor',
+    }))
+    ctx.provide('llm', { resolveModelInfo } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    await enableAdvisor(ctx)
+    const { exec } = executionContext(ctx)
+    const tool = ctx.tools.get('ask_advisor')!
+
+    await tool.execute(exec.arguments, exec)
+    expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model' })
+
+    resolveModelInfo.mockRejectedValueOnce(new Error('adapter unavailable'))
+    await tool.execute(exec.arguments, exec)
+    expect(starts[1]?.agentOptions).toMatchObject({ reasoningEffort: 'high' })
+  })
+
+  it('keeps a saved reasoning effort when the LLM service is not mounted', async () => {
+    const { ctx } = await mountAdvisor()
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    await enableAdvisor(ctx)
+    const { exec } = executionContext(ctx)
+
+    expect(ctx.get('llm')).toBeUndefined()
+    await ctx.tools.get('ask_advisor')!.execute(exec.arguments, exec)
+
+    expect(starts[0]?.agentOptions).toMatchObject({ reasoningEffort: 'high' })
+  })
+
   it('reports every failure detail combination and disposes each run', async () => {
     const { ctx } = await mountAdvisor()
     let terminal: SubagentResult = { stopReason: 'aborted', output: [] }

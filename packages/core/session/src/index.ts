@@ -15,7 +15,7 @@ import type { Scoped } from '@mutantcat/dsh-scope'
 import type { Message } from '@mutantcat/dsh-llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@mutantcat/dsh-typert-protocol'
-import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SessionSeedEventState, SurfaceIntent, SurfaceEventType } from './types.ts'
+import type { CreateSessionOptions, EpochHeader, IgnorableSessionEventType, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SessionSeedEventState, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { SurfaceManager, validateSessionEventData, validateSurfaceMetadata } from './surface.ts'
 import type { SessionSurface, SessionMessageProjection } from './surface.ts'
 import { foldRequestHeader } from './request-header.ts'
@@ -754,7 +754,32 @@ export class Session {
     data: SessionEventMap[T],
     ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
   ): SessionEvent<T> {
-    const surfaceOpts: SurfaceIntent | undefined = opts[0]
+    return this.appendRecord(type, data, opts[0], false)
+  }
+
+  /**
+   * Append one log-only event that older readers may safely skip.
+   *
+   * Use this only for informational state whose loss reconstructs an older but
+   * valid Session. Surface events are excluded because dropping one changes
+   * model history.
+   * @param type - a log-only event type.
+   * @param data - the event payload.
+   * @returns the logged event carrying `ignorable: true`.
+   */
+  appendIgnorable<T extends IgnorableSessionEventType>(
+    type: T,
+    data: SessionEventMap[T],
+  ): SessionEvent<T> {
+    return this.appendRecord(type, data, undefined, true)
+  }
+
+  private appendRecord<T extends SessionEventType>(
+    type: T,
+    data: SessionEventMap[T],
+    surfaceOpts: SurfaceIntent | undefined,
+    ignorable: boolean,
+  ): SessionEvent<T> {
     const surfaceMetadata = {
       ...surfaceOpts?.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: surfaceOpts.sourceEventSeqs },
       ...surfaceOpts?.surfaceOp === undefined ? {} : { surfaceOp: surfaceOpts.surfaceOp },
@@ -777,6 +802,7 @@ export class Session {
       time: Date.now(),
       data: dataSnapshot,
       ...(surfaceMetadataSnapshot as { surfaceOp?: unknown; sourceEventSeqs?: unknown }),
+      ...(ignorable ? { ignorable: true as const } : {}),
     } as unknown as SessionEvent<T>)
     validateSessionEventData(event, `session event "${type}" at seq ${event.seq}`)
     this.surfaceManager.validateNext(event as SessionEvent)

@@ -263,7 +263,7 @@ async function catalogTags(
   const result = new Map<SessionId, ReadonlyMap<SessionId, 'swarm'>>()
   for (const parentId of parentIds) {
     assertListingNotCancelled(signal)
-    let entries: readonly { id: SessionId; tag?: 'swarm' }[] | undefined
+    let entries: readonly { id: SessionId; createdAt?: number; tag?: 'swarm' }[] | undefined
     const live = listing.corpus.get(parentId)?.live
     try {
       if (live !== undefined) {
@@ -280,9 +280,18 @@ async function catalogTags(
       // not hide otherwise readable children.
       entries = undefined
     }
+    const byId = new Map<SessionId, CorpusRecord>()
+    for (const candidate of candidates) {
+      if (candidate.header.parentSession === parentId) byId.set(candidate.header.id, candidate)
+    }
     const tags = new Map<SessionId, 'swarm'>()
     for (const entry of entries ?? []) {
-      if (entry.tag === 'swarm') tags.set(entry.id, entry.tag)
+      const candidate = byId.get(entry.id)
+      if (entry.tag === 'swarm'
+        && candidate !== undefined
+        && candidate.header.createdAt === entry.createdAt) {
+        tags.set(entry.id, entry.tag)
+      }
     }
     result.set(parentId, tags)
   }

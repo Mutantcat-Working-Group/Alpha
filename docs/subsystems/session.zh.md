@@ -285,6 +285,16 @@ type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 `SessionEventType = keyof SessionEventMap`。由于 `SessionEventMap` 可通过合并扩展，对 `SessionEvent` 的 switch 语句禁止使用 `assertNever`：插件添加的变体是合法的未知值；处理已知 case 后在 `default` 中放行。
 
+### `IgnorableSessionEventType`：旧读取器可安全跳过的仅日志事件
+
+```ts type-equiv
+/**
+ * Log-only events a writer may mark safe for older readers to skip.
+ * Surface events carry reconstruction semantics and cannot use the marker.
+ */
+type IgnorableSessionEventType = Exclude<SessionEventType, SurfaceEventType>
+```
+
 每个 surface 事件都要求 `surfaceOp`；已知仅日志事件禁止两个 surface 元数据字段。原生未知或已退役的可忽略信封保持不透明。`assistant/message` 嵌入其提供方 stream，并禁止 `sourceEventSeqs`。System、user 与 tool surface 事件可以在来源归属或替换覆盖需要时引用完整、非空且唯一的较早事件集合。`tool/result` 仅在消息带有 `isError: true` 时可以携带 `data.error`；失败结果的失败身份仍可省略。
 
 <a id="surface-types"></a>
@@ -631,6 +641,20 @@ declare class Session {
     type: T,
     data: SessionEventMap[T],
     ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent<T>] : []
+    ): SessionEvent<T>;
+  /**
+   * Append one log-only event that older readers may safely skip.
+   *
+   * Use this only for informational state whose loss reconstructs an older but
+   * valid Session. Surface events are excluded because dropping one changes
+   * model history.
+   * @param type - a log-only event type.
+   * @param data - the event payload.
+   * @returns the logged event carrying `ignorable: true`.
+   */
+  appendIgnorable<T extends IgnorableSessionEventType>(
+    type: T,
+    data: SessionEventMap[T],
     ): SessionEvent<T>;
   /**
    * The {@link EpochHeader} in force after the log's last header event — the
