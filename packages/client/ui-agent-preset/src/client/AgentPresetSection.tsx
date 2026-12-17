@@ -240,7 +240,6 @@ export function AgentPresetSection(props: AgentPresetSectionProps): ReactNode {
         <div className={css.pickerPreferenceCopy}>
           <span className={css.pickerPreferenceTitleRow}>
             <span className={css.pickerPreferenceTitle}>{t('showPicker')}</span>
-            <Tag>{t('showPickerBeta')}</Tag>
           </span>
           <p className={css.pickerPreferenceDescription}>{t('showPickerDescription')}</p>
         </div>
