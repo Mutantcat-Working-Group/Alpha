@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-swarm",
   "description": "Per-session swarm mode and bounded AgentSwarm delegation",
-  "version": "1.0.20261232",
+  "version": "1.0.20261217",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
