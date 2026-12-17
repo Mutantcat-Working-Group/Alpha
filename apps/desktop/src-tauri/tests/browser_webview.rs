@@ -81,7 +81,7 @@ mod macos {
                     .window()
                     .map(|window| window.backingScaleFactor())
                     .unwrap_or(1.0);
-                let window_rect = view.convertRect_toView(frame, None).unwrap_or(frame);
+                let window_rect = view.convertRect_toView(frame, None);
                 let content_height = view
                     .window()
                     .and_then(|window| window.contentView())
