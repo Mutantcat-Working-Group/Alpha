@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-advisor-mode",
   "description": "Shared durable advisor-mode settings schema",
-  "version": "1.0.20261230",
+  "version": "1.0.20261231",
   "publishConfig": {
     "access": "public"
   },
