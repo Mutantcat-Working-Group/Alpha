@@ -135,7 +135,10 @@ mod macos {
                             &window,
                             WebviewBuilder::new("browser-fixture", WebviewUrl::External(format!("http://{address}/document").parse().unwrap()))
                                 .on_navigation(move |url| {
-                                    let _ = url_changed.send(url.to_string());
+                                    let _ = url_changed.send((
+                                        url.path().to_owned(),
+                                        url.fragment().map(str::to_owned),
+                                    ));
                                     true
                                 })
                                 .on_page_load(move |_, page| {
@@ -153,7 +156,8 @@ mod macos {
                             loop {
                                 let url = urls.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
                                     .expect("committed browser URL observed");
-                                if format!("{}{}", url.path(), url.fragment().map(|value| format!("#{value}")).unwrap_or_default()) == path {
+                                let observed = format!("{}{}", url.0, url.1.map(|value| format!("#{value}")).unwrap_or_default());
+                                if observed == path {
                                     break;
                                 }
                             }
