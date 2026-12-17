@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-commands",
   "description": "Plugin-owned human command registry for Alpha UIs",
-  "version": "1.0.20261223",
+  "version": "1.0.20261224",
   "publishConfig": {
     "access": "public"
   },

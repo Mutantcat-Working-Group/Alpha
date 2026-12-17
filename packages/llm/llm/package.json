@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-llm",
   "description": "Provider-neutral LLM service interface for the Alpha",
-  "version": "1.0.20261223",
+  "version": "1.0.20261224",
   "publishConfig": {
     "access": "public"
   },

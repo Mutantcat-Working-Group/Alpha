@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-llm-retry",
   "description": "Provider-routed LLM request retry policy for the Alpha",
-  "version": "1.0.20261223",
+  "version": "1.0.20261224",
   "publishConfig": {
     "access": "public"
   },

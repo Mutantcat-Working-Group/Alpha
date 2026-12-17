@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-storage-json",
   "description": "JSON file KV storage backend for the Alpha storage hub",
-  "version": "1.0.20261223",
+  "version": "1.0.20261224",
   "publishConfig": {
     "access": "public"
   },
