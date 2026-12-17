@@ -2,7 +2,8 @@
 import type { ComponentType } from 'react'
 import type { InputTriggerCandidate } from '@mutantcat/dsh-client-ui-input-trigger/client'
 import {
-  IconCompactOutline16, IconDownloadOutline16, IconGoalOutline16, IconPaperPlaneOutline14, IconPlanOutline14,
+  IconAgentPresetOutline16, IconCompactOutline16, IconDownloadOutline16, IconGoalOutline16,
+  IconPaperPlaneOutline14, IconPlanOutline14,
   IconShieldOutline16,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { IconProps } from '@mutantcat/dsh-client-ui-primitives'
@@ -18,7 +19,7 @@ export type MenuSection = 'add' | 'commands'
 /** Row names per section, highest usage first; rows outside both lists close the Commands section in catalog order. */
 const SECTION_ROWS: Readonly<Record<MenuSection, readonly string[]>> = {
   add: ['file', 'goal', 'plan', 'feedback'],
-  commands: ['compact', 'permission', 'model', 'export'],
+  commands: ['compact', 'permission', 'model', 'swarm', 'export'],
 }
 
 /** The dictionary keys and glyph of one built-in Host command's client face. */
@@ -44,6 +45,7 @@ const HOST_FACES: ReadonlyMap<BuiltinCommandName, HostFace> = new Map([
   hostFace('feedback', IconPaperPlaneOutline14),
   hostFace('compact', IconCompactOutline16),
   hostFace('permission', IconShieldOutline16),
+  hostFace('swarm', IconAgentPresetOutline16),
   hostFace('export', IconDownloadOutline16),
 ])
 

@@ -325,6 +325,7 @@ describe('candidates', () => {
       { definitionId: CommandDefinitionId('@mutantcat/dsh-command-goal'), name: 'goal', description: 'Set or view the goal for a long-running task', input: { hint: '<objective>', attachments: true } },
       { definitionId: CommandDefinitionId('@mutantcat/dsh-permission-presets'), name: 'permission', description: 'Switch the permission preset (sandbox mode + approval policy)', input: { hint: '<preset>' } },
       { definitionId: CommandDefinitionId('@mutantcat/dsh-plan-mode'), name: 'plan', description: 'Enter or leave plan mode', input: { hint: '[off|message]', attachments: true } },
+      { definitionId: CommandDefinitionId('@mutantcat/dsh-tool-swarm'), name: 'swarm', description: 'Turn swarm mode on or off', input: { hint: '[on|off]' } },
       { name: 'deploy', description: 'third-party command' },
     ]
     const Glyph = () => null
@@ -350,11 +351,11 @@ describe('candidates', () => {
       command.register(fileContribution())
       const rows = await source.candidates(proj('s1'), req(''))
       expect(rows.map(row => row.name)).toEqual([
-        'file', 'goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'export', 'deploy',
+        'file', 'goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'swarm', 'export', 'deploy',
       ])
       expect(rows.map(row => row.section)).toEqual([
         ...Array<string>(4).fill('command:section.add'),
-        ...Array<string>(5).fill('command:section.commands'),
+        ...Array<string>(6).fill('command:section.commands'),
       ])
       expect(rows[1]).toEqual({
         name: 'goal',
@@ -366,8 +367,15 @@ describe('candidates', () => {
       })
       expect(rows[0]).toEqual({ name: 'file', label: 'command:label.file', icon: Glyph, section: 'command:section.add' })
       expect(rows[6]).toMatchObject({ name: 'model', label: '模型', description: '选择本会话使用的模型', icon: Glyph })
+      expect(rows[7]).toMatchObject({
+        name: 'swarm',
+        label: 'command:label.swarm',
+        description: 'command:description.swarm',
+        hint: '[on|off]',
+      })
+      expect(rows[7]?.icon).toBeTypeOf('function')
       // A third-party command keeps its catalog text and gets no glyph.
-      expect(rows[8]).toEqual({ name: 'deploy', description: 'third-party command', section: 'command:section.commands' })
+      expect(rows[9]).toEqual({ name: 'deploy', description: 'third-party command', section: 'command:section.commands' })
     })
 
     it('a same-name override keeps its own presentation even when it copies the first-party description', async () => {

@@ -9,6 +9,7 @@ const BUILTINS = {
   feedback: '@mutantcat/dsh-command-feedback',
   compact: '@mutantcat/dsh-command-compact',
   permission: '@mutantcat/dsh-permission-presets',
+  swarm: '@mutantcat/dsh-tool-swarm',
   export: '@mutantcat/dsh-session-log-export',
 } as const
 

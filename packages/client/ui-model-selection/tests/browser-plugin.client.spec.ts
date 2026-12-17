@@ -22,6 +22,7 @@ import type {
 import type { CommandContribution, PopupSelectSpec, SelectOption } from '@mutantcat/dsh-client-ui-commands/client'
 import type { ModelSelectInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
+import * as host from '../src/index.ts'
 import { zh } from '../src/client/locales.ts'
 
 const sid = (k: string): SessionId => k as SessionId
@@ -255,6 +256,10 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
 const projection = (id: string) => ({ sessionId: sid(id) })
 
 describe('ui-model-selection dual entry', () => {
+  it('keeps the host plugin apply face required by the Cordis loader', () => {
+    expect(host.apply).toBeTypeOf('function')
+  })
+
   it('enables advisor mode atomically from the executor model and disables without changing it', async () => {
     const b = await bench()
     b.mint('s1')
