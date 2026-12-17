@@ -81,7 +81,9 @@ mod macos {
             for incoming in listener.incoming() {
                 let mut stream = incoming.unwrap();
                 if let Err(error) = stream.set_read_timeout(Some(WAIT)) {
-                    eprintln!("fixture connection closed before its read deadline was set: {error}");
+                    eprintln!(
+                        "fixture connection closed before its read deadline was set: {error}"
+                    );
                     continue;
                 }
                 let mut request = Vec::new();
@@ -97,7 +99,8 @@ mod macos {
                 if request.starts_with("GET /stop ") {
                     break;
                 }
-                let document = request.starts_with("GET /document ") || request.starts_with("GET /next ");
+                let document =
+                    request.starts_with("GET /document ") || request.starts_with("GET /next ");
                 if document {
                     *request_agent.lock().unwrap() = request
                         .lines()
@@ -130,17 +133,9 @@ mod macos {
                         let rect = carrier(&main);
                         let (position, size) = placement(&handle, &rect);
                         let (ready, loaded) = mpsc::channel();
-                        let (url_changed, urls) = mpsc::channel();
                         let child = super::browser_webview::add_child(
                             &window,
                             WebviewBuilder::new("browser-fixture", WebviewUrl::External(format!("http://{address}/document").parse().unwrap()))
-                                .on_navigation(move |url| {
-                                    let _ = url_changed.send((
-                                        url.path().to_owned(),
-                                        url.fragment().map(str::to_owned),
-                                    ));
-                                    true
-                                })
                                 .on_page_load(move |_, page| {
                                     if page.event() == tauri::webview::PageLoadEvent::Finished { let _ = ready.send(()); }
                                 }),
@@ -154,12 +149,13 @@ mod macos {
                         let wait_url = |path: &str| {
                             let deadline = std::time::Instant::now() + WAIT;
                             loop {
-                                let url = urls.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                                    .expect("committed browser URL observed");
-                                let observed = format!("{}{}", url.0, url.1.map(|value| format!("#{value}")).unwrap_or_default());
+                                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                                if remaining.is_zero() { panic!("committed browser URL observed: Timeout"); }
+                                let observed = evaluate(&child, "location.pathname + location.hash");
                                 if observed == path {
                                     break;
                                 }
+                                std::thread::sleep(Duration::from_millis(25));
                             }
                         };
                         wait_url("/document");

@@ -1356,7 +1356,7 @@ def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) 
             {"id": "snapshot-feedback-producer", "name": (
                 Path(__file__).resolve().parent.parent / "snapshots/sdk/text-turn/feedback-producer.mjs"
             ).as_uri()},
-        ]}])
+        ]}, {"id": "command-feedback", "config": {"command": True}}])
         creation_patch = write_profile_patch(root, "creation.patch.yml", sessions, [
             {"insert": [{
                 "id": "serial-created-fixture",
@@ -1390,7 +1390,10 @@ def smoke_sdk_snapshot(base_url: str, executable: Path, update_snapshots: bool) 
         feedback_types = [event.get("type") for event in result.events
                           if str(event.get("type")).startswith("feedback/")]
         if feedback_types != ["feedback/record", "feedback/record", "feedback/message-put", "feedback/message-put", "feedback/message-delete"]:
-            raise AssertionError(f"advanced snapshot did not exercise all feedback mutations: {feedback_types}")
+            raise AssertionError(
+                f"advanced snapshot did not exercise all feedback mutations: {feedback_types}\n"
+                f"{harness.client._runtime_diagnostics()}"
+            )
         methods = [notification.method for notification in result.notifications]
         if methods.count("subagent.started") != 2 or methods.count("subagent.finished") != 2:
             raise AssertionError(f"advanced snapshot emitted unexpected subagent lifecycle: {methods}")

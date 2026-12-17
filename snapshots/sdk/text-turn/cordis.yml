@@ -7,6 +7,16 @@
   config:
     includeDefaultRoots: false
 
+- id: command-feedback
+  config:
+    command: true
+
+- id: tool-bash
+  disabled: false
+
+- id: tool-pwsh
+  disabled: true
+
 - id: llm-deepseek
   name: '@mutantcat/dsh-llm-deepseek'
   config:
