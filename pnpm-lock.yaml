@@ -12742,21 +12742,45 @@ importers:
       '@mutantcat/dsh-acp':
         specifier: workspace:^
         version: link:../../packages/acp/acp
+      '@mutantcat/dsh-acp-app':
+        specifier: workspace:^
+        version: link:../../packages/bundle/acp-app
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../../packages/settings/advisor-mode
       '@mutantcat/dsh-agent':
         specifier: workspace:^
         version: link:../../packages/core/agent
+      '@mutantcat/dsh-agent-default-model':
+        specifier: workspace:^
+        version: link:../../packages/core/agent-default-model
       '@mutantcat/dsh-agent-instructions':
         specifier: workspace:^
         version: link:../../packages/context/agent-instructions
       '@mutantcat/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../packages/core/agent-loop
+      '@mutantcat/dsh-agent-presets':
+        specifier: workspace:^
+        version: link:../../packages/preset/agent-presets
       '@mutantcat/dsh-agent-tool-presentation':
         specifier: workspace:^
         version: link:../../packages/core/agent-tool-presentation
       '@mutantcat/dsh-anonymous-user-id':
         specifier: workspace:^
         version: link:../../packages/identity/anonymous-user-id
+      '@mutantcat/dsh-api-gateway':
+        specifier: workspace:^
+        version: link:../../packages/api/gateway
+      '@mutantcat/dsh-api-session-controller':
+        specifier: workspace:^
+        version: link:../../packages/api/session-controller
+      '@mutantcat/dsh-api-settings-controller':
+        specifier: workspace:^
+        version: link:../../packages/api/settings-controller
+      '@mutantcat/dsh-api-workspace-controller':
+        specifier: workspace:^
+        version: link:../../packages/api/workspace-controller
       '@mutantcat/dsh-app-boot':
         specifier: workspace:^
         version: link:../../packages/boot/app-boot
@@ -12769,15 +12793,36 @@ importers:
       '@mutantcat/dsh-authorization':
         specifier: workspace:^
         version: link:../../packages/credentials/authorization
+      '@mutantcat/dsh-base':
+        specifier: workspace:^
+        version: link:../../packages/bundle/base
       '@mutantcat/dsh-bash-local':
         specifier: workspace:^
         version: link:../../packages/shell/bash-local
       '@mutantcat/dsh-brand':
         specifier: workspace:^
         version: link:../../packages/util/brand
+      '@mutantcat/dsh-client-connection':
+        specifier: workspace:^
+        version: link:../../packages/client/connection
+      '@mutantcat/dsh-client-file-upload':
+        specifier: workspace:^
+        version: link:../../packages/client/file-upload
+      '@mutantcat/dsh-client-ui-directory-picker-browse':
+        specifier: workspace:^
+        version: link:../../packages/client/ui-directory-picker-browse
+      '@mutantcat/dsh-client-ui-directory-picker-native':
+        specifier: workspace:^
+        version: link:../../packages/client/ui-directory-picker-native
+      '@mutantcat/dsh-cmdline':
+        specifier: workspace:^
+        version: link:../../packages/boot/cmdline
       '@mutantcat/dsh-command-compact':
         specifier: workspace:^
         version: link:../../packages/compaction/command-compact
+      '@mutantcat/dsh-command-feedback':
+        specifier: workspace:^
+        version: link:../../packages/feedback/command-feedback
       '@mutantcat/dsh-command-goal':
         specifier: workspace:^
         version: link:../../packages/goal/command-goal
@@ -12805,6 +12850,9 @@ importers:
       '@mutantcat/dsh-deepseek-llm-api-extensions':
         specifier: workspace:^
         version: link:../../packages/llm/deepseek-llm-api-extensions
+      '@mutantcat/dsh-file-reference':
+        specifier: workspace:^
+        version: link:../../packages/context/file-reference
       '@mutantcat/dsh-fs':
         specifier: workspace:^
         version: link:../../packages/fs/fs
@@ -12823,6 +12871,9 @@ importers:
       '@mutantcat/dsh-goal-round-driver':
         specifier: workspace:^
         version: link:../../packages/goal/goal-round-driver
+      '@mutantcat/dsh-headless':
+        specifier: workspace:^
+        version: link:../../packages/bundle/headless
       '@mutantcat/dsh-home-paths':
         specifier: workspace:^
         version: link:../../packages/util/home-paths
@@ -12835,9 +12886,27 @@ importers:
       '@mutantcat/dsh-hooks-codex':
         specifier: workspace:^
         version: link:../../packages/hooks/hooks-codex
+      '@mutantcat/dsh-host-directory-picker':
+        specifier: workspace:^
+        version: link:../../packages/host/directory-picker
+      '@mutantcat/dsh-host-directory-picker-auto':
+        specifier: workspace:^
+        version: link:../../packages/host/directory-picker-auto
+      '@mutantcat/dsh-host-directory-picker-browse':
+        specifier: workspace:^
+        version: link:../../packages/host/directory-picker-browse
+      '@mutantcat/dsh-host-directory-picker-native':
+        specifier: workspace:^
+        version: link:../../packages/host/directory-picker-native
+      '@mutantcat/dsh-host-frontend-static':
+        specifier: workspace:^
+        version: link:../../packages/host/frontend-static
       '@mutantcat/dsh-host-plugin-inventory':
         specifier: workspace:^
         version: link:../../packages/host/plugin-inventory
+      '@mutantcat/dsh-host-webserver':
+        specifier: workspace:^
+        version: link:../../packages/host/webserver
       '@mutantcat/dsh-http-proxy':
         specifier: workspace:^
         version: link:../../packages/util/http-proxy
@@ -12868,6 +12937,12 @@ importers:
       '@mutantcat/dsh-mcp-client':
         specifier: workspace:^
         version: link:../../packages/mcp/mcp-client
+      '@mutantcat/dsh-message-feedback':
+        specifier: workspace:^
+        version: link:../../packages/feedback/message-feedback
+      '@mutantcat/dsh-native-command':
+        specifier: workspace:^
+        version: link:../../packages/util/native-command
       '@mutantcat/dsh-output-retention':
         specifier: workspace:^
         version: link:../../packages/util/output-retention
@@ -12910,9 +12985,15 @@ importers:
       '@mutantcat/dsh-scope':
         specifier: workspace:^
         version: link:../../packages/core/scope
+      '@mutantcat/dsh-sdk-app':
+        specifier: workspace:^
+        version: link:../../packages/bundle/sdk-app
       '@mutantcat/dsh-sdk-jsonrpc-server':
         specifier: workspace:^
         version: link:../../packages/sdk/server
+      '@mutantcat/dsh-sdk-minimal':
+        specifier: workspace:^
+        version: link:../../packages/bundle/sdk-minimal
       '@mutantcat/dsh-sdk-protocol':
         specifier: workspace:^
         version: link:../../packages/sdk/protocol
@@ -12967,6 +13048,12 @@ importers:
       '@mutantcat/dsh-spill':
         specifier: workspace:^
         version: link:../../packages/spill/spill
+      '@mutantcat/dsh-storage':
+        specifier: workspace:^
+        version: link:../../packages/storage/storage
+      '@mutantcat/dsh-storage-domain':
+        specifier: workspace:^
+        version: link:../../packages/storage/storage-domain
       '@mutantcat/dsh-subagent':
         specifier: workspace:^
         version: link:../../packages/subagent/subagent
@@ -13072,6 +13159,9 @@ importers:
       '@mutantcat/dsh-typert-protocol':
         specifier: workspace:^
         version: link:../../packages/typert/protocol
+      '@mutantcat/dsh-typert-registry':
+        specifier: workspace:^
+        version: link:../../packages/typert/registry
       '@mutantcat/dsh-user-approval':
         specifier: workspace:^
         version: link:../../packages/interaction/user-approval
@@ -13084,9 +13174,15 @@ importers:
       '@mutantcat/dsh-util-values':
         specifier: workspace:^
         version: link:../../packages/util/values
+      '@mutantcat/dsh-util-workspace-path':
+        specifier: workspace:^
+        version: link:../../packages/util/workspace-path
       '@mutantcat/dsh-web':
         specifier: workspace:^
         version: link:../../packages/web/web
+      '@mutantcat/dsh-web-app':
+        specifier: workspace:^
+        version: link:../../packages/bundle/web-app
       '@mutantcat/dsh-web-fetch-http':
         specifier: workspace:^
         version: link:../../packages/web/web-fetch-http
@@ -13105,6 +13201,9 @@ importers:
       '@mutantcat/dsh-workflow-ptc':
         specifier: workspace:^
         version: link:../../packages/workflow/workflow-ptc
+      '@mutantcat/dsh-workspace':
+        specifier: workspace:^
+        version: link:../../packages/workspace/workspace
       '@mutantcat/schemastery':
         specifier: link:../../vendor/schemastery
         version: link:../../vendor/schemastery

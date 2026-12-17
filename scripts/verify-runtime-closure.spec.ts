@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { verifyRuntimeClosure } from './verify-runtime-closure.ts'
 
@@ -60,7 +60,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.presetCount).toBe(1)
     expect(result.failures).toEqual([
@@ -81,7 +81,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.failures).toEqual([
       'standard preset -> @scope/conditional (linux-arm64, linux-x64, macos-arm64, macos-x64, win-x64)',
@@ -100,7 +100,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.failures).toEqual([])
   })
@@ -115,7 +115,7 @@ describe('verifyRuntimeClosure', () => {
 `,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.failures).toEqual([
       'standard preset -> @scope/plugin [runtime dependency is "1.2.3"; expected workspace:] (linux-arm64, linux-x64, macos-arm64, macos-x64, win-x64)',
@@ -128,7 +128,7 @@ describe('verifyRuntimeClosure', () => {
       'python/sdk-runtime/platforms.json': platforms,
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.presetCount).toBe(0)
     expect(result.failures).toEqual([
@@ -143,7 +143,7 @@ describe('verifyRuntimeClosure', () => {
       'packages/preset/agent-presets/presets/standard/agent.cordis.yml': '[]\n',
     })
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.failures).toEqual([
       'python/sdk-runtime/platforms.json defines no runtime targets',
@@ -163,9 +163,36 @@ describe('verifyRuntimeClosure', () => {
     workspace(root, '@scope/required', {})
     workspace(root, '@scope/optional', {})
 
-    const result = await verifyRuntimeClosure(root)
+    const result = await verifyRuntimeClosure(root, undefined, [])
 
     expect(result.workspacePackageCount).toBe(1)
     expect(result.failures).toEqual(['runtime -> @scope/root -> @scope/required'])
+  })
+
+  it('requires every shipped profile bundle in the runtime deploy manifest', async () => {
+    const root = fixture({
+      'python/sdk-runtime/package.json': {
+        name: 'runtime',
+        dependencies: { '@scope/base': 'workspace:^', '@scope/mode': '1.2.3' },
+      },
+      'python/sdk-runtime/platforms.json': platforms,
+      'packages/preset/agent-presets/presets/standard/agent.cordis.yml': '[]\n',
+    })
+
+    const result = await verifyRuntimeClosure(root, undefined, [
+      ['@scope/base', '@scope/mode'],
+      ['@scope/base', '@scope/missing'],
+    ])
+
+    expect(result.failures).toEqual([
+      'shipped profile -> @scope/mode [runtime dependency is "1.2.3"; expected workspace:]',
+      'shipped profile -> @scope/missing',
+    ])
+  })
+
+  it('ships every bundle declared by the real profile templates', async () => {
+    const result = await verifyRuntimeClosure(resolve(import.meta.dirname, '..'))
+
+    expect(result.failures).toEqual([])
   })
 })

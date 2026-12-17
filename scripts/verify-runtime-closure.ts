@@ -1,14 +1,15 @@
 /**
- * Verify that the executable deploy manifest supplies every plugin referenced
- * by a shipped agent preset and every required workspace peer in its dependency
- * graph. With auto peer installation disabled, either omission can otherwise
- * fail only when Cordis loads the packaged plugin.
+ * Verify that the executable deploy manifest supplies every shipped profile
+ * bundle, every plugin referenced by an agent preset, and every required
+ * workspace peer in its dependency graph. With auto peer installation disabled,
+ * an omission can otherwise fail only when Cordis loads the packaged plugin.
  */
 import { globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isCordisGroupEntry, loadCordisYaml } from './cordis-yaml.ts'
+import { PROFILE_TEMPLATES } from '../packages/boot/app-boot/src/profile.ts'
 
 interface PackageManifest {
   name?: string
@@ -39,14 +40,16 @@ export interface RuntimeClosureResult {
 }
 
 /**
- * Check that the runtime manifest contains every shipped-preset plugin and workspace peer.
+ * Check that the runtime manifest contains every shipped profile bundle, preset plugin, and workspace peer.
  * @param root repository root containing the runtime manifest and shipped presets.
  * @param manifestPath runtime manifest path relative to {@link root}.
+ * @param profileBundles ordered bundle lists from the shipped profile templates.
  * @returns the discovered preset count, reachable workspace package count, and violations.
  */
 export async function verifyRuntimeClosure(
   root: string,
   manifestPath = 'python/sdk-runtime/package.json',
+  profileBundles: readonly (readonly string[])[] = Object.values(PROFILE_TEMPLATES).map(template => template.bundles),
 ): Promise<RuntimeClosureResult> {
   const runtimeManifest = await loadManifest(resolve(root, manifestPath))
   const runtimeName = runtimeManifest.name ?? manifestPath
@@ -67,6 +70,7 @@ export async function verifyRuntimeClosure(
   const failures: string[] = []
   if (presetPaths.length === 0) failures.push(`no agent presets matched ${AGENT_PRESET_GLOB}`)
   if (targets.length === 0) failures.push('python/sdk-runtime/platforms.json defines no runtime targets')
+  failures.push(...missingProfileBundles(runtimeDependencies, profileBundles))
   failures.push(...await missingPresetPlugins(root, runtimeDependencies, presetPaths, targets))
   for (let index = 0; index < queue.length; index += 1) {
     const packageName = queue[index]
@@ -106,7 +110,7 @@ if (process.argv[1] !== undefined && import.meta.filename === resolve(process.ar
   })
   const result = await verifyRuntimeClosure(root, values.manifest)
   if (result.failures.length > 0) {
-    console.error('verify-runtime-closure: preset plugins or required workspace peers are missing from python/sdk-runtime dependencies:')
+    console.error('verify-runtime-closure: profile bundles, preset plugins, or required workspace peers are missing from python/sdk-runtime dependencies:')
     for (const failure of result.failures) console.error(`  ${failure}`)
     process.exitCode = 1
   } else {
@@ -114,6 +118,22 @@ if (process.argv[1] !== undefined && import.meta.filename === resolve(process.ar
       `verify-runtime-closure: ${result.presetCount} agent presets and ${result.workspacePackageCount} workspace packages form a closed runtime dependency graph.`,
     )
   }
+}
+
+function missingProfileBundles(
+  runtimeDependencies: Readonly<Record<string, string>>,
+  profileBundles: readonly (readonly string[])[],
+): string[] {
+  const failures: string[] = []
+  for (const bundles of profileBundles) {
+    for (const bundle of bundles) {
+      const version = runtimeDependencies[bundle]
+      if (version?.startsWith('workspace:') === true) continue
+      const declaration = version === undefined ? '' : ` [runtime dependency is ${JSON.stringify(version)}; expected workspace:]`
+      failures.push(`shipped profile -> ${bundle}${declaration}`)
+    }
+  }
+  return failures
 }
 
 async function missingPresetPlugins(
