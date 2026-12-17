@@ -395,9 +395,9 @@ export class SessionCommandController {
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
         const resumePaused = agent.status === 'paused'
         if (resumePaused && request.mode === 'queue') {
-          agent.resume()
           agent.steer(message, { priority: true })
           binding.commit()
+          agent.resume()
           return { accepted: true }
         }
         if (request.mode === 'steer') agent.steer(message)

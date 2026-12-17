@@ -135,7 +135,7 @@ mod macos {
                             &window,
                             WebviewBuilder::new("browser-fixture", WebviewUrl::External(format!("http://{address}/document").parse().unwrap()))
                                 .on_navigation(move |url| {
-                                    let _ = url_changed.send(url);
+                                    let _ = url_changed.send(url.to_string());
                                     true
                                 })
                                 .on_page_load(move |_, page| {
