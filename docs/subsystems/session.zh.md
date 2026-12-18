@@ -858,10 +858,17 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 
 /**
  * Select one Session-local model after explicitly resuming the Session.
- * @param request - Session identity, requested selection, and whether to cut the running turn's step short with it.
+ * @param request - Session identity and requested selection; active requests are never interrupted.
  * @returns the normalized selection installed for the Session.
  */
 @Remote('selectModel') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
+
+/**
+ * Validate and persist the advisor configuration for one Session.
+ * @param request - Session identity and complete advisor configuration.
+ * @returns the normalized advisor configuration.
+ */
+@Remote('setAdvisorMode') setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue>
 
 /**
  * Describe every currently routable model for Host-generation selectors.
@@ -931,7 +938,7 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
  * @param request - Session whose active Agent turn is cancelled.
  * @returns acknowledgement that cancellation was requested.
  */
-@Remote('cancel') cancel(request: SessionCancelRequest): SessionCancelValue
+@Remote('cancel') cancel(request: SessionCancelRequest): Promise<SessionCancelValue>
 
 /**
  * Park one running Agent turn between steps; {@link resume} continues it from

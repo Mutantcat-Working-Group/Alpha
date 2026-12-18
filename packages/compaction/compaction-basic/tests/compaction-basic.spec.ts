@@ -36,6 +36,16 @@ declare module '@mutantcat/dsh-llm' {
   }
 }
 
+declare module '@mutantcat/dsh-session/types' {
+  interface SessionEventMap {
+    'model/selection': {
+      readonly provider: string
+      readonly model: string
+      readonly reasoningEffort?: string
+    }
+  }
+}
+
 const SIGNAL = new AbortController().signal
 const MODEL = 'test-model'
 
@@ -712,7 +722,40 @@ describe('pressure measurement and retention', () => {
     const result = await compactIfNeeded(compact, session, 'pressure', 'fallback')
     expect(result).not.toBeNull()
     expect(session.requestHeader()?.config.model).toBe('actual')
-    expect(measure.mock.calls[0]).toEqual([session])
+    expect(measure.mock.calls[0]).toEqual([session, session.requestHeader()])
+  })
+
+  it('uses a pending model selection for pressure compaction', async () => {
+    const ctx = createContext()
+    ctx.llm.registerAdapter(['next-route'], new ContextAdapter(1_000))
+    const compact = service({
+      auto: false,
+      thresholdRatio: 0.5,
+      retainTokens: 0,
+      modelPolicies: [{
+        provider: 'next-route',
+        model: 'next-model',
+        thresholdRatio: 0.2,
+      }],
+    }, ctx)
+    const session = conversation(4)
+    session.append('model/selection', {
+      provider: 'next-route',
+      model: 'next-model',
+      reasoningEffort: 'high',
+    })
+    const measure = vi.spyOn(ctx.tokenMeter, 'measure')
+
+    const result = await compactIfNeeded(compact, session)
+    expect(result).not.toBeNull()
+    expect(measure.mock.calls[0]?.[1]).toMatchObject({
+      config: {
+        provider: 'next-route',
+        model: 'next-model',
+        reasoningEffort: 'high',
+      },
+    })
+    expect(session.requestHeader()?.config).toEqual({ provider: MODEL, model: MODEL })
   })
 
   it('declines when envelope pressure is high but the surface has no compactable range', async () => {

@@ -88,7 +88,7 @@ Alpha does not rebuild the plugin ecosystem; it wires the existing ones in. Ever
 
 ### 8. Community
 
-- Type `/feedback` in a session, or rate any reply thumbs up/down and fill in a category with details; feedback is recorded with that conversation log.
+- Alpha is maintained independently and does not upload sessions or telemetry to DeepSeek or any upstream service; feedback surfaces are disabled by default.
 - Tag plugin repositories with [`dsh-plugin`](https://github.com/topics/dsh-plugin) so others can find them.
 - Agent participants follow [AGENTS.md](AGENTS.md).
 

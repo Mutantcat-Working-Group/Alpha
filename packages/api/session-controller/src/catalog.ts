@@ -3,6 +3,8 @@
 import type { Context } from '@mutantcat/cordis'
 import type {
   ModelCatalog,
+  ModelCatalogFailure,
+  ModelCatalogModel,
   ModelReasoning,
   ModelSelection,
 } from './types.ts'
@@ -21,30 +23,52 @@ export async function buildModelCatalog(
   const catalog = await Promise.all(providers.map(async (provider) => {
     try {
       const models = await ctx.llm.listModels(provider.id)
-      const entries = await Promise.all(models.map(async (model) => {
-        const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)
-        const reasoning: ModelReasoning | undefined = resolved.reasoning === undefined
-          ? undefined
-          : {
-            efforts: resolved.reasoning.efforts.map(effort => ({
-              id: effort.id,
-              name: effort.name,
-              ...(effort.description === undefined ? {} : { description: effort.description }),
-            })),
-            ...(resolved.reasoning.defaultEffort === undefined
-              ? {}
-              : { defaultEffort: resolved.reasoning.defaultEffort }),
+      const modelResults = await Promise.all(models.map(async (model) => {
+        try {
+          const resolved = await ctx.llm.resolveModelInfo(provider.id, model.id)
+          const reasoning: ModelReasoning | undefined = resolved.reasoning === undefined
+            ? undefined
+            : {
+              efforts: resolved.reasoning.efforts.map(effort => ({
+                id: effort.id,
+                name: effort.name,
+                ...(effort.description === undefined ? {} : { description: effort.description }),
+              })),
+              ...(resolved.reasoning.defaultEffort === undefined
+                ? {}
+                : { defaultEffort: resolved.reasoning.defaultEffort }),
+            }
+          return {
+            entry: {
+              id: model.id,
+              name: model.name,
+              ...(model.description === undefined ? {} : { description: model.description }),
+              ...(reasoning === undefined ? {} : { reasoning }),
+              ...(resolved.inputModalities === undefined
+                ? {}
+                : { inputModalities: [...resolved.inputModalities] }),
+            },
           }
-        return {
-          id: model.id,
-          name: model.name,
-          ...(model.description === undefined ? {} : { description: model.description }),
-          ...(reasoning === undefined ? {} : { reasoning }),
+        } catch (error) {
+          // Selection validates the exact route through this same lookup, so
+          // listing a model here would advertise a choice guaranteed to fail.
+          return {
+            failure: {
+              id: `${provider.id}/${model.id}`,
+              name: `${provider.name} / ${model.name}`,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          }
         }
       }))
+      const entries: ModelCatalogModel[] = modelResults.flatMap(result =>
+        'entry' in result ? [result.entry] : [])
+      const modelFailures: ModelCatalogFailure[] = modelResults.flatMap(result =>
+        'failure' in result ? [result.failure] : [])
       return {
         kind: 'group' as const,
         group: { id: provider.id, name: provider.name, models: entries },
+        failures: modelFailures,
       }
     } catch (error) {
       return {
@@ -62,6 +86,6 @@ export async function buildModelCatalog(
     routableProviders: providers.map(provider => provider.id),
     groups: catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
       .filter(group => group.models.length > 0),
-    failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+    failures: catalog.flatMap(item => item.kind === 'group' ? item.failures : [item.failure]),
   }
 }

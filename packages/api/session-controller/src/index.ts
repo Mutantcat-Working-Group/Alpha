@@ -64,6 +64,8 @@ import type {
   SessionSearchValue,
   SessionSelectModelRequest,
   SessionSelectModelValue,
+  SessionSetAdvisorModeRequest,
+  SessionSetAdvisorModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
 } from './types.ts'
@@ -278,12 +280,22 @@ export class SessionController extends TypertRemoteService {
 
   /**
    * Select one Session-local model after explicitly resuming the Session.
-   * @param request - Session identity, requested selection, and whether to cut the running turn's step short with it.
+   * @param request - Session identity and requested selection; active requests are never interrupted.
    * @returns the normalized selection installed for the Session.
    */
   @Remote('selectModel')
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     return this.commands.selectModel(request)
+  }
+
+  /**
+   * Validate and persist the advisor configuration for one Session.
+   * @param request - Session identity and complete advisor configuration.
+   * @returns the normalized advisor configuration.
+   */
+  @Remote('setAdvisorMode')
+  setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue> {
+    return this.commands.setAdvisorMode(request)
   }
 
   /**
@@ -405,7 +417,7 @@ export class SessionController extends TypertRemoteService {
    * @returns acknowledgement that cancellation was requested.
    */
   @Remote('cancel')
-  cancel(request: SessionCancelRequest): SessionCancelValue {
+  cancel(request: SessionCancelRequest): Promise<SessionCancelValue> {
     return this.commands.cancel(request)
   }
 

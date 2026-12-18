@@ -1,6 +1,6 @@
 {
   "name": "@mutantcat/dsh-advisor",
-  "description": "Optional advisor model tool over the subagent spawn provider",
+  "description": "Optional per-Session advisor model tool over the subagent spawn provider",
   "version": "1.0.20261217",
   "publishConfig": {
     "access": "public"
@@ -33,7 +33,8 @@
     "@mutantcat/cordis-plugin-include": "workspace:^",
     "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
-    "@mutantcat/dsh-settings": "workspace:^",
+    "@mutantcat/dsh-scope": "workspace:^",
+    "@mutantcat/dsh-session-projection": "workspace:^",
     "@mutantcat/dsh-subagent": "workspace:^",
     "@mutantcat/dsh-tools": "workspace:^"
   },
@@ -42,10 +43,9 @@
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
+    "@mutantcat/dsh-scope": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
     "@mutantcat/dsh-session-projection": "workspace:^",
-    "@mutantcat/dsh-settings": "workspace:^",
-    "@mutantcat/dsh-settings-file": "workspace:^",
     "@mutantcat/dsh-subagent": "workspace:^",
     "@mutantcat/dsh-system-prompt": "workspace:^",
     "@mutantcat/dsh-tools": "workspace:^"

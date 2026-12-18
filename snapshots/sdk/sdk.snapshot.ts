@@ -897,6 +897,14 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
       if (scenario.name === 'advisor-swarm') {
         expect(ordered).toHaveLength(4)
         const parentEvents = records(ordered[0]!.content)
+        expect(parentEvents.filter(event => event.type === 'advisor/mode')).toMatchObject([
+          {
+            data: {
+              enabled: true,
+              model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+            },
+          },
+        ])
         expect(parentEvents.filter(event => event.type === 'swarm/mode')).toMatchObject([
           { data: { active: true } },
         ])

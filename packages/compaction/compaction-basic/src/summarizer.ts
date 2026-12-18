@@ -11,6 +11,7 @@ import type {
   ContentBlock, FinishReason, GenerateOptions, Message, RequestMessage, TokenUsage, ToolSchema,
 } from '@mutantcat/dsh-llm'
 import type { Agent } from '@mutantcat/dsh-agent'
+import type { EpochHeader } from '@mutantcat/dsh-session'
 
 interface SummaryConfig {
   readonly summarizationProvider: string
@@ -115,6 +116,7 @@ export type SummaryResult = {
  * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
  * @param agent - supplies routed-model history, fallback model, and session id.
  * @param signal - optional cancellation forwarded to the adapter.
+ * @param header - exact effective request header chosen for this compaction.
  * @returns safe text-only summary blocks and the exact call envelope and output.
  */
 export async function summarizeWithLlm(
@@ -123,8 +125,9 @@ export async function summarizeWithLlm(
   input: SummarizationInput,
   agent: Agent,
   signal?: AbortSignal,
+  header?: EpochHeader,
 ): Promise<SummaryResult> {
-  const latest = agent.session.requestHeader()?.config
+  const latest = header?.config
   const configured = config.summarizationProvider.length === 0
     ? undefined
     : { provider: config.summarizationProvider, model: config.summarizationModel }

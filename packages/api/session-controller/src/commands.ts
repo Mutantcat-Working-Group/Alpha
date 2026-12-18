@@ -4,20 +4,22 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@mutantcat/cordis'
 import { brandString } from '@mutantcat/dsh-brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@mutantcat/dsh-agent'
-import { AttachmentError } from '@mutantcat/dsh-attachment'
-import type {
-  AttachmentAdmissionPart, FileAttachmentRef, ImageAttachmentRef,
+import {
+  AttachmentAdmissionPart, AttachmentError, FileAttachmentRef, ImageAttachmentRef,
 } from '@mutantcat/dsh-attachment'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { FileUploadReceiptId } from '@mutantcat/dsh-client-file-upload/types'
 import type {} from '@mutantcat/dsh-client-file-upload'
+import type { JobRegistry } from '@mutantcat/dsh-jobs'
 import {
-  ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
+  LlmError, ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
 } from '@mutantcat/dsh-llm'
-import type { MessageSource } from '@mutantcat/dsh-llm'
+import type { LlmCallConfig, MessageSource } from '@mutantcat/dsh-llm'
 import { SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@mutantcat/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@mutantcat/dsh-session-query'
 import { SessionTitleInvalidError } from '@mutantcat/dsh-session-title'
+import type {} from '@mutantcat/dsh-subagent'
 import { canonicalClientTimeZone } from '@mutantcat/dsh-util-time'
 import { assertNever, deepFreeze, snapshotJsonValue } from '@mutantcat/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@mutantcat/dsh-typert-protocol'
@@ -51,6 +53,8 @@ import type {
   SessionRenameValue,
   SessionSelectModelRequest,
   SessionSelectModelValue,
+  SessionSetAdvisorModeRequest,
+  SessionSetAdvisorModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
   SessionRequestId,
@@ -138,13 +142,10 @@ export class SessionCommandController {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
       try {
-        const resolved = await this.ctx.llm.resolveCallConfig({
+        const resolved = await resolveModelRoute(this.ctx, {
           provider: request.provider,
           model: request.model,
-          ...(request.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: ReasoningEffortId(request.reasoningEffort) }),
-        })
+        }, request.reasoningEffort)
         const selected: AgentModelSelection = {
           provider: resolved.provider,
           model: resolved.model,
@@ -153,15 +154,8 @@ export class SessionCommandController {
             : { reasoningEffort: resolved.reasoningEffort }),
         }
         this.agents.selectForNextRequest(agent, selected)
-        // The selection is installed first, so the step admitted after the cut
-        // assembles its request from it. An idle or between-step Agent has no
-        // provider wait to cut and keeps the parked selection. A parked turn
-        // has no generation running to stop either, so the cut releases the
-        // park instead: the turn the user asked to continue now continues, and
-        // its next step assembles from the selection just installed.
-        if (request.immediate === true) {
-          if (!agent.interruptModelStep() && agent.status === 'paused') agent.resume()
-        }
+        // The active request keeps its assembled route. Later prompt
+        // assemblies read this selection without cancelling or resuming work.
         try {
           await this.ctx.agentDefaultModel.saveSelection(selected)
         } catch (error) {
@@ -176,6 +170,95 @@ export class SessionCommandController {
           'session/model-unavailable',
           error instanceof Error ? error.message : String(error),
           { provider: request.provider, model: request.model },
+        )
+      }
+    })
+  }
+
+  /**
+   * Validate and persist one Session's advisor switch and route.
+   * @param request - Session identity and complete advisor configuration.
+   * @returns the normalized advisor configuration.
+   */
+  async setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue> {
+    const agent = await this.resolveAgent(request.sessionId)
+    return this.agents.serializeImageAdmission(agent, async () => {
+      try {
+        const input = request.settings
+        if (input.model !== undefined && (
+          input.model.provider.trim().length === 0
+          || input.model.model.trim().length === 0
+          || (input.model.reasoningEffort !== undefined
+            && input.model.reasoningEffort.trim().length === 0)
+        )) {
+          throw new RemoteError(
+            'session/model-unavailable',
+            'advisor model route fields must be non-empty',
+            {
+              provider: input.model.provider,
+              model: input.model.model,
+            },
+          )
+        }
+        if (input.enabled && input.model === undefined) {
+          throw new RemoteError('session/model-unavailable', 'advisor mode requires a model', {
+            provider: '',
+            model: '',
+          })
+        }
+        let settings: AdvisorSettings = { enabled: input.enabled }
+        if (input.model !== undefined) {
+          if (input.enabled) {
+            const route = {
+              provider: input.model.provider,
+              model: input.model.model,
+            }
+            const resolved = await resolveModelRoute(
+              this.ctx,
+              route,
+              input.model.reasoningEffort,
+            )
+            settings = {
+              enabled: true,
+              model: {
+                provider: resolved.provider,
+                model: resolved.model,
+                ...(resolved.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: resolved.reasoningEffort }),
+              },
+            }
+          }
+          else {
+            // Disabling keeps the stored route so re-enabling can restore it,
+            // without requiring that retired or unconfigured route to resolve.
+            settings = {
+              enabled: false,
+              model: {
+                provider: input.model.provider,
+                model: input.model.model,
+                ...(input.model.reasoningEffort === undefined
+                  ? {}
+                  : { reasoningEffort: input.model.reasoningEffort }),
+              },
+            }
+          }
+        }
+        else if (!input.enabled) {
+          const current = this.ctx.sessionProjections.stateOf(agent.session, 'advisorMode')
+          settings = {
+            enabled: false,
+            ...(current?.model === undefined ? {} : { model: { ...current.model } }),
+          }
+        }
+        agent.session.appendIgnorable('advisor/mode', settings)
+        return { settings }
+      } catch (error) {
+        if (remoteErrorOf(error) !== undefined) throw error
+        throw new RemoteError(
+          'session/model-unavailable',
+          error instanceof Error ? error.message : String(error),
+          { provider: request.settings.model?.provider ?? '', model: request.settings.model?.model ?? '' },
         )
       }
     })
@@ -546,7 +629,7 @@ export class SessionCommandController {
    * @param request - Session whose active Agent turn is cancelled.
    * @returns acknowledgement that cancellation was requested.
    */
-  cancel(request: SessionCancelRequest): SessionCancelValue {
+  async cancel(request: SessionCancelRequest): Promise<SessionCancelValue> {
     const agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined) {
       throw new RemoteError(
@@ -558,8 +641,91 @@ export class SessionCommandController {
     if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
-    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    const descendants = this.collectSubagentDescendants(agent)
+    const subagents = this.ctx.get('subagents')
+    // Install the temporary stop scope and begin descendant disposal
+    // synchronously, before cancel() yields to the root loop or any child's
+    // settlement watcher can deliver a notice back into the stopped root.
+    const stoppingDescendants = subagents?.stopContinuableDescendants([agent])
+      .catch((error: unknown) => {
+        this.ctx.logger.warn(
+          `session-controller: failed to stop subagent descendants while cancelling "${agent.id}": ${String(error)}`,
+        )
+      })
+    let cancellationError: unknown
+    let cancellationFailed = false
+    try {
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+    } catch (error: unknown) {
+      cancellationError = error
+      cancellationFailed = true
+    }
+    const jobs = this.ctx.get('jobs')
+    if (jobs !== undefined) {
+      for (const owner of [agent, ...descendants]) this.cancelOwnedSubagentJobs(jobs, owner)
+    }
+    if (cancellationFailed) throw cancellationError
+    await stoppingDescendants
     return { accepted: true }
+  }
+
+  /**
+   * Collect live uninterrupted subagent descendants without including ordinary
+   * forks or unrelated Sessions.
+   * @param root - ordinary Agent whose cancellation owns the descendant snapshot.
+   * @returns live subagent Agents in breadth-first parent-before-child order.
+   */
+  private collectSubagentDescendants(root: Agent): Agent[] {
+    const children = new Map<SessionId, Agent[]>()
+    for (const candidate of this.ctx.agents.list()) {
+      const header = candidate.session.header
+      if (header.origin !== 'subagent' || header.parentSession === undefined) continue
+      const siblings = children.get(header.parentSession)
+      if (siblings === undefined) children.set(header.parentSession, [candidate])
+      else siblings.push(candidate)
+    }
+    const seen = new Set<SessionId>([root.id])
+    const queue: Agent[] = [root]
+    const descendants: Agent[] = []
+    for (let index = 0; index < queue.length; index += 1) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- index stays inside queue.length.
+      const current = queue[index]!
+      for (const child of children.get(current.id) ?? []) {
+        if (seen.has(child.id)) continue
+        seen.add(child.id)
+        descendants.push(child)
+        queue.push(child)
+      }
+    }
+    return descendants
+  }
+
+  /**
+   * Stop active subagent jobs owned by one cancelled Agent while leaving bash
+   * and already-finished jobs untouched.
+   * @param jobs - optional job registry present in the composition.
+   * @param owner - cancelled root Agent or one of its live subagent descendants.
+   */
+  private cancelOwnedSubagentJobs(jobs: JobRegistry, owner: Agent): void {
+    try {
+      const snapshots = jobs.list(owner)
+      for (const job of snapshots) {
+        if (job.ownerSession !== owner.id
+          || job.kind !== 'subagent'
+          || (job.status !== 'running' && job.status !== 'stopping')) continue
+        try {
+          jobs.kill(job.id, owner, 'session cancelled')
+        } catch (error: unknown) {
+          this.ctx.logger.warn(
+            `session-controller: failed to stop subagent job "${job.id}" while cancelling "${owner.id}": ${String(error)}`,
+          )
+        }
+      }
+    } catch (error: unknown) {
+      this.ctx.logger.warn(
+        `session-controller: failed to list jobs while cancelling "${owner.id}": ${String(error)}`,
+      )
+    }
   }
 
   /**
@@ -758,4 +924,37 @@ function referencedImage(
 
 function routeServed(ctx: Context, provider: string): boolean {
   return ctx.llm.listProviders().some(entry => entry.id === provider)
+}
+
+/**
+ * Resolve one model route, discarding a saved reasoning effort the exact
+ * model no longer advertises. Other resolution failures remain fatal.
+ * @param ctx - Host context carrying the LLM service.
+ * @param route - provider and provider-owned model identity.
+ * @param reasoningEffort - optional saved effort from a previous selection.
+ * @returns the route normalized against the current model capabilities.
+ */
+async function resolveModelRoute(
+  ctx: Context,
+  route: { readonly provider: string; readonly model: string },
+  reasoningEffort: string | undefined,
+): Promise<LlmCallConfig> {
+  const requested: LlmCallConfig = {
+    ...route,
+    ...(reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
+  }
+  try {
+    return await ctx.llm.resolveCallConfig(requested)
+  } catch (error) {
+    if (
+      reasoningEffort === undefined
+      || !(error instanceof LlmError)
+      || error.code !== 'UNSUPPORTED_REASONING_EFFORT'
+    ) {
+      throw error
+    }
+    return ctx.llm.resolveCallConfig(route)
+  }
 }

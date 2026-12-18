@@ -41,6 +41,13 @@
           "context": {
             "type": "string",
             "description": "Relevant code, constraints, or prior findings; the advisor does not inherit this conversation."
+          },
+          "attachmentIds": {
+            "type": "array",
+            "description": "Optional full image attachment ids (for example sha256:...) already present in this conversation to show the advisor.",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

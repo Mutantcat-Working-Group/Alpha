@@ -1,26 +1,6 @@
 {
   "initial": [
     {
-      "name": "ask_advisor",
-      "description": "Ask the configured advisor model for guidance. The advisor runs separately and does not change the executor model or session route.",
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "question": {
-            "type": "string",
-            "description": "The question for the advisor."
-          },
-          "context": {
-            "type": "string",
-            "description": "Relevant code, constraints, or prior findings; the advisor does not inherit this conversation."
-          }
-        },
-        "required": [
-          "question"
-        ]
-      }
-    },
-    {
       "name": "create_goal",
       "description": "Create one persisted same-session completion goal when the current direct human request is a long-running objective that should continue across autonomous goal rounds. You may infer that intent without requiring the user to say \"create a goal\". Do not use this for trivial single-turn work. Execution rejects non-human and subagent authority.",
       "parameters": {

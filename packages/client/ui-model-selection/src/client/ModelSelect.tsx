@@ -26,10 +26,12 @@ import clsx from 'clsx'
 import type { ModelReasoningEffort, ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import {
   IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14,
-  IconDataOutline16, IconStopFill16, IconWarningOutline16, Toast,
+  IconDataOutline16, IconWarningOutline16, Toast,
 } from '@mutantcat/dsh-client-ui-primitives'
-import type { PropsLocale } from '@mutantcat/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, TranslateNS } from '@mutantcat/dsh-client-ui-slots'
+import { remoteErrorOf } from '@mutantcat/dsh-typert-protocol'
 import type { ModelSelectInjected, ModelSelectSeat } from './slots.ts'
+import type { ModelDirectoryState } from './directory.ts'
 import css from './ModelSelect.module.css'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
@@ -40,6 +42,17 @@ interface EffortChoice {
   key: string
   effort: string | undefined
   label: string
+}
+
+/** Advertised input capabilities for one exact model route. */
+function modelCapabilityLabel(
+  model: ModelDirectoryState['groups'][number]['models'][number],
+  t: TranslateNS<'model'>,
+): string {
+  if (model.inputModalities === undefined) return ''
+  return model.inputModalities.includes('image')
+    ? ` · ${t('capability.vision')}`
+    : ` · ${t('capability.textOnly')}`
 }
 
 /** Unplaced portal card: hidden but laid out at a fixed origin so offsetWidth/offsetHeight are real (Menu primitive's measure pass). */
@@ -53,20 +66,17 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  */
 export function ModelSelect(
   {
-    locked, available, directory, load, select, switchNow,
-    advisorSettings, setAdvisorModel, t,
+    locked, useAvailable, directory, load, select, setAdvisorModel, t,
   }:
-  ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
+  InjectFace<ModelSelectInjected> & { locked: boolean } & PropsLocale<'model'>,
 ) {
+  const available = useAvailable(value => value)
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
-  const advisor = useSyncExternalStore(
-    fn => advisorSettings.subscribe(fn),
-    () => advisorSettings.getSnapshot(),
-  )
-  const advisorMode = advisor.enabled ?? false
+  const advisor = state.advisor
+  const advisorMode = advisor.enabled
   const advisorModel = advisor.model ?? null
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
@@ -152,6 +162,11 @@ export function ModelSelect(
   const reload = (): void => {
     lastActionRef.current = 'load'
     load()
+  }
+
+  const refresh = (): void => {
+    lastActionRef.current = 'load'
+    load(true)
   }
 
   useEffect(() => {
@@ -353,11 +368,17 @@ export function ModelSelect(
 
   const settleAdvisorSelection = (error: unknown): void => {
     if (error === undefined) return
+    const remote = remoteErrorOf(error)
+    const message = remote === undefined
+      ? error instanceof Error ? error.message : JSON.stringify(error)
+      : remote.code === 'session/writer-held'
+        ? t('error.sessionInUse')
+        : `${remote.code}: ${remote.message}`
     toastSeq.current += 1
     setToast({
       seq: toastSeq.current,
       text: t('advisor.error', {
-        message: error instanceof Error ? error.message : JSON.stringify(error),
+        message,
       }),
     })
   }
@@ -405,17 +426,6 @@ export function ModelSelect(
       model: advisorSelection.model,
       ...effort === undefined ? {} : { reasoningEffort: effort },
     }).then(() => { close(true) }, settleAdvisorSelection)
-  }
-
-  /**
-   * Cut the running turn's in-flight model step so it continues under the
-   * selection already parked for it. The picker closes on acceptance: the
-   * point of the action is the transcript continuing, not the menu.
-   */
-  const applySwitchNow = (): void => {
-    if (state.current === null) return
-    lastActionRef.current = 'select'
-    void switchNow(state.current).then(settleSelection)
   }
 
   const waiting = state.current === null && state.status === 'loading'
@@ -556,40 +566,19 @@ export function ModelSelect(
 
           {pane === 'model' && (
             <>
-              {/* Offered only while the fold holds a selection the running turn
-                  has not used yet: the list above already shows it as current,
-                  and this is what makes it take effect before the turn's next
-                  step. The ordinary switch consumes it, so the row disappears
-                  by itself. */}
-              {pickerSeat === 'executor' && state.switchPending && state.current !== null && (
-                <div className={css.switchPending}>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={css.switchAction}
-                    disabled={busy}
-                    title={t('switch.hint', { model: modelLabel })}
-                    onClick={applySwitchNow}
-                  >
-                    <IconStopFill16 className={css.switchIcon} />
-                    <span className={css.switchLabel}>{t('switch.action')}</span>
-                  </button>
-                  <div className={css.switchHint}>{t('switch.hint', { model: modelLabel })}</div>
-                </div>
-              )}
               {state.status === 'loading' && (
                 <div className={css.status}>{t('status.loading')}</div>
               )}
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={css.error}>
                   <span>{t('error.action', { message: state.error })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+                  <button type="button" className={css.retry} onClick={refresh}>{t('retry')}</button>
                 </div>
               )}
               {state.failures.map(failure => (
                 <div className={css.warning} key={failure.id}>
                   <span>{t('warning.groupLoad', { name: failure.name, message: failure.message })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('retry')}</button>
+                  <button type="button" className={css.retry} onClick={refresh}>{t('retry')}</button>
                 </div>
               ))}
               {/* The trigger falls back to the durable provider/model id
@@ -610,6 +599,7 @@ export function ModelSelect(
                       <div className={css.groupTitle} id={headingId}>{group.name}</div>
                       {group.models.map((model) => {
                         const selected = activeSelection?.provider === group.id && activeSelection.model === model.id
+                        const capability = modelCapabilityLabel(model, t)
                         return (
                           <button
                             type="button"
@@ -617,7 +607,7 @@ export function ModelSelect(
                             aria-checked={selected}
                             className={clsx(css.option, selected && css.selected)}
                             key={model.id}
-                            title={model.name}
+                            title={`${model.name}${capability}`}
                             disabled={activeBusy}
                             onClick={() => {
                               const selection = { provider: group.id, model: model.id }
@@ -627,6 +617,7 @@ export function ModelSelect(
                           >
                             <span className={css.optionCopy}>
                               <span className={css.modelName}>{model.name}</span>
+                              {capability !== '' && <span className={css.capability}>{capability}</span>}
                             </span>
                             <span className={css.check}>
                               {selected ? <IconCheckOutline16 /> : null}
@@ -642,7 +633,7 @@ export function ModelSelect(
                 <div className={css.empty}>
                   <span>{t('empty.models')}</span>
                   <span>{t('empty.modelsHint')}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
+                  <button type="button" className={css.retry} onClick={refresh}>{t('action.reload')}</button>
                 </div>
               )}
             </>
@@ -653,7 +644,7 @@ export function ModelSelect(
               {state.error !== null && lastActionRef.current === 'load' && (
                 <div className={css.error}>
                   <span>{t('error.action', { message: state.error })}</span>
-                  <button type="button" className={css.retry} onClick={reload}>{t('action.reload')}</button>
+                  <button type="button" className={css.retry} onClick={refresh}>{t('action.reload')}</button>
                 </div>
               )}
               {activeEffortChoices.length === 0

@@ -170,6 +170,9 @@ export class SubagentContinuationManager {
           parent,
           create: {
             seed,
+            ...prepared.seed !== undefined && prepared.forkSeedEventState !== undefined
+              ? { forkSeedEventState: prepared.forkSeedEventState }
+              : {},
             meta: childSessionMeta(parent, childDepth, prepared.seed !== undefined),
             inheritedEventCount,
             delegatedPolicies,
@@ -400,6 +403,16 @@ export class SubagentContinuationManager {
    */
   async drainDescendants(parents: readonly Agent[]): Promise<void> {
     await this.activations.drainDescendants(parents)
+  }
+
+  /**
+   * Stop continuable descendants of exact live roots for a manual cancellation,
+   * then release the temporary admission block so the same root can delegate
+   * again.
+   * @param parents - exact live roots whose continuable descendants must stop.
+   */
+  async stopDescendants(parents: readonly Agent[]): Promise<void> {
+    await this.activations.stopDescendants(parents)
   }
 
   /**

@@ -37,9 +37,10 @@ describe('advisor settings row', () => {
     const view = render(<AdvisorRow {...props} />)
     const toggle = screen.getByRole('switch')
     expect(toggle.getAttribute('aria-checked')).toBe('false')
+    act(() => { instance.actions.sync(false, true, 1) })
     fireEvent.click(toggle)
     expect(setAdvisorMode).toHaveBeenCalledExactlyOnceWith(true)
-    act(() => { instance.actions.sync(true, 1) })
+    act(() => { instance.actions.sync(true, true, 2) })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByText('write failed')).toBeNull()
     act(() => { instance.actions.fail('write failed') })
@@ -47,14 +48,41 @@ describe('advisor settings row', () => {
     view.unmount()
   })
 
+  it('disables the switch when the visible session cannot change advisor mode', () => {
+    const instance = createAdvisorRowStore().create()
+    instance.actions.sync(false, false, 1)
+    const setAdvisorMode = vi.fn()
+    const store = instance.store
+    const props = {
+      store,
+      setAdvisorMode,
+      t,
+      runtime: {},
+      useStore: <T,>(select: (value: AdvisorRowState) => T) => useSyncExternalStore(
+        onChange => store.subscribe(onChange),
+        () => select(store.getSnapshot()),
+      ),
+    } as unknown as ComponentProps<typeof AdvisorRow>
+    render(<AdvisorRow {...props} />)
+    const toggle = screen.getByRole('switch') as HTMLButtonElement
+    expect(toggle.disabled).toBe(true)
+    fireEvent.click(toggle)
+    expect(setAdvisorMode).not.toHaveBeenCalled()
+    expect(screen.getByText(zh['advisor.unavailable'])).toBeTruthy()
+  })
+
   it('ignores stale revisions and clears an earlier failure on a newer sync', () => {
     const instance = createAdvisorRowStore().create()
     instance.actions.fail('old failure')
-    instance.actions.sync(true, 3)
+    instance.actions.sync(true, true, 3)
     instance.actions.fail('new failure')
-    instance.actions.sync(false, 2)
-    expect(instance.store.getSnapshot()).toEqual({ enabled: true, revision: 3, error: 'new failure' })
-    instance.actions.sync(false, 4)
-    expect(instance.store.getSnapshot()).toEqual({ enabled: false, revision: 4, error: null })
+    instance.actions.sync(false, true, 2)
+    expect(instance.store.getSnapshot()).toEqual({
+      enabled: true, available: true, revision: 3, error: 'new failure',
+    })
+    instance.actions.sync(false, true, 4)
+    expect(instance.store.getSnapshot()).toEqual({
+      enabled: false, available: true, revision: 4, error: null,
+    })
   })
 })

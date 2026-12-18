@@ -348,6 +348,19 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Stop continuable descendants of exact live roots for a manual Session
+   * cancellation, then release the temporary admission block so the same root
+   * can delegate again. Pending work on each root is not touched.
+   * @param parents - exact live roots whose continuable descendants must stop.
+   * @returns once every descendant Activation released its `AgentHandle`.
+   */
+  async stopContinuableDescendants(parents: readonly Agent[]): Promise<void> {
+    const manager = this.continuations
+    if (manager === undefined) return
+    await manager.stopDescendants(parents)
+  }
+
+  /**
    * Release selected resident continuable direct children of one exact live
    * parent. Other children of the same parent remain admitted and resident.
    * Absent targets and a manager-less composition are accepted no-ops.

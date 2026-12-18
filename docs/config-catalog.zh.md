@@ -222,7 +222,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/api/session-controller/src/index.ts:84`](../packages/api/session-controller/src/index.ts)
+来源：[`packages/api/session-controller/src/index.ts:86`](../packages/api/session-controller/src/index.ts)
 
 <a id="mutantcatdsh-api-settings-controller"></a>
 
@@ -3850,7 +3850,7 @@ export interface Config {
 这些插件通过 `cordis.yml` 中不含 `config:` 块的条目加载；它们未声明任何配置接口。
 
 - `@mutantcat/dsh-acp-app` — 需要 `cmdlineArgs`（[`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts)）
-- `@mutantcat/dsh-advisor` — 需要 `tools` · `subagents` · `settings`（[`packages/subagent/advisor/src/index.ts`](../packages/subagent/advisor/src/index.ts)）
+- `@mutantcat/dsh-advisor` — 需要 `tools` · `subagents` · `sessionProjections` · `agents`（[`packages/subagent/advisor/src/index.ts`](../packages/subagent/advisor/src/index.ts)）
 - `@mutantcat/dsh-agent`（[`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts)）
 - `@mutantcat/dsh-api-remotes` — 需要 `typertGateway`（[`packages/api/remotes/src/index.ts`](../packages/api/remotes/src/index.ts)）
 - `@mutantcat/dsh-api-workspace-controller` — 需要 `typert` · `workspaceRegistry`（[`packages/api/workspace-controller/src/index.ts`](../packages/api/workspace-controller/src/index.ts)）

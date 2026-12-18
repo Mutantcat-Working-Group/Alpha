@@ -1,18 +1,8 @@
-/** Shared advisor-mode settings schema without a UI or Host runtime dependency. */
+/** Shared durable advisor-mode schema and projection without a UI or Host runtime dependency. */
 
-import z from '@mutantcat/schemastery'
-
-/** Settings namespace shared by the model picker and advisor tool. */
-export const ADVISOR_SETTINGS_NAMESPACE = 'advisor-mode'
-
-/** Field carrying the advisor mode switch. */
-export const ADVISOR_MODE_FIELD = 'enabled'
-
-/** Field carrying the advisor model route. */
-export const ADVISOR_MODEL_FIELD = 'model'
-
-/** Default for the advisor switch when no stored preference exists. */
-export const DEFAULT_ADVISOR_MODE = false
+import { z as zod } from 'zod'
+import type { ProjectionDefinition } from '@mutantcat/dsh-session-projection/types'
+import type {} from '@mutantcat/dsh-session/types'
 
 /** Model route stored outside the Session execution selection. */
 export interface AdvisorModelSelection {
@@ -32,12 +22,44 @@ export interface AdvisorSettings {
   model?: AdvisorModelSelection
 }
 
-/** Durable advisor schema and wire validation envelope. */
-export const AdvisorSettingsSchema: z<AdvisorSettings> = z.object({
-  [ADVISOR_MODE_FIELD]: z.boolean().default(DEFAULT_ADVISOR_MODE),
-  [ADVISOR_MODEL_FIELD]: z.object({
-    provider: z.string(),
-    model: z.string(),
-    reasoningEffort: z.string().required(false),
-  }).required(false),
-})
+const advisorModelProjectionSchema = zod.object({
+  provider: zod.string().min(1),
+  model: zod.string().min(1),
+  reasoningEffort: zod.string().min(1).optional(),
+}).strict()
+
+const advisorModeProjectionSchema = zod.object({
+  enabled: zod.boolean(),
+  model: advisorModelProjectionSchema.optional(),
+}).strict() as unknown as zod.ZodType<AdvisorSettings>
+
+/** Fold the latest whole advisor configuration; unconfigured Sessions start off. */
+export const advisorModeProjectionDefinition = {
+  key: 'advisorMode',
+  stateSchema: advisorModeProjectionSchema,
+  init: () => ({ enabled: false }),
+  apply: (state, event) => event.type === 'advisor/mode' ? event.data : state,
+  wire: {
+    viewSchema: advisorModeProjectionSchema,
+    view: (state: AdvisorSettings) => state,
+  },
+  stateVersion: 1,
+} satisfies ProjectionDefinition<'advisorMode', AdvisorSettings>
+
+declare module '@mutantcat/dsh-session/types' {
+  interface SessionEventMap {
+    /** Complete replacement of this Session's advisor configuration. */
+    'advisor/mode': AdvisorSettings
+  }
+}
+
+declare module '@mutantcat/dsh-session-projection/types' {
+  interface SessionProjectionStateMap {
+    /** Session-local advisor switch and advisor route. */
+    advisorMode: AdvisorSettings
+  }
+  interface SessionProjectionMap {
+    /** Session-local advisor switch and advisor route. */
+    advisorMode: AdvisorSettings
+  }
+}

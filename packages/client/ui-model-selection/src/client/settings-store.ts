@@ -1,4 +1,4 @@
-/** Settings rows mirrored from the advisor settings scope and model directory. */
+/** General settings row mirrored from the visible Session's model directory. */
 
 import { defineStore, type EngineStoreHandle } from '@mutantcat/dsh-client-store'
 
@@ -6,14 +6,16 @@ import { defineStore, type EngineStoreHandle } from '@mutantcat/dsh-client-store
 export interface AdvisorRowState {
   /** Whether advisor mode is enabled. */
   enabled: boolean
-  /** Host settings revision; -1 until the first accepted section. */
+  /** Whether the visible Session may change its advisor configuration. */
+  available: boolean
+  /** Session advisor revision; -1 until the first accepted sync. */
   revision: number
   /** Latest failed advisor write, or null. */
   error: string | null
 }
 
 type AdvisorRowActions = {
-  sync: (draft: AdvisorRowState, enabled: boolean, revision: number) => void
+  sync: (draft: AdvisorRowState, enabled: boolean, available: boolean, revision: number) => void
   fail: (draft: AdvisorRowState, error: string | null) => void
 }
 
@@ -23,11 +25,12 @@ type AdvisorRowActions = {
  */
 export function createAdvisorRowStore(): EngineStoreHandle<AdvisorRowState, AdvisorRowActions> {
   return defineStore({
-    init: (): AdvisorRowState => ({ enabled: false, revision: -1, error: null }),
+    init: (): AdvisorRowState => ({ enabled: false, available: false, revision: -1, error: null }),
     actions: {
-      sync: (draft, enabled, revision) => {
+      sync: (draft, enabled, available, revision) => {
         if (revision <= draft.revision) return
         draft.enabled = enabled
+        draft.available = available
         draft.revision = revision
         draft.error = null
       },

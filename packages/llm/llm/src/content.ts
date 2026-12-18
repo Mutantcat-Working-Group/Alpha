@@ -74,8 +74,7 @@ function normalizedAccessText(ref: ImageAttachmentRef, access: ImageAttachmentAc
  * @returns deterministic text-only placeholder.
  */
 export function textOnlyImageText(ref: ImageAttachmentRef): string {
-  const digest = String(ref.attachmentId).slice('sha256:'.length, 'sha256:'.length + 8)
-  return `[image omitted because this model accepts text only; attachment sha256:${digest}]`
+  return `[image omitted because this model accepts text only; attachment ${String(ref.attachmentId)}]`
 }
 
 /**

@@ -78,6 +78,7 @@
   },
   "peerDependencies": {
     "@mutantcat/cordis": "workspace:^",
+    "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-agent-default-model": "workspace:^",
     "@mutantcat/dsh-agent-presets": "workspace:^",
@@ -121,6 +122,7 @@
     }
   },
   "devDependencies": {
+    "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/cordis": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-agent-default-model": "workspace:^",

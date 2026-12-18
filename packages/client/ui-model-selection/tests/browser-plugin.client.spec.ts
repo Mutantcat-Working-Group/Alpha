@@ -14,7 +14,8 @@ import { createScope } from '@mutantcat/dsh-api-session-controller/client'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@mutantcat/dsh-client-store'
-import { RemoteError, TestRemote, stubSettingsScope } from '@mutantcat/dsh-client-test-runtime'
+import { RemoteError, TestRemote } from '@mutantcat/dsh-client-test-runtime'
+import type { RemoteResult } from '@mutantcat/dsh-typert-protocol'
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type {
   ModelProviderGroup, ModelSelection, ModelSelectionProjection,
@@ -69,16 +70,17 @@ const GROUPS = [{
 }]
 
 /** Boot the plugin over fake faces + a stateful fake host (current moves on selectModel). */
-async function bench(locale: 'zh' | 'en' = 'zh') {
+async function bench(
+  locale: 'zh' | 'en' = 'zh',
+  options: { catalogGate?: Promise<void> } = {},
+) {
   const ctx = new Context()
-  const advisorSettings = stubSettingsScope<AdvisorSettings>()
-  advisorSettings.publish({ status: 'ready', value: { enabled: false }, revision: 1, writable: true })
-  ctx.provide('settingsScope', { bind: () => advisorSettings.scope } as never)
+  const visibleSession = createSnapshotStore<{ key: SessionId | undefined }>({ key: sid('s1') })
   ctx.provide('uiSession', {
     adapter: {
       current: {
-        getSnapshot: () => ({ key: sid('s1') }),
-        subscribe: () => () => {},
+        getSnapshot: () => visibleSession.getSnapshot(),
+        subscribe: (listener: () => void) => visibleSession.subscribe(listener),
       },
     },
   } as never)
@@ -87,16 +89,39 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   let catalogGroups: readonly ModelProviderGroup[] = GROUPS
   const calls = { models: 0, select: 0 }
   const projections = new Map<SessionId, SnapshotStore<ModelSelectionProjection | undefined>>()
+  const advisors = new Map<SessionId, SnapshotStore<AdvisorSettings>>()
   // Whether the Host reports an adapter for the current route; the composer
   // block follows this, never catalog membership.
   let routable = true
   let selectionFailure: RemoteError<'session/writer-held'> | undefined
+  const subagentRefreshes: Array<{
+    parentSessionId: SessionId
+    resolve: () => void
+    reject: (error: Error) => void
+  }> = []
   // The push stream's projection frame can lag or never arrive; the seat must
   // still land the switch the Host accepted over the wire.
   let silentProjection = false
   const sessionRemote = {
+    setAdvisorMode: (
+      payload: { sessionId: SessionId; settings: AdvisorSettings },
+    ): Promise<RemoteResult<{ settings: AdvisorSettings }>> => {
+      advisors.get(payload.sessionId)?.set(payload.settings)
+      return Promise.resolve({ ok: true as const, value: { settings: payload.settings } })
+    },
     modelCatalog: () => {
       calls.models += 1
+      if (options.catalogGate !== undefined) {
+        return options.catalogGate.then(() => ({
+          ok: true as const,
+          value: {
+            default: defaultSelection,
+            routableProviders: routable ? catalogGroups.map(group => group.id) : [],
+            groups: catalogGroups,
+            failures: [],
+          },
+        }))
+      }
       return Promise.resolve({
         ok: true as const,
         value: {
@@ -145,12 +170,13 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
   let advisorRow: { inject?: () => {
     setAdvisorMode: (enabled: boolean) => void
     fail: (error: string) => void
+    dispose?: () => void
   } } | undefined
   const advisorErrors: string[] = []
   const advisorActions = {
     setAdvisorMode: () => {},
     fail: (error: string) => { advisorErrors.push(error) },
-    sync: () => {},
+    sync: vi.fn(),
   }
   ctx.provide('slots', {
     inject(_name: string, callback: () => () => void) { return callback() },
@@ -182,19 +208,24 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     sessionId: SessionId
     session: {
       sessionId: SessionId
-      projections: { faceOf: () => SnapshotStore<ModelSelectionProjection | undefined> }
+      projections: { faceOf: (key: string) => SnapshotStore<unknown> }
       getSnapshot: () => { running: boolean }
       subscribe: () => () => void
     }
     ctx: Context
   }>()
   const addressed = new Set<SessionId>()
+  const listStore = createSnapshotStore<{ phase: 'refreshing' | 'ready' }>({ phase: 'ready' })
   ctx.provide('sessions', {
+    list: listStore,
     scope: (id: SessionId) => scopes.get(id),
     binding: (id: SessionId) => bindings.get(id),
     subagentAddress: (id: SessionId) => addressed.has(id)
       ? { parentSessionId: sid('parent'), childSessionId: id, mode: 'continuable' as const }
       : undefined,
+    refreshSubagents: vi.fn((parentSessionId: SessionId) => new Promise<void>((resolve, reject) => {
+      subagentRefreshes.push({ parentSessionId, resolve, reject })
+    })),
   })
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
@@ -208,6 +239,8 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       next: null,
     })
     projections.set(id, projection)
+    const advisor = createSnapshotStore<AdvisorSettings>({ enabled: false })
+    advisors.set(id, advisor)
     const binding = {
       sessionId: id,
       // The directory reads the Session's run state to decide whether a
@@ -215,7 +248,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
       // runs a turn.
       session: {
         sessionId: id,
-        projections: { faceOf: () => projection },
+        projections: { faceOf: (key: string) => key === 'advisorMode' ? advisor : projection },
         getSnapshot: () => ({ running: false }),
         subscribe: () => () => {},
       },
@@ -227,10 +260,46 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     })
     return handle
   }
+  const replaceBinding = (key: string, enabled: boolean): { readonly sessionId: SessionId } => {
+    const id = sid(key)
+    const handle = createScope(ctx, id)
+    scopes.set(id, handle.ctx)
+    const projection = createSnapshotStore<ModelSelectionProjection | undefined>({
+      lastUsed: null,
+      next: null,
+    })
+    projections.set(id, projection)
+    const advisor = createSnapshotStore<AdvisorSettings>({ enabled })
+    advisors.set(id, advisor)
+    const binding = {
+      sessionId: id,
+      session: {
+        sessionId: id,
+        projections: { faceOf: (key: string) => key === 'advisorMode' ? advisor : projection },
+        getSnapshot: () => ({ running: false }),
+        subscribe: () => () => {},
+      },
+      ctx: handle.ctx,
+    }
+    bindings.set(id, binding)
+    return binding
+  }
+  const refreshVisibleSession = (): void => {
+    visibleSession.set({ key: visibleSession.getSnapshot().key })
+  }
+  const refreshList = (): void => {
+    listStore.set({ phase: 'refreshing' })
+    listStore.set({ phase: 'ready' })
+  }
   return {
     ctx, fiber, mint, calls, remote,
-    advisorSettings,
     advisorErrors,
+    advisorRow: () => advisorRow,
+    advisorSync: advisorActions.sync,
+    setVisibleSession: (key: string) => { visibleSession.set({ key: sid(key) }) },
+    refreshVisibleSession,
+    replaceBinding,
+    setAdvisorProjection: (key: string, settings: AdvisorSettings) => { advisors.get(sid(key))?.set(settings) },
     advisorMode: (enabled: boolean) => { advisorRow!.inject!().setAdvisorMode(enabled) },
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
@@ -246,7 +315,13 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     setHostCurrent: (selection: ModelSelection | null) => { defaultSelection = selection },
     setCatalogGroups: (groups: readonly ModelProviderGroup[]) => { catalogGroups = groups },
     setProjected: (id: SessionId, value: ModelSelectionProjection) => { projections.get(id)?.set(value) },
-    address: (id: SessionId) => { addressed.add(id) },
+    advisorFor: (id: SessionId) => advisors.get(id)!,
+    address: (id: SessionId) => {
+      addressed.add(id)
+      listStore.set({ phase: 'ready' })
+    },
+    refreshList,
+    subagentRefreshes,
     setRoutable: (next: boolean) => { routable = next },
     silenceProjection: () => { silentProjection = true },
     blockOf: (key: string) => blocks.get(sid(key)),
@@ -268,24 +343,276 @@ describe('ui-model-selection dual entry', () => {
         .toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
     })
     b.advisorMode(true)
-    expect(b.advisorSettings.mutate).toHaveBeenCalledWith([
-      { op: 'set', path: ['enabled'], value: true },
-      { op: 'set', path: ['model'], value: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
-    ])
-    expect(b.advisorSettings.set).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(b.advisorFor(sid('s1')).getSnapshot()).toEqual({
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })
+    })
     b.advisorMode(false)
-    expect(b.advisorSettings.set).toHaveBeenCalledWith('enabled', false)
-    expect(b.advisorSettings.mutate).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(b.advisorFor(sid('s1')).getSnapshot()).toEqual({
+        enabled: false,
+        model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })
+    })
   })
 
-  it('does not publish a partial enable when the atomic write fails', async () => {
+  it('does not publish a partial enable when the session write fails', async () => {
     const b = await bench()
     b.mint('s1')
-    b.advisorSettings.mutate.mockRejectedValueOnce(new Error('write failed'))
+    b.remote.session.setAdvisorMode = vi.fn().mockRejectedValueOnce(new Error('write failed'))
     b.advisorMode(true)
-    await vi.waitFor(() => { expect(b.advisorErrors).toEqual(['write failed']) })
-    expect(b.advisorSettings.scope.getSnapshot().value).toEqual({ enabled: false })
-    expect(b.advisorErrors).toEqual(['write failed'])
+    await vi.waitFor(() => { expect(b.advisorErrors).toEqual(['gateway/internal: write failed']) })
+    expect(b.advisorFor(sid('s1')).getSnapshot()).toEqual({ enabled: false })
+  })
+
+  it('does not surface a write failure on a different session', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.mint('s2')
+    b.setVisibleSession('s1')
+    b.advisorRow()!.inject!()
+    const pending = Promise.withResolvers<RemoteResult<{ settings: AdvisorSettings }>>()
+    b.remote.session.setAdvisorMode = vi.fn(() => pending.promise)
+
+    b.advisorMode(true)
+    await vi.waitFor(() => { expect(b.remote.session.setAdvisorMode).toHaveBeenCalledOnce() })
+    b.setVisibleSession('s2')
+    pending.resolve({
+      ok: false,
+      error: new RemoteError('gateway/internal', 'late session failure', {}),
+    })
+
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(b.advisorErrors).toEqual([])
+  })
+
+  it('isolates advisor configuration between conversations', async () => {
+    const b = await bench()
+    b.mint('a')
+    b.mint('b')
+    b.mint('s1')
+    const a = b.seat().inject!(sid('a'))
+    const c = b.seat().inject!(sid('b'))
+    b.advisorFor(sid('a')).set({ enabled: true })
+    b.advisorFor(sid('b')).set({ enabled: true })
+    await a.setAdvisorModel({ provider: 'magpie', model: 'gpt-6.3-astra' })
+    await c.setAdvisorModel({ provider: 'mutantcat', model: 'super' })
+    expect(a.directory.getSnapshot().advisor.model?.model).toBe('gpt-6.3-astra')
+    expect(c.directory.getSnapshot().advisor.model?.model).toBe('super')
+    b.advisorFor(sid('a')).set({ enabled: false, model: { provider: 'magpie', model: 'gpt-6.3-astra' } })
+    expect(a.directory.getSnapshot().advisor.enabled).toBe(false)
+    expect(c.directory.getSnapshot().advisor.enabled).toBe(true)
+  })
+
+  it('keeps the settings row subscribed to each newly visible conversation', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.mint('a')
+    b.mint('b')
+    b.setVisibleSession('a')
+    b.advisorFor(sid('a')).set({ enabled: false })
+    expect(b.advisorRow()).toBeDefined()
+    b.advisorRow()!.inject!()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+    const afterInject = b.advisorSync.mock.calls.length
+
+    b.advisorFor(sid('b')).set({ enabled: true })
+    // Changing a hidden Session's projection must not disturb the visible row.
+    expect(b.advisorSync).toHaveBeenCalledTimes(afterInject)
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+
+    b.setVisibleSession('b')
+    expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
+    expect(b.ctx.modelDirectories.directoryFor(sid('b')).store.getSnapshot().advisor.enabled).toBe(true)
+    const afterSwitch = b.advisorSync.mock.calls.length
+
+    b.advisorFor(sid('a')).set({ enabled: true, model: { provider: 'a', model: 'advisor' } })
+    expect(b.advisorSync).toHaveBeenCalledTimes(afterSwitch)
+
+    b.advisorFor(sid('b')).set({ enabled: false })
+    await vi.waitFor(() => {
+      expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+      expect(b.advisorSync).toHaveBeenCalledTimes(afterSwitch + 1)
+    })
+
+    // Switching back re-subscribes the new directory and reflects its latest state.
+    b.setVisibleSession('a')
+    expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
+    b.advisorFor(sid('a')).set({ enabled: false })
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+  })
+
+  it('syncs the settings row to the initial visible session without waiting for a switch', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.advisorFor(sid('s1')).set({ enabled: true })
+    b.setVisibleSession('s1')
+    expect(b.advisorRow()).toBeDefined()
+    b.advisorRow()!.inject!()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
+  })
+
+  it('rechecks the visible session when its binding appears later or is replaced', async () => {
+    const b = await bench()
+    b.setVisibleSession('late')
+    expect(b.advisorRow()).toBeDefined()
+    b.advisorRow()!.inject!()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, false, expect.any(Number))
+
+    // The visible id arrives before its SessionBinding exists.
+    b.mint('late')
+    b.advisorFor(sid('late')).set({ enabled: true })
+    b.refreshVisibleSession()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
+
+    // A recreated binding resolves a fresh directory that must be subscribed.
+    b.replaceBinding('late', false)
+    b.refreshVisibleSession()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+    b.setAdvisorProjection('late', { enabled: true })
+    expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
+  })
+
+  it('surfaces structured advisor write failures and leaves the stored state unchanged', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.remote.session.setAdvisorMode = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      error: new RemoteError('session/model-unavailable', 'advisor route unavailable', {
+        provider: 'mutantcat',
+        model: 'super',
+      }),
+    })
+    b.advisorMode(true)
+    await vi.waitFor(() => {
+      expect(b.advisorErrors).toEqual(['session/model-unavailable: advisor route unavailable'])
+    })
+    expect(b.advisorFor(sid('s1')).getSnapshot()).toEqual({ enabled: false })
+  })
+
+  it('disables the advisor row for an addressed subagent without creating a directory', async () => {
+    const b = await bench()
+    b.mint('child')
+    b.address(sid('child'))
+    const directoryFor = vi.spyOn(b.ctx.modelDirectories, 'directoryFor')
+    b.setVisibleSession('child')
+    b.advisorRow()!.inject!()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, false, expect.any(Number))
+    expect(directoryFor).not.toHaveBeenCalled()
+  })
+
+  it('retries a failed subagent catalog refresh on the next Session-list refresh', async () => {
+    const b = await bench()
+    b.mint('child')
+    b.address(sid('child'))
+    b.setVisibleSession('child')
+    expect(b.subagentRefreshes).toHaveLength(1)
+
+    b.subagentRefreshes[0]!.reject(new Error('temporary catalog failure'))
+    await Promise.resolve()
+    b.refreshList()
+    expect(b.subagentRefreshes).toHaveLength(2)
+
+    b.subagentRefreshes[1]!.resolve()
+    await Promise.resolve()
+    b.refreshList()
+    expect(b.subagentRefreshes).toHaveLength(2)
+  })
+
+  it('stops following a visible Session when it becomes an addressed subagent', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.refreshVisibleSession()
+    b.advisorRow()!.inject!()
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
+
+    b.address(sid('s1'))
+    expect(b.advisorSync).toHaveBeenLastCalledWith(false, false, expect.any(Number))
+    const synced = b.advisorSync.mock.calls.length
+    b.setAdvisorProjection('s1', { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } })
+    expect(b.advisorSync).toHaveBeenCalledTimes(synced)
+  })
+
+  it('rejects an advisor write when the visible Session becomes unavailable before it runs', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.refreshVisibleSession()
+    b.advisorRow()!.inject!()
+    const writes = vi.fn(b.remote.session.setAdvisorMode)
+    b.remote.session.setAdvisorMode = writes
+
+    b.address(sid('s1'))
+    b.advisorMode(true)
+
+    await vi.waitFor(() => {
+      expect(b.advisorErrors).toEqual([zh['advisor.unavailable']])
+    })
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('rechecks availability when a queued advisor write reaches execution', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.refreshVisibleSession()
+    b.advisorRow()!.inject!()
+    const pending = Promise.withResolvers<{
+      ok: true
+      value: { settings: AdvisorSettings }
+    }>()
+    const firstSetting: AdvisorSettings = {
+      enabled: true,
+      model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+    }
+    const writes = vi.fn(() => pending.promise)
+    b.remote.session.setAdvisorMode = writes
+
+    b.advisorMode(true)
+    await vi.waitFor(() => { expect(writes).toHaveBeenCalledTimes(1) })
+    b.advisorMode(false)
+    b.address(sid('s1'))
+    pending.resolve({ ok: true, value: { settings: firstSetting } })
+
+    await vi.waitFor(() => {
+      expect(b.advisorErrors).toEqual([zh['advisor.unavailable']])
+    })
+    expect(writes).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the catalog before seeding the advisor from the executor', async () => {
+    const gate = Promise.withResolvers<undefined>()
+    const b = await bench('zh', { catalogGate: gate.promise })
+    b.mint('s1')
+    b.refreshVisibleSession()
+    b.advisorRow()!.inject!()
+    expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().current).toBeNull()
+
+    b.advisorMode(true)
+    await expect.poll(() => b.advisorErrors).toEqual([])
+    gate.resolve(undefined)
+
+    await vi.waitFor(() => {
+      expect(b.advisorFor(sid('s1')).getSnapshot()).toEqual({
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })
+    })
+  })
+
+  it('rejects an advisor model write after its Session becomes addressed', async () => {
+    const b = await bench()
+    b.mint('s1')
+    b.refreshVisibleSession()
+    const face = b.seat().inject!(sid('s1'))
+    const writes = vi.spyOn(b.remote.session, 'setAdvisorMode')
+
+    b.address(sid('s1'))
+    await expect(face.setAdvisorModel({
+      provider: 'deepseek-official',
+      model: 'deepseek-v4-pro',
+    })).rejects.toThrow(/unavailable for addressed subagent/)
+    expect(writes).not.toHaveBeenCalled()
   })
 
   it('carries writer contention to the model seat and localizes the command failure', async () => {
@@ -435,6 +762,24 @@ describe('ui-model-selection dual entry', () => {
         status: 'ready',
       })
     })
+  })
+
+  it('reloads the catalog only when the seat requests explicit refresh', async () => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    face.load()
+    await vi.waitFor(() => {
+      expect(face.directory.getSnapshot()).toMatchObject({ status: 'ready' })
+    })
+    const calls = b.calls.models
+
+    face.load()
+    await Promise.resolve()
+    expect(b.calls.models).toBe(calls)
+
+    face.load(true)
+    await vi.waitFor(() => { expect(b.calls.models).toBe(calls + 1) })
   })
 
   it('scope disposal drops the directory; a reborn scope gets a fresh one', async () => {
@@ -620,7 +965,7 @@ describe('ui-model-selection dual entry', () => {
     )).rejects.toThrow(/unavailable for addressed subagent/)
 
     const face = b.seat().inject!(sid('child'))
-    expect(face.available).toBe(false)
+    expect(face.hooks.available.getSnapshot()).toBe(false)
     face.load()
     await expect(face.select({ provider: 'deepseek', model: 'deepseek-v4-pro' })).resolves.toBeUndefined()
     await expect(b.ctx.modelDirectories.directoryFor(sid('child')).load())
@@ -632,5 +977,20 @@ describe('ui-model-selection dual entry', () => {
     b.ctx.emit('connection/reset')
     await Promise.resolve()
     expect(b.calls).toEqual({ models: 2, select: 0 })
+  })
+
+  it('revokes seat availability immediately when a session becomes addressed', async () => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    expect(face.hooks.available.getSnapshot()).toBe(true)
+
+    b.address(sid('s1'))
+    expect(face.hooks.available.getSnapshot()).toBe(false)
+    await expect(face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }))
+      .resolves.toBeUndefined()
+    await expect(face.setAdvisorModel({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }))
+      .rejects.toThrow(/unavailable for addressed subagent/)
+    expect(b.calls.select).toBe(0)
   })
 })

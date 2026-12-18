@@ -11,7 +11,11 @@ import type {
 import type { ApiSessionStatus } from '@mutantcat/dsh-api-session-controller/types'
 import { MutableSessionEventSource } from '@mutantcat/dsh-api-session-controller/client'
 import { createSnapshotStore } from '@mutantcat/dsh-client-store'
-import type { HostObservable, RootStandardSourceContribution } from '@mutantcat/dsh-client-ui-slots'
+import type {
+  HostObservable,
+  RootStandardSourceContribution,
+  ScopedStandardSourceBinding,
+} from '@mutantcat/dsh-client-ui-slots'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -352,6 +356,28 @@ describe('UiSession bindings', () => {
     expect(changed).not.toHaveBeenCalled()
   })
 
+  it('publishes a replacement binding for the retained main-view Session', async () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const oldBinding = bench.binding(sessionId('same'))
+    const service = createUiSession(ctx, bench)
+    const oldSource = service.bindingSource(bench.reference(oldBinding))
+    bench.setMainView(oldBinding.sessionId, 1)
+    const oldVisible = service.adapter.current.getSnapshot()
+    expect(oldVisible).toBe(oldSource.getSnapshot())
+    const changed = vi.fn()
+    service.adapter.current.subscribe(changed)
+
+    const replacement = bench.binding(oldBinding.sessionId)
+    expect(replacement).not.toBe(oldBinding)
+    bench.setMainView(oldBinding.sessionId, 1)
+
+    const replacementValue = service.adapter.current.getSnapshot()
+    expect(replacementValue).not.toBe(oldVisible)
+    expect((replacementValue as ScopedStandardSourceBinding).ctx).toBe(replacement.ctx)
+    expect(changed).toHaveBeenCalledOnce()
+  })
+
 
   it('contains a failing binding subscriber and continues dispatch', () => {
     const ctx = new Context()
@@ -605,6 +631,23 @@ describe('UiSession status', () => {
     expect(service.sessionStatus.getSnapshot().get(id)).toMatchObject({ running: true, paused: false })
     bench.emitStatus(id, 'idle')
     expect(service.sessionStatus.getSnapshot().get(id)).toMatchObject({ running: false, paused: false })
+  })
+
+  it('notifies status subscribers when only the parked bit changes', () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const id = sessionId('s1')
+    bench.binding(id)
+    const service = createUiSession(ctx, bench)
+    const changed = vi.fn()
+    service.sessionStatus.subscribe(changed)
+    bench.emitStatus(id, 'idle')
+    changed.mockClear()
+
+    bench.emitStatus(id, 'paused')
+
+    expect(service.sessionStatus.getSnapshot().get(id)).toMatchObject({ running: false, paused: true })
+    expect(changed).toHaveBeenCalledOnce()
   })
 
   it('seeds the parked bit from the list baseline', () => {

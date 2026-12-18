@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The `settings/` group makes plugin configuration user-editable: a plugin registers a named namespace with a schema, and users override values in one document without touching `cordis.yml`. User overrides win over the deployment's own configuration and schema defaults, and changes apply live. Three packages cover the capability: `settings/` provides the settings service, `settings-file/` stores every namespace in one YAML or JSON document users can edit, and `advisor-mode/` defines the shared advisor settings schema. Settings are optional: without a provider mounted, configuration stays exactly as composed.
+The `settings/` group makes plugin configuration user-editable: a plugin registers a named namespace with a schema, and users override values in one document without touching `cordis.yml`. User overrides win over the deployment's own configuration and schema defaults, and changes apply live. The capability uses `settings/` for the settings service and `settings-file/` to store every namespace in one YAML or JSON document users can edit. Settings are optional: without a provider mounted, configuration stays exactly as composed. The directory also hosts `advisor-mode/`, a durable per-Session schema that defines no `ctx.settings` namespace.
 
 ## Table of Contents
 
@@ -22,12 +22,12 @@ The `settings/` group makes plugin configuration user-editable: a plugin registe
 <a id="packages"></a>
 ## Packages
 
-Three packages cover the capability; each child README owns the full contract, and the subsystem reference owns the exhaustive service surface.
+Each child README owns its full contract, and the subsystem reference owns the exhaustive service surface.
 
 | Package | Role | ctx key |
 |---|---|---|
 | [`settings/`](settings/README.md) | Settings service: register namespaces and read or change their values | `ctx.settings` |
-| [`advisor-mode/`](advisor-mode/README.md) | Shared advisor switch and model-route schema | — |
+| [`advisor-mode/`](advisor-mode/README.md) | Durable per-Session advisor switch and model-route schema, outside `ctx.settings` | — |
 | [`settings-file/`](settings-file/README.md) | Stores settings in one local YAML/JSON file and publishes external edits live | registers `ctx.settings` |
 
 -----

@@ -7,7 +7,7 @@
 import type { RemoteResult } from '@mutantcat/dsh-typert-protocol'
 import type { ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import type { SnapshotStore } from '@mutantcat/dsh-client-store'
-import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { HostObservable } from '@mutantcat/dsh-client-ui-slots'
 import type { ModelDirectoryState } from './directory.ts'
 
 /** One independently open model picker in advisor mode. */
@@ -15,27 +15,24 @@ export type ModelSelectSeat = 'advisor' | 'executor'
 
 /** Injected business face of the composer model seat. */
 export interface ModelSelectInjected {
-  /** Whether this session supports Agent-bound model inspection and selection. */
-  available: boolean
+  /** Controls synced with the Session's current Agent-bound eligibility. */
+  hooks: {
+    /** Whether this Session supports Agent-bound model inspection and selection. */
+    available: HostObservable<boolean>
+  }
   /** The session's shared directory store (same instance the /model popup reads). */
   directory: SnapshotStore<ModelDirectoryState>
-  /** Ensure the shared advisory catalog is loaded (errors land on the store). */
-  load: () => void
+  /**
+   * Ensure the shared advisory catalog is loaded (errors land on the store).
+   * `refresh` bypasses an already-ready cached catalog for explicit user retry.
+   */
+  load: (refresh?: boolean) => void
   /**
    * Select a complete provider/model/reasoning selection.
    * @param selection - model selection and optional adapter-owned effort.
    * @returns the Host outcome, or undefined when this Session cannot select a model.
    */
   select: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
-  /**
-   * Apply a selection to the running turn now: the Host cuts the in-flight
-   * model step short, so the next step of the same turn continues under it.
-   * @param selection - model selection and optional adapter-owned effort.
-   * @returns the Host outcome, or undefined when this Session cannot select a model.
-   */
-  switchNow: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
-  /** Live advisor settings shared with the General settings switch. */
-  advisorSettings: SnapshotStore<Partial<AdvisorSettings>>
-  /** Persist the advisor model without changing the Session execution route. */
+  /** Persist this Session's advisor switch and model without changing its executor. */
   setAdvisorModel: (selection: ModelSelection) => Promise<void>
 }

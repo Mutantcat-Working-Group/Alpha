@@ -5,7 +5,6 @@ import { RemoteError } from '@mutantcat/dsh-client-test-runtime'
 import { SessionId } from '@mutantcat/dsh-session/types'
 import type { ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import { createSnapshotStore } from '@mutantcat/dsh-client-store'
-import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { ComponentProps } from 'react'
 import type { ModelDirectoryState } from '../src/client/directory.ts'
 import { ModelSelect as ModelSelectView } from '../src/client/ModelSelect.tsx'
@@ -23,8 +22,20 @@ const t: ComponentProps<typeof ModelSelectView>['t'] = (key, params) => {
     : template.replace(/\{(\w+)\}/g, (match, name: string) => name in params ? String(params[name]) : match)
 }
 
-function ModelSelect(props: Omit<ComponentProps<typeof ModelSelectView>, 'advisorSettings' | 'setAdvisorModel'> & Partial<Pick<ComponentProps<typeof ModelSelectView>, 'advisorSettings' | 'setAdvisorModel'>>) {
-  return <ModelSelectView advisorSettings={createSnapshotStore({})} setAdvisorModel={async () => {}} {...props} />
+function ModelSelect(
+  props: Omit<ComponentProps<typeof ModelSelectView>, 'setAdvisorModel' | 'useAvailable'> & {
+    available: boolean
+    setAdvisorModel?: ComponentProps<typeof ModelSelectView>['setAdvisorModel']
+  },
+) {
+  const { available, ...rest } = props
+  return (
+    <ModelSelectView
+      setAdvisorModel={async () => {}}
+      useAvailable={selector => selector(available)}
+      {...rest}
+    />
+  )
 }
 
 const reasoning = {
@@ -53,7 +64,7 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
     failures: [],
     status: 'ready',
     error: null,
-    switchPending: false,
+    advisor: { enabled: false },
     ...overrides,
   }
 }
@@ -62,38 +73,34 @@ afterEach(cleanup)
 
 describe('ModelSelect advisor mode', () => {
   function renderAdvisor(executorStatus: ModelDirectoryState['status'] = 'ready') {
-    const directory = createSnapshotStore(state({ status: executorStatus }))
+    const directory = createSnapshotStore(state({
+      status: executorStatus,
+      advisor: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
+    }))
     const select = vi.fn(async () => ({ ok: true as const, value: undefined }))
     const setAdvisorModel = vi.fn(async () => {})
-    const advisorSettings = createSnapshotStore<Partial<AdvisorSettings>>({
-      enabled: true,
-      model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
-    })
     const result = render(<ModelSelect
       locked={false}
       available
       directory={directory}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
-      advisorSettings={advisorSettings}
       setAdvisorModel={setAdvisorModel}
       t={t}
     />)
-    return { ...result, directory, select, setAdvisorModel, advisorSettings }
+    return { ...result, directory, select, setAdvisorModel }
   }
 
   it('updates both pickers immediately when advisor settings change', () => {
-    const { advisorSettings } = renderAdvisor()
+    const { directory } = renderAdvisor()
     expect(screen.getByText('顾问模型')).toBeTruthy()
-    act(() => { advisorSettings.set({ enabled: false }) })
+    act(() => { directory.set(state({ advisor: { enabled: false } })) })
     expect(screen.queryByText('顾问模型')).toBeNull()
     expect(screen.queryByText('执行模型')).toBeNull()
     act(() => {
-      advisorSettings.set({
-        enabled: true,
-        model: { provider: 'deepseek-official', model: 'deepseek-v4-pro' },
-      })
+      directory.set(state({
+        advisor: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } },
+      }))
     })
     expect(screen.getAllByRole('button')[0]?.getAttribute('title')).toContain('deepseek-v4-pro')
   })
@@ -113,6 +120,7 @@ describe('ModelSelect advisor mode', () => {
     const { directory, select, setAdvisorModel } = renderAdvisor('selecting')
     directory.set(state({
       status: 'selecting',
+      advisor: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
       groups: [{
         id: 'deepseek-official',
         name: 'DeepSeek',
@@ -148,6 +156,29 @@ describe('ModelSelect advisor mode', () => {
 })
 
 describe('ModelSelect reasoning effort', () => {
+  it('renders no capability suffix when a model advertises no input modalities', () => {
+    const directory = createSnapshotStore<ModelDirectoryState>(state({
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash' }],
+      }],
+    }))
+    render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={vi.fn(async () => ({ ok: true as const, value: undefined }))}
+      t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    const row = screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Flash/ })
+    expect(row.textContent).toBe('DeepSeek-V4-Flash')
+    expect(row.querySelector('.capability')).toBeNull()
+  })
+
   it('renders effort names without descriptions and submits the effort as part of the session selection', async () => {
     const directory = createSnapshotStore<ModelDirectoryState>(state())
     const select = vi.fn(async (selection: ModelSelection) => {
@@ -160,7 +191,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -203,7 +233,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -226,7 +255,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -250,7 +278,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -271,7 +298,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={load}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -279,8 +305,31 @@ describe('ModelSelect reasoning effort', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
     expect(screen.getByText(zh['empty.models'])).toBeTruthy()
     expect(screen.getByText(zh['empty.modelsHint'])).toBeTruthy()
+    load.mockClear()
     fireEvent.click(screen.getByRole('button', { name: zh['action.reload'] }))
-    expect(load).toHaveBeenCalled()
+    expect(load).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  it('retries a failed provider from the model pane with a fresh catalog load', () => {
+    const load = vi.fn()
+    const directory = createSnapshotStore(state({
+      failures: [{ id: 'provider-a', name: 'Provider A', message: 'offline' }],
+    }))
+    render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={load}
+      select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
+      t={t}
+    />)
+
+    fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    expect(screen.getByText('Provider A 加载失败：offline')).toBeTruthy()
+    load.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(load).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it('shows loading until the catalog and Session projection are both ready', async () => {
@@ -296,7 +345,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -333,13 +381,12 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
       t={t}
     />)
 
     fireEvent.click(screen.getByRole('button', { name: /选择模型|当前/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Pro/ }))
+    fireEvent.click(screen.getAllByRole('menuitemradio').find(row => row.textContent === 'DeepSeek-V4-Pro')!)
     const toast = await screen.findByRole('alert')
     expect(toast.textContent).toBe(sessionInUse
       ? zh['error.sessionInUse']
@@ -360,7 +407,6 @@ describe('ModelSelect reasoning effort', () => {
         directory={createSnapshotStore(state())}
         load={vi.fn()}
         select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-        switchNow={vi.fn()}
         t={t}
       />)
       const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -408,7 +454,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={directory}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -431,10 +476,14 @@ describe('ModelSelect reasoning effort', () => {
     render(<ModelSelect
       locked={false}
       available
-      directory={createSnapshotStore(state())}
+      directory={createSnapshotStore(state({
+        groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+          { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash' },
+          { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+        ] }],
+      }))}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -455,7 +504,6 @@ describe('ModelSelect reasoning effort', () => {
       directory={createSnapshotStore(state())}
       load={load}
       select={vi.fn().mockResolvedValue(undefined)}
-      switchNow={vi.fn()}
       t={t}
     />)
 
@@ -473,7 +521,6 @@ describe('ModelSelect keyboard walk', () => {
       directory={createSnapshotStore(state())}
       load={vi.fn()}
       select={select}
-      switchNow={vi.fn()}
       t={t}
     />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
@@ -533,7 +580,6 @@ describe('ModelSelect keyboard walk', () => {
       directory={createSnapshotStore(state())}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -581,7 +627,6 @@ describe('ModelSelect keyboard walk', () => {
       directory={directory}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
     const trigger = screen.getByRole('button', { name: /选择模型/ })
@@ -644,7 +689,6 @@ describe('ModelSelect keyboard walk', () => {
       directory={createSnapshotStore(state({ current: { provider: 'gone', model: 'gone' } }))}
       load={vi.fn()}
       select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
-      switchNow={vi.fn()}
       t={t}
     />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
@@ -655,73 +699,53 @@ describe('ModelSelect keyboard walk', () => {
   })
 })
 
-describe('ModelSelect switch now', () => {
-  it('offers the cut only while the running turn still uses a superseded selection', () => {
-    const { unmount } = render(<ModelSelect
+describe('ModelSelect immediate selection', () => {
+  it('selects once and presents no second interruption action', async () => {
+    const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+    const directory = createSnapshotStore(state({
+      groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash' },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+      ] }],
+    }))
+    render(<ModelSelect
       locked={false}
       available
-      directory={createSnapshotStore(state())}
+      directory={directory}
       load={vi.fn()}
-      select={vi.fn()}
-      switchNow={vi.fn()}
+      select={select}
       t={t}
     />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    // Nothing is pending for a session whose latest request already used the
-    // selection, so the pane is the plain list.
     expect(screen.queryByRole('menuitem', { name: '立刻切换' })).toBeNull()
-    unmount()
-
-    render(<ModelSelect
-      locked={false}
-      available
-      directory={createSnapshotStore(state({ switchPending: true }))}
-      load={vi.fn()}
-      select={vi.fn()}
-      switchNow={vi.fn()}
-      t={t}
-    />)
-    fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getByRole('menuitem', { name: '立刻切换' })).toBeTruthy()
-    expect(screen.getByText('停止当前生成，立刻改用 DeepSeek-V4-Flash 继续')).toBeTruthy()
+    const row = screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Pro' })
+    fireEvent.click(row)
+    await waitFor(() => { expect(select).toHaveBeenCalledExactlyOnceWith({ provider: 'deepseek-official', model: 'deepseek-v4-pro' }) })
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('cuts the running step with the parked selection and closes the pane', async () => {
-    const switchNow = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+  it('closes without writing when the already-selected model row is chosen', async () => {
+    const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+    const directory = createSnapshotStore(state({
+      current: { provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'high' },
+      groups: [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+      ] }],
+    }))
     render(<ModelSelect
       locked={false}
       available
-      directory={createSnapshotStore(state({ switchPending: true }))}
+      directory={directory}
       load={vi.fn()}
-      select={vi.fn()}
-      switchNow={switchNow}
+      select={select}
       t={t}
     />)
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '立刻切换' }))
-    expect(switchNow).toHaveBeenCalledExactlyOnceWith({
-      provider: 'deepseek-official',
-      model: 'deepseek-v4-flash',
-    })
-    // The action is about the transcript continuing, not the menu staying up.
-    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
-  })
-
-  it('keeps the action inert while a selection is in flight', () => {
-    render(<ModelSelect
-      locked={false}
-      available
-      directory={createSnapshotStore(state({ switchPending: true, status: 'selecting' }))}
-      load={vi.fn()}
-      select={vi.fn()}
-      switchNow={vi.fn()}
-      t={t}
-    />)
-    fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
-    expect(screen.getByRole<HTMLButtonElement>('menuitem', { name: '立刻切换' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(select).not.toHaveBeenCalled()
   })
 })

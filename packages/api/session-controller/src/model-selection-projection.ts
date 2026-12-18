@@ -9,6 +9,7 @@ import type {
   ModelSelectionProjection,
   ModelSelectionProjectionState,
 } from './types.ts'
+import { advisorModeProjectionDefinition } from '@mutantcat/dsh-advisor-mode'
 
 const modelSelectionSchema = z.object({
   provider: z.string().min(1),
@@ -74,10 +75,13 @@ function sameSelection(left: ModelSelection | null, right: ModelSelection | null
     && left.reasoningEffort === right.reasoningEffort)
 }
 
+export { advisorModeProjectionDefinition } from '@mutantcat/dsh-advisor-mode'
+
 /**
  * Register the durable model-selection projection when the registry is present.
  * @param ctx - Session Controller context.
  */
 export function installModelSelectionProjection(ctx: Context): void {
   ctx.sessionProjections.register(modelSelectionProjection)
+  ctx.sessionProjections.register(advisorModeProjectionDefinition)
 }

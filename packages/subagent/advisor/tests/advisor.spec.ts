@@ -1,36 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
+import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime, { type ToolRunContext } from '@mutantcat/dsh-tools'
-import type { Agent } from '@mutantcat/dsh-agent'
-import { Session, SessionId } from '@mutantcat/dsh-session'
-import { ToolCallId } from '@mutantcat/dsh-llm'
+import SessionStore, { Session, SessionId } from '@mutantcat/dsh-session'
+import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
+import { createScope, scopeOf } from '@mutantcat/dsh-scope'
+import {
+  createUserMessage, LlmError, ToolCallId,
+  type LlmCallConfig, type ModelModality,
+} from '@mutantcat/dsh-llm'
 import SubagentRuntime, {
   type SubagentProvider, type SubagentResult, type SubagentRun, type ResolvedSubagentStartRequest,
 } from '@mutantcat/dsh-subagent'
-import { SettingsProvider } from '@mutantcat/dsh-settings'
-import { ADVISOR_SETTINGS_NAMESPACE, AdvisorSettingsSchema } from '@mutantcat/dsh-advisor-mode'
 import * as Advisor from '../src/index.ts'
-
-class MemorySettings extends SettingsProvider {
-  readonly writable = true
-  private storedDocument: Record<string, unknown> = {}
-
-  constructor(ctx: Context, document: Record<string, unknown> = {}) {
-    super(ctx)
-    this.storedDocument = document
-  }
-
-  protected load(): Promise<Record<string, unknown>> {
-    return Promise.resolve(this.storedDocument)
-  }
-
-  protected persist(_ns: string, section: Record<string, unknown>): Promise<void> {
-    this.storedDocument = section
-    return Promise.resolve()
-  }
-
-}
 
 const contexts: Context[] = []
 
@@ -38,7 +21,9 @@ afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
 })
 
-const enabledModel = { provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high' }
+const enabledModel: { provider: string; model: string; reasoningEffort?: string } = {
+  provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high',
+}
 
 function spawnProvider(
   start: SubagentProvider['start'] = async request => ({
@@ -57,18 +42,61 @@ function spawnProvider(
 }
 
 async function mountAdvisor(
-  document?: Record<string, unknown>,
   beforeAdvisor?: (ctx: Context) => void,
+  scoped = false,
 ) {
   const ctx = new Context()
   contexts.push(ctx)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(MemorySettings, document)
   await ctx.plugin(SubagentRuntime)
+  await ctx.plugin(AgentRegistry)
   beforeAdvisor?.(ctx)
-  const fiber = await ctx.plugin(Advisor)
-  return { ctx, fiber }
+  let composition: ReturnType<typeof createScope> | undefined
+  if (scoped) {
+    const key = {}
+    await ctx.plugin(Object.assign((pluginCtx: Context) => {
+      composition = createScope(pluginCtx, key)
+    }, { inject: ['sessions'] }))
+  }
+  const pluginCtx = composition?.ctx ?? ctx
+  const fiber = await pluginCtx.plugin(Advisor)
+  return { ctx, fiber, composition, pluginCtx }
+}
+
+let nextAgent = 0
+async function createAgent(
+  ctx: Context,
+  options: {
+    parent?: Context
+    meta?: { origin: 'subagent' }
+    seed?: readonly import('@mutantcat/dsh-session').SessionEvent[]
+  } = {},
+): Promise<Agent & { detach: () => void }> {
+  const session = ctx.sessions.prepare(SessionId(`advisor-parent-${++nextAgent}`), {
+    ...options.meta === undefined ? {} : { meta: options.meta },
+    ...options.seed === undefined ? {} : { seed: options.seed },
+  })
+  const agent = { id: session.id, session, options: {} } as unknown as Agent
+  const parentScope = options.parent === undefined ? undefined : scopeOf(options.parent)
+  const scope = parentScope === undefined
+    ? createScope(ctx, agent)
+    : createScope(ctx, agent, { parent: parentScope })
+  ;(agent as { ctx?: Context }).ctx = scope.ctx
+  const sessions = scope.ctx.get('sessions')
+  if (sessions === undefined) throw new Error('sessions service unavailable')
+  const detachSession = sessions.enter(session)
+  const detach = ctx.agents.enter(agent, undefined)
+  sessions.announce(session)
+  await ctx.agents.announce(agent, 'startup')
+  return Object.assign(agent, {
+    detach: () => {
+      detach()
+      detachSession()
+    },
+  })
 }
 
 function executionContext(ctx: Context, withAgent = true) {
@@ -87,16 +115,51 @@ function executionContext(ctx: Context, withAgent = true) {
   return { agent, controller, exec }
 }
 
-async function enableAdvisor(
+function image(id: string) {
+  return {
+    type: 'image' as const,
+    attachment: {
+      attachmentId: `sha256:${id}` as Extract<
+        import('@mutantcat/dsh-llm').ContentBlock,
+        { type: 'image' }
+      >['attachment']['attachmentId'],
+      mediaType: 'image/png' as const,
+      bytes: 1,
+      width: 1,
+      height: 1,
+    },
+  }
+}
+
+async function enabledContext(ctx: Context, model = enabledModel) {
+  const agent = await createAgent(ctx)
+  await setAdvisor(ctx, agent, model)
+  await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(agent.ctx))).toBeDefined() })
+  const exec = {
+    agent, signal: new AbortController().signal,
+    callId: ToolCallId('advisor-call'), name: 'ask_advisor',
+    arguments: { question: 'Which design?' },
+    deferContext() {}, concludeTurn() {},
+  } as unknown as ToolRunContext
+  const tool = ctx.tools.get('ask_advisor', scopeOf(agent.ctx))!
+  return { agent, controller: new AbortController(), exec, tool }
+}
+
+async function setAdvisor(
   ctx: Context,
-  model: { provider: string; model: string; reasoningEffort?: string } = enabledModel,
+  agent: Agent,
+  model: { provider: string; model: string; reasoningEffort?: string } | undefined = enabledModel,
+  enabled = true,
 ): Promise<void> {
-  await ctx.settings.update(ADVISOR_SETTINGS_NAMESPACE, { enabled: true, model })
+  void ctx
+  agent.session.appendIgnorable('advisor/mode', { enabled, ...(model === undefined ? {} : { model }) })
 }
 
 describe('advisor', () => {
-  it('registers its schema, follows settings, calls the advisor, and unloads', async () => {
+  it('follows session state, calls the advisor, and unloads', async () => {
     const { ctx, fiber } = await mountAdvisor()
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
     const starts: ResolvedSubagentStartRequest[] = []
     const dispose = vi.fn(async () => {})
     let terminal: SubagentResult = { stopReason: 'completed', output: [{ type: 'text', text: 'advisor reply' }] }
@@ -108,27 +171,20 @@ describe('advisor', () => {
     provider.start = start
     ctx.subagents.registerProvider(provider)
 
-    expect(ctx.settings.describe().map(entry => entry.ns)).toContain('advisor-mode')
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-    await ctx.settings.update('advisor-mode', {
-      enabled: true,
-      model: { provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high' },
-    })
-    expect(ctx.tools.get('ask_advisor')).toBeDefined()
-    await ctx.settings.update('advisor-mode', { enabled: false })
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-    await ctx.settings.update('advisor-mode', { enabled: true })
-    expect(ctx.tools.get('ask_advisor')).toBeDefined()
-
-    const id = SessionId('advisor-parent')
-    const agent = { id, session: Session.create(id), ctx } as unknown as Agent
+    expect(toolFor()).toBeUndefined()
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    await setAdvisor(ctx, agent, undefined, false)
+    await vi.waitFor(() => { expect(toolFor()).toBeUndefined() })
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
     const signal = new AbortController().signal
     const exec = {
       agent, signal, callId: ToolCallId('advisor-call'), name: 'ask_advisor',
       arguments: { question: 'Which design?', context: 'Two options' },
       deferContext() {},
     } as unknown as ToolRunContext
-    const tool = ctx.tools.get('ask_advisor')!
+    const tool = toolFor()!
     expect(tool.name).toBe('ask_advisor')
     expect(tool.description).toContain('does not change the executor model or session route')
     expect(tool.isConcurrencySafe?.(exec.arguments)).toBe(true)
@@ -141,6 +197,8 @@ describe('advisor', () => {
     expect(starts[0]?.parent).toBe(agent)
     expect(starts[0]?.signal).toBe(signal)
     expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high' })
+    // Explicitly deny recursion for every spawn provider, including providers
+    // that do not rely solely on the in-process subagent-origin filter.
     expect(starts[0]?.toolFilter).toEqual({ deny: ['ask_advisor'] })
     expect(starts[0]!.prompt).toHaveLength(1)
     expect(starts[0]!.prompt[0]).toMatchObject({ type: 'text' })
@@ -153,93 +211,284 @@ describe('advisor', () => {
     await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('partial advice')
     expect(dispose).toHaveBeenCalledTimes(2)
     await fiber.dispose()
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-    expect(ctx.settings.describe().map(entry => entry.ns)).not.toContain('advisor-mode')
+    expect(toolFor()).toBeUndefined()
     await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('inactive context')
     expect(starts).toHaveLength(2)
   })
 
   it('reconciles spawn provider additions and removals without duplicate registration', async () => {
     const { ctx } = await mountAdvisor()
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
+    const agent = await createAgent(ctx)
+    await setAdvisor(ctx, agent)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    expect(toolFor()).toBeUndefined()
     const removeSpawn = ctx.subagents.registerProvider(spawnProvider())
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
+    expect(toolFor()).toBeUndefined()
 
     ctx.subagents.registerProvider({ ...spawnProvider(), name: 'other' })
     removeSpawn()
-    await enableAdvisor(ctx)
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
+    expect(toolFor()).toBeUndefined()
 
     ctx.subagents.registerProvider(spawnProvider())
     const removeReplacement = ctx.subagents.registerProvider({ ...spawnProvider(), name: 'other-replacement' })
-    const registered = ctx.tools.get('ask_advisor')
-    expect(registered).toBeDefined()
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    const registered = toolFor()
     ctx.subagents.registerProvider({ ...spawnProvider(), name: 'another' })
     ctx.emit('subagent/provider-added', { ...spawnProvider(), name: 'unrelated' })
     ctx.emit('subagent/provider-removed', 'unrelated')
-    expect(ctx.tools.get('ask_advisor')).toBe(registered)
+    expect(toolFor()).toBe(registered)
 
-    await ctx.settings.update(ADVISOR_SETTINGS_NAMESPACE, { enabled: false })
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-    await enableAdvisor(ctx)
-    expect(ctx.tools.get('ask_advisor')).toBeDefined()
-    await ctx.settings.update(ADVISOR_SETTINGS_NAMESPACE, { enabled: false })
+    await setAdvisor(ctx, agent, undefined, false)
+    await vi.waitFor(() => { expect(toolFor()).toBeUndefined() })
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    await setAdvisor(ctx, agent, undefined, false)
     removeReplacement()
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
+    await vi.waitFor(() => { expect(toolFor()).toBeUndefined() })
   })
 
-  it('keeps the tool registered for an enabled model with no provider', async () => {
+  it('registers after the enabled session exists', async () => {
     const { ctx } = await mountAdvisor()
-    await enableAdvisor(ctx)
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-    const remove = ctx.subagents.registerProvider(spawnProvider())
-    expect(ctx.tools.get('ask_advisor')).toBeDefined()
-    expect(ctx.tools.get('ask_advisor')).toBeDefined()
-    remove()
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
-  })
-
-  it('registers from stored settings at startup, preserves unrelated settings, and disposes the active tool', async () => {
-    const { ctx } = await mountAdvisor({
-      [ADVISOR_SETTINGS_NAMESPACE]: { enabled: true, model: enabledModel },
-    })
     ctx.subagents.registerProvider(spawnProvider())
-    const tool = ctx.tools.get('ask_advisor')
-    expect(tool).toBeDefined()
-    ctx.settings.register('other', AdvisorSettingsSchema)
-    await ctx.settings.update('other', { enabled: true })
-    expect(ctx.tools.get('ask_advisor')).toBe(tool)
-    await ctx.settings.replace(ADVISOR_SETTINGS_NAMESPACE, {})
-    expect(ctx.tools.get('ask_advisor')).toBeUndefined()
+    const agent = await createAgent(ctx)
+    expect(ctx.tools.get('ask_advisor', scopeOf(agent.ctx))).toBeUndefined()
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(agent.ctx))).toBeDefined() })
   })
 
-  it('keeps the startup registration when spawn is announced again', async () => {
-    const { ctx } = await mountAdvisor({
-      [ADVISOR_SETTINGS_NAMESPACE]: { enabled: true, model: enabledModel },
-    }, (child) => {
-      child.subagents.registerProvider(spawnProvider())
+  it('registers and restores the advisor projection without a Session Controller', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const first = await createAgent(ctx)
+    await setAdvisor(ctx, first, { provider: 'restored', model: 'advisor' })
+    await vi.waitFor(() => {
+      expect(ctx.sessionProjections.stateOf(first.session, 'advisorMode')).toEqual({
+        enabled: true,
+        model: { provider: 'restored', model: 'advisor' },
+      })
     })
-    const tool = ctx.tools.get('ask_advisor')
-    expect(tool).toBeDefined()
-    ctx.emit('subagent/provider-added', spawnProvider())
-    expect(ctx.tools.get('ask_advisor')).toBe(tool)
+
+    const replayed = ctx.sessions.create(SessionId(`advisor-replay-${String(++nextAgent)}`), {
+      seed: first.session.snapshotEvents(),
+    })
+    expect(ctx.sessionProjections.snapshot(replayed, ['advisorMode']).values.advisorMode).toEqual({
+      enabled: true,
+      model: { provider: 'restored', model: 'advisor' },
+    })
   })
 
-  it('stays unregistered when the settings namespace is absent', () => {
-    const registerTool = vi.fn()
-    const register = vi.fn()
-    const ctx = {
-      settings: { get: () => undefined, register },
-      subagents: { getProvider: () => undefined },
-      tools: { register: registerTool },
-      effect: vi.fn(),
-      on: vi.fn(),
-    } as unknown as Context
+  it('waits for an in-flight removal before installing a replacement tool', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const disposeStarted = Promise.withResolvers<undefined>()
+    const releaseDispose = Promise.withResolvers<undefined>()
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        disposeStarted.resolve(undefined)
+        await releaseDispose.promise
+        await dispose()
+      })
+      return installed
+    })
 
-    Advisor.apply(ctx)
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    const originalTool = toolFor()
+    await setAdvisor(ctx, agent, undefined, false)
+    await disposeStarted.promise
+    await setAdvisor(ctx, agent)
+    await Promise.resolve()
 
-    expect(register).toHaveBeenCalledWith(ADVISOR_SETTINGS_NAMESPACE, expect.anything())
-    expect(registerTool).not.toHaveBeenCalled()
+    expect(inject).toHaveBeenCalledOnce()
+    expect(toolFor()).toBe(originalTool)
+
+    releaseDispose.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(inject).toHaveBeenCalledTimes(2)
+      expect(toolFor()).toBeDefined()
+    })
+    expect(toolFor()).not.toBe(originalTool)
+    inject.mockRestore()
+  })
+
+  it('keeps the replacement tool active after the old fiber finishes disposal', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const disposeStarted = Promise.withResolvers<undefined>()
+    const releaseDispose = Promise.withResolvers<undefined>()
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        disposeStarted.resolve(undefined)
+        await releaseDispose.promise
+        await dispose()
+      })
+      return installed
+    })
+
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    await setAdvisor(ctx, agent, undefined, false)
+    await disposeStarted.promise
+    await setAdvisor(ctx, agent)
+    releaseDispose.resolve(undefined)
+    await vi.waitFor(() => {
+      expect(inject).toHaveBeenCalledTimes(2)
+      expect(toolFor()).toBeDefined()
+    })
+    const replacement = toolFor()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(toolFor()).toBe(replacement)
+    inject.mockRestore()
+  })
+
+  it('disposes a partially installed fiber after an initial mount failure and allows retry', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const dispose = vi.fn(async () => {})
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, (runtimeCtx) => {
+        callback(runtimeCtx)
+        throw new Error('first mount failed')
+      })
+      const originalDispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await originalDispose()
+        await dispose()
+      })
+      return installed
+    })
+
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
+    await vi.waitFor(() => { expect(inject).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    inject.mockRestore()
+  })
+
+  it('does not share pending uninstalls between distinct tool fibers for one Agent', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const firstDisposeStarted = Promise.withResolvers<undefined>()
+    const releaseFirstDispose = Promise.withResolvers<undefined>()
+    const secondDispose = vi.fn(async () => {})
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        firstDisposeStarted.resolve(undefined)
+        await releaseFirstDispose.promise
+        await dispose()
+      })
+      return installed
+    })
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await dispose()
+        await secondDispose()
+      })
+      return installed
+    })
+
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+    await setAdvisor(ctx, agent, undefined, false)
+    await firstDisposeStarted.promise
+    await setAdvisor(ctx, agent)
+    await Promise.resolve()
+    expect(inject).toHaveBeenCalledOnce()
+
+    releaseFirstDispose.resolve(undefined)
+    await vi.waitFor(() => { expect(inject).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(toolFor()).toBeDefined() })
+
+    await setAdvisor(ctx, agent, undefined, false)
+    await vi.waitFor(() => { expect(secondDispose).toHaveBeenCalledOnce() })
+    inject.mockRestore()
+  })
+
+  it('waits for in-flight reconciliation before unloading dynamic tools', async () => {
+    const { ctx, fiber } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const disposeStarted = Promise.withResolvers<undefined>()
+    const releaseDispose = Promise.withResolvers<undefined>()
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        disposeStarted.resolve(undefined)
+        await releaseDispose.promise
+        await dispose()
+      })
+      return installed
+    })
+
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(agent.ctx))).toBeDefined() })
+    await setAdvisor(ctx, agent, undefined, false)
+    await disposeStarted.promise
+
+    let unloaded = false
+    const unloading = fiber.dispose().then(() => { unloaded = true })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(unloaded).toBe(false)
+
+    releaseDispose.resolve(undefined)
+    await unloading
+    expect(unloaded).toBe(true)
+    inject.mockRestore()
+  })
+
+  it('cleans up a pending fiber after an asynchronous install failure', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const agent = await createAgent(ctx)
+    const toolFor = () => ctx.tools.get('ask_advisor', scopeOf(agent.ctx))
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const dispose = vi.fn(async () => {})
+    inject.mockImplementation((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const originalDispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await originalDispose()
+        await dispose()
+      })
+      vi.spyOn(installed, 'await').mockRejectedValue(new Error('async install failure'))
+      return installed
+    })
+
+    await setAdvisor(ctx, agent)
+    await vi.waitFor(() => { expect(inject).toHaveBeenCalledOnce() })
+    await vi.waitFor(() => { expect(dispose).toHaveBeenCalledOnce() })
+    expect(toolFor()).toBeUndefined()
+    inject.mockRestore()
   })
 
   it('rejects disabled, unconfigured, parentless, and cancelled executions', async () => {
@@ -251,19 +500,18 @@ describe('advisor', () => {
       dispose: async () => {},
     }))
     ctx.subagents.registerProvider(spawnProvider(start))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
-    await ctx.settings.update(ADVISOR_SETTINGS_NAMESPACE, { enabled: false })
+    exec.agent!.session.appendIgnorable('advisor/mode', { enabled: false })
     await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('advisor mode is disabled or has no advisor model')
-    await ctx.settings.update(ADVISOR_SETTINGS_NAMESPACE, { model: undefined })
+    exec.agent!.session.appendIgnorable('advisor/mode', { enabled: true })
     await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('advisor mode is disabled or has no advisor model')
-    await enableAdvisor(ctx)
+    await setAdvisor(ctx, exec.agent!)
     const parentless = executionContext(ctx, false)
     await expect(tool.execute(parentless.exec.arguments, parentless.exec)).rejects.toThrow('ask_advisor requires a calling agent')
     parentless.controller.abort()
-    const cancelled = executionContext(ctx)
+    const cancelled = await enabledContext(ctx)
+    Object.assign(cancelled.exec, { signal: AbortSignal.abort() })
     cancelled.controller.abort()
     await expect(tool.execute(cancelled.exec.arguments, cancelled.exec)).rejects.toMatchObject({ name: 'AbortError' })
     expect(start).not.toHaveBeenCalled()
@@ -300,9 +548,7 @@ describe('advisor', () => {
         dispose: async () => {},
       }
     }))
-    await enableAdvisor(ctx, { provider: 'advisor-provider', model: 'advisor-model' })
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx, { provider: 'advisor-provider', model: 'advisor-model' })
 
     await expect(tool.execute(exec.arguments, exec)).resolves.toEqual({ text: 'first second' })
     expect(starts[0]?.prompt).toEqual([{
@@ -313,15 +559,20 @@ describe('advisor', () => {
     expect(starts[0]?.agentOptions).not.toHaveProperty('reasoningEffort')
   })
 
-  it('drops a saved reasoning effort only when the resolved model declares other efforts', async () => {
-    const resolveModelInfo = vi.fn(async (_provider: string, _model: string) => ({
-      provider: 'advisor-provider',
-      id: 'advisor-model',
-      name: 'Advisor',
-      reasoning: { efforts: [{ id: 'low', name: 'Low' }] },
-    }))
+  it('drops an unsupported saved reasoning effort from the prepared route', async () => {
+    const prepareCall = vi.fn(async (config: LlmCallConfig) => {
+      if (config.reasoningEffort !== undefined) {
+        throw new LlmError('unsupported effort', 'UNSUPPORTED_REASONING_EFFORT')
+      }
+      return {
+        config,
+        inputModalities: ['text'] as readonly ModelModality[],
+      }
+    })
     const { ctx } = await mountAdvisor()
-    ctx.provide('llm', { resolveModelInfo } as never)
+    ctx.provide('llm', {
+      prepareCall,
+    } as never)
     const starts: ResolvedSubagentStartRequest[] = []
     ctx.subagents.registerProvider(spawnProvider(async (request) => {
       starts.push(request)
@@ -332,23 +583,32 @@ describe('advisor', () => {
         dispose: async () => {},
       }
     }))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
+    const { exec, tool } = await enabledContext(ctx)
 
-    await ctx.tools.get('ask_advisor')!.execute(exec.arguments, exec)
+    await tool.execute(exec.arguments, exec)
 
-    expect(resolveModelInfo).toHaveBeenCalledWith('advisor-provider', 'advisor-model')
+    expect(prepareCall).toHaveBeenNthCalledWith(
+      1,
+      { provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high' },
+      expect.any(AbortSignal),
+    )
+    expect(prepareCall).toHaveBeenNthCalledWith(
+      2,
+      { provider: 'advisor-provider', model: 'advisor-model' },
+      expect.any(AbortSignal),
+    )
     expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model' })
   })
 
-  it('drops a saved reasoning effort when the resolved model has no reasoning metadata', async () => {
+  it('uses one prepared call for the route and image capability, and propagates other failures', async () => {
     const { ctx } = await mountAdvisor()
-    const resolveModelInfo = vi.fn(async () => ({
-      provider: 'advisor-provider',
-      id: 'advisor-model',
-      name: 'Advisor',
+    const prepareCall = vi.fn(async (config: LlmCallConfig) => ({
+      config,
+      inputModalities: ['text'] as readonly ModelModality[],
     }))
-    ctx.provide('llm', { resolveModelInfo } as never)
+    ctx.provide('llm', {
+      prepareCall,
+    } as never)
     const starts: ResolvedSubagentStartRequest[] = []
     ctx.subagents.registerProvider(spawnProvider(async (request) => {
       starts.push(request)
@@ -359,16 +619,19 @@ describe('advisor', () => {
         dispose: async () => {},
       }
     }))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
-    await tool.execute(exec.arguments, exec)
-    expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model' })
+    await tool.execute({ question: 'Inspect' }, exec)
+    expect(starts[0]?.agentOptions).toEqual({
+      provider: 'advisor-provider',
+      model: 'advisor-model',
+      reasoningEffort: 'high',
+    })
+    expect(prepareCall).toHaveBeenCalledOnce()
 
-    resolveModelInfo.mockRejectedValueOnce(new Error('adapter unavailable'))
-    await tool.execute(exec.arguments, exec)
-    expect(starts[1]?.agentOptions).toMatchObject({ reasoningEffort: 'high' })
+    prepareCall.mockRejectedValueOnce(new Error('adapter unavailable'))
+    await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('adapter unavailable')
+    expect(starts).toHaveLength(1)
   })
 
   it('keeps a saved reasoning effort when the LLM service is not mounted', async () => {
@@ -383,13 +646,175 @@ describe('advisor', () => {
         dispose: async () => {},
       }
     }))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
+    const { exec, tool } = await enabledContext(ctx)
 
     expect(ctx.get('llm')).toBeUndefined()
-    await ctx.tools.get('ask_advisor')!.execute(exec.arguments, exec)
+    await tool.execute(exec.arguments, exec)
 
     expect(starts[0]?.agentOptions).toMatchObject({ reasoningEffort: 'high' })
+  })
+
+  it('sends only requested images already present in the calling conversation', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', {
+      prepareCall: vi.fn(async (config: LlmCallConfig) => ({
+        config,
+        inputModalities: config.provider === 'vision'
+          ? ['text', 'image'] as readonly ModelModality[]
+          : ['text'] as readonly ModelModality[],
+      })),
+    } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    const a = await enabledContext(ctx, { provider: 'vision', model: 'vision-model' })
+    const b = await enabledContext(ctx, { provider: 'text', model: 'text-model' })
+    a.agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'inspect these' }, image('a'), image('b')],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await a.tool.execute({ question: 'Compare them', attachmentIds: ['sha256:b', 'sha256:a', 'sha256:b'] }, a.exec)
+    expect(starts[0]?.prompt).toEqual([
+      {
+        type: 'text',
+        text: 'Advise the executor on this question. Return advice only; do not change files.\n\nQuestion:\nCompare them',
+      },
+      image('b'),
+      image('a'),
+    ])
+    await expect(b.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:b'] }, b.exec))
+      .rejects.toThrow('not present in this conversation')
+    await expect(a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:missing'] }, a.exec))
+      .rejects.toThrow('not present in this conversation')
+    expect(starts).toHaveLength(1)
+  })
+
+  it('skips offloaded image occurrences and keeps a retained occurrence of the same attachment', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', {
+      prepareCall: vi.fn(async (config: LlmCallConfig) => ({
+        config,
+        inputModalities: ['text', 'image'] as readonly ModelModality[],
+      })),
+    } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    const a = await enabledContext(ctx, { provider: 'vision', model: 'vision-model' })
+    a.agent.session.append('user/message', createUserMessage({
+      content: [{ ...image('a'), offloaded: true }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await expect(a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:a'] }, a.exec))
+      .rejects.toThrow('not present in this conversation')
+    expect(starts).toHaveLength(0)
+
+    a.agent.session.append('user/message', createUserMessage({
+      content: [image('a'), { ...image('a'), offloaded: true }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:a'] }, a.exec)
+    expect(starts).toHaveLength(1)
+    expect(starts[0]?.prompt.slice(1)).toEqual([image('a')])
+  })
+
+  it('finds retained images in legacy nested tool-result content', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', {
+      prepareCall: vi.fn(async (config: LlmCallConfig) => ({
+        config,
+        inputModalities: ['text', 'image'] as readonly ModelModality[],
+      })),
+    } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    const a = await enabledContext(ctx, { provider: 'vision', model: 'vision-model' })
+    const nested = {
+      type: 'tool-result',
+      toolCallId: ToolCallId('legacy-call'),
+      content: [
+        { ...image('legacy'), offloaded: true },
+        image('legacy'),
+        image('other'),
+      ],
+    }
+    a.agent.session.append('user/message', createUserMessage({
+      content: [nested as never],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    await a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:other', 'sha256:legacy'] }, a.exec)
+
+    expect(starts).toHaveLength(1)
+    expect(starts[0]?.prompt.slice(1)).toEqual([image('other'), image('legacy')])
+  })
+
+  it('rejects advisor images when the exact advisor route is text only', async () => {
+    const prepareCall = vi.fn(async (config: LlmCallConfig) => ({
+      config,
+      inputModalities: ['text'] as readonly ModelModality[],
+    }))
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', {
+      prepareCall,
+    } as never)
+    const start = vi.fn<SubagentProvider['start']>()
+    ctx.subagents.registerProvider(spawnProvider(start))
+    const a = await enabledContext(ctx, { provider: 'text', model: 'text-model' })
+    a.agent.session.append('user/message', createUserMessage({
+      content: [image('a')], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await expect(a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:a'] }, a.exec))
+      .rejects.toThrow('does not support image input')
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('allows advisor images when the exact advisor route capabilities are unknown', async () => {
+    const prepareCall = vi.fn(async (config: LlmCallConfig) => ({ config }))
+    const { ctx } = await mountAdvisor()
+    ctx.provide('llm', {
+      prepareCall,
+    } as never)
+    const starts: ResolvedSubagentStartRequest[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      return {
+        id: request.parent.id,
+        localAgent: undefined,
+        result: Promise.resolve({ stopReason: 'completed', output: [] }),
+        dispose: async () => {},
+      }
+    }))
+    const a = await enabledContext(ctx, { provider: 'unknown', model: 'unknown-model' })
+    a.agent.session.append('user/message', createUserMessage({
+      content: [image('a')], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await expect(a.tool.execute({ question: 'Inspect', attachmentIds: ['sha256:a'] }, a.exec))
+      .resolves.toEqual({ text: '' })
+    expect(starts).toHaveLength(1)
+    expect(starts[0]?.prompt.slice(1)).toEqual([image('a')])
   })
 
   it('reports every failure detail combination and disposes each run', async () => {
@@ -402,9 +827,7 @@ describe('advisor', () => {
       result: Promise.resolve(terminal),
       dispose,
     })))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
     await expect(tool.execute(exec.arguments, exec)).rejects.toThrow('advisor run ended: aborted')
     terminal = { stopReason: 'error', output: [{ type: 'text', text: 'partial' }] }
@@ -439,9 +862,7 @@ describe('advisor', () => {
       runs.push(run)
       return run
     }))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
     const rejectedResult = Promise.reject<SubagentResult>(new Error('result failed'))
     result = rejectedResult
@@ -462,9 +883,7 @@ describe('advisor', () => {
     const { ctx } = await mountAdvisor()
     const failure = new Error('spawn failed')
     ctx.subagents.registerProvider(spawnProvider(async () => { throw failure }))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
     await expect(tool.execute(exec.arguments, exec)).rejects.toBe(failure)
   })
@@ -481,9 +900,7 @@ describe('advisor', () => {
       async dispose() { events.push('dispose') },
     }
     ctx.subagents.registerProvider(spawnProvider(async () => run))
-    await enableAdvisor(ctx)
-    const { exec } = executionContext(ctx)
-    const tool = ctx.tools.get('ask_advisor')!
+    const { exec, tool } = await enabledContext(ctx)
 
     const pending = tool.execute(exec.arguments, exec)
     await vi.waitFor(() =>{  expect(ctx.subagents.getProvider('spawn')).toBeDefined() })
@@ -491,5 +908,91 @@ describe('advisor', () => {
     resolveResult({ stopReason: 'completed', output: [{ type: 'text', text: 'settled' }] })
     await expect(pending).resolves.toEqual({ text: 'settled' })
     expect(events).toEqual(['dispose'])
+  })
+
+  it('uses each session advisor route and applies changes only to later calls', async () => {
+    const { ctx } = await mountAdvisor()
+    const starts: ResolvedSubagentStartRequest[] = []
+    const pending: Array<(result: SubagentResult) => void> = []
+    const disposed: ReturnType<typeof vi.fn>[] = []
+    ctx.subagents.registerProvider(spawnProvider(async (request) => {
+      starts.push(request)
+      const dispose = vi.fn(async () => {})
+      disposed.push(dispose)
+      const result = new Promise<SubagentResult>((resolve) => { pending.push(resolve) })
+      return { id: request.parent.id, localAgent: undefined, result, dispose }
+    }))
+    const a = await enabledContext(ctx, { provider: 'magpie', model: 'gpt-6.3-astra' })
+    const b = await enabledContext(ctx, { provider: 'mutantcat', model: 'super' })
+
+    const firstA = a.tool.execute(a.exec.arguments, a.exec)
+    const firstB = b.tool.execute(b.exec.arguments, b.exec)
+    await vi.waitFor(() => { expect(starts).toHaveLength(2) })
+    expect(starts.map(start => start.agentOptions)).toEqual([
+      { provider: 'magpie', model: 'gpt-6.3-astra' },
+      { provider: 'mutantcat', model: 'super' },
+    ])
+
+    await setAdvisor(ctx, a.agent, { provider: 'magpie', model: 'gpt-6.3-astra-fast' })
+    expect(disposed.every(dispose => dispose.mock.calls.length === 0)).toBe(true)
+    const nextA = a.tool.execute(a.exec.arguments, a.exec)
+    const nextB = b.tool.execute(b.exec.arguments, b.exec)
+    await vi.waitFor(() => { expect(starts).toHaveLength(4) })
+    expect(starts[2]?.agentOptions).toEqual({ provider: 'magpie', model: 'gpt-6.3-astra-fast' })
+    expect(starts[3]?.agentOptions).toEqual({ provider: 'mutantcat', model: 'super' })
+
+    pending.splice(0).forEach((resolve, index) => {
+      resolve({ stopReason: 'completed', output: [{ type: 'text', text: `reply-${index}` }] })
+    })
+    await expect(Promise.all([firstA, firstB, nextA, nextB])).resolves.toEqual([
+      { text: 'reply-0' }, { text: 'reply-1' }, { text: 'reply-2' }, { text: 'reply-3' },
+    ])
+    expect(disposed).toHaveLength(4)
+  })
+
+  it('keeps advisor tools and routes isolated after replay and disable', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const a = await enabledContext(ctx, { provider: 'a', model: 'advisor-a' })
+    const b = await enabledContext(ctx, { provider: 'b', model: 'advisor-b' })
+    await setAdvisor(ctx, a.agent, undefined, false)
+    await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(a.agent.ctx))).toBeUndefined() })
+    await setAdvisor(ctx, a.agent, { provider: 'a', model: 'advisor-a-new' })
+    await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(a.agent.ctx))).toBeDefined() })
+    expect(ctx.sessionProjections.stateOf(a.agent.session, 'advisorMode'))
+      .toEqual({ enabled: true, model: { provider: 'a', model: 'advisor-a-new' } })
+    expect(ctx.sessionProjections.stateOf(b.agent.session, 'advisorMode'))
+      .toEqual({ enabled: true, model: { provider: 'b', model: 'advisor-b' } })
+  })
+
+  it('installs advisor tools for scoped compositions, ignores unrelated agents, and cleans up disposed agents', async () => {
+    const { ctx, composition, fiber } = await mountAdvisor(undefined, true)
+    if (composition === undefined) throw new Error('expected scoped composition')
+    ctx.subagents.registerProvider(spawnProvider())
+    const inside = await createAgent(ctx, { parent: composition.ctx })
+    const outside = await createAgent(ctx)
+    await setAdvisor(ctx, inside)
+    await setAdvisor(ctx, outside)
+    await vi.waitFor(() => {
+      expect(ctx.tools.get('ask_advisor', scopeOf(inside.ctx))).toBeDefined()
+    })
+    expect(ctx.tools.get('ask_advisor', scopeOf(outside.ctx))).toBeUndefined()
+    inside.detach()
+    await vi.waitFor(() => {
+      expect(ctx.tools.get('ask_advisor', scopeOf(inside.ctx))).toBeUndefined()
+    })
+    await fiber.dispose()
+  })
+
+  it('never installs ask_advisor on a subagent that inherits advisor mode', async () => {
+    const { ctx } = await mountAdvisor()
+    ctx.subagents.registerProvider(spawnProvider())
+    const parent = await enabledContext(ctx)
+    const child = await createAgent(ctx, {
+      meta: { origin: 'subagent' },
+      seed: parent.agent.session.snapshotEvents(),
+    })
+    expect(ctx.sessionProjections.stateOf(child.session, 'advisorMode')?.enabled).toBe(true)
+    expect(ctx.tools.get('ask_advisor', scopeOf(child.ctx))).toBeUndefined()
   })
 })

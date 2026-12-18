@@ -33,6 +33,17 @@ describe('host supervision', () => {
     expect(body).toContain('wake_probes += 1')
   })
 
+  it('tolerates a busy live host before replacing it', () => {
+    // A large fork or persistence write can stall Node longer than one
+    // three-second probe. Keep the host alive across several failed probes.
+    expect(source).toContain('const MAX_HOST_PROBE_FAILURES: u32 = 3')
+    expect(body).toContain(
+      'if host_running(&handle) && probe_failures < MAX_HOST_PROBE_FAILURES',
+    )
+    expect(body).toContain('probe_failures += 1')
+    expect(body).toContain('probe_failures = 0')
+  })
+
   it('revives the window once the engine answers after the wake', () => {
     // The latch outlives the cycle that detected the wake, so a document that survived
     // the suspension is still replaced when the engine answers on a later probe.

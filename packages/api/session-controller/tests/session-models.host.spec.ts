@@ -104,7 +104,12 @@ async function harness(logged?: {
   ], REASONING))
   ctx.llm.registerAdapter(['broken'], new CatalogAdapter('Broken Provider', new Error('catalog offline')))
   ctx.llm.registerAdapter(['metadata-broken'], new CatalogAdapter('Metadata Broken', [
-    { provider: 'metadata-broken', id: 'listed', name: 'Listed' },
+    {
+      provider: 'metadata-broken',
+      id: 'listed',
+      name: 'Listed',
+      inputModalities: ['text', 'image'],
+    },
   ], undefined, new Error('reasoning metadata offline')))
   ctx.llm.registerAdapter(['remote-rejected'], new CatalogAdapter(
     'Remote Rejected',
@@ -393,22 +398,28 @@ describe('Web session model selection', () => {
       model: 'private-preview',
       reasoningEffort: 'max',
     })
-    expect(catalog.groups).toEqual([{
-      id: 'deepseek-official',
-      name: 'DeepSeek',
-      models: [
-        { id: 'deepseek-chat', name: 'DeepSeek Chat', reasoning: REASONING },
-        {
-          id: 'deepseek-reasoner',
-          name: 'DeepSeek Reasoner',
-          description: 'Reasoning model',
-          reasoning: REASONING,
-        },
-      ],
-    }])
+    expect(catalog.groups).toEqual([
+      {
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek Chat', reasoning: REASONING },
+          {
+            id: 'deepseek-reasoner',
+            name: 'DeepSeek Reasoner',
+            description: 'Reasoning model',
+            reasoning: REASONING,
+          },
+        ],
+      },
+    ])
     expect(catalog.failures).toEqual([
       { id: 'broken', name: 'Broken Provider', message: 'catalog offline' },
-      { id: 'metadata-broken', name: 'Metadata Broken', message: 'reasoning metadata offline' },
+      {
+        id: 'metadata-broken/listed',
+        name: 'Metadata Broken / Listed',
+        message: 'reasoning metadata offline',
+      },
       {
         id: 'duplicate',
         name: 'Duplicate Provider',
@@ -428,6 +439,13 @@ describe('Web session model selection', () => {
     ], {
       efforts: [{ id: ReasoningEffortId('high'), name: 'High', description: 'More thinking' }],
     }))
+    ctx.llm.registerAdapter(['vision'], new class extends CatalogAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider, id: model, name: 'Vision Model', inputModalities: ['text', 'image'],
+        })
+      }
+    }('Vision', [{ provider: 'vision', id: 'vision-model', name: 'Vision Model' }]))
     ctx.llm.registerAdapter(['string-failure'], new class extends CatalogAdapter {
       override listModels(): Promise<readonly LlmModelInfo[]> {
         // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- non-Error provider normalization is the scenario.
@@ -453,9 +471,71 @@ describe('Web session model selection', () => {
           },
         }],
       },
+      {
+        id: 'vision',
+        name: 'Vision',
+        models: [{
+          id: 'vision-model',
+          name: 'Vision Model',
+          inputModalities: ['text', 'image'],
+        }],
+      },
     ]))
     expect(catalog.failures).toContainEqual({
       id: 'string-failure', name: 'String Failure', message: 'string catalog failure',
+    })
+    await ctx.fiber.dispose()
+  })
+
+  it('resolves model metadata concurrently while preserving model order and isolating failures', async () => {
+    const { ctx } = await harness()
+    const gates = new Map<string, () => void>()
+    let active = 0
+    let maxActive = 0
+    ctx.llm.registerAdapter(['parallel'], new class extends CatalogAdapter {
+      override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise<void>((resolve) => {
+          gates.set(model, resolve)
+        })
+        active -= 1
+        if (model === 'middle') throw new Error('middle metadata offline')
+        return { provider, id: model, name: `${model} display` }
+      }
+    }('Parallel', [
+      { provider: 'parallel', id: 'first', name: 'First' },
+      { provider: 'parallel', id: 'middle', name: 'Middle' },
+      { provider: 'parallel', id: 'last', name: 'Last' },
+    ]))
+    const release = (model: string): void => {
+      const resolve = gates.get(model)
+      if (resolve === undefined) throw new Error(`model "${model}" did not start`)
+      resolve()
+    }
+
+    const pending = buildModelCatalog(ctx, null)
+    await vi.waitFor(() => { expect(active).toBe(3) })
+    release('last')
+    await Promise.resolve()
+    release('first')
+    await Promise.resolve()
+    release('middle')
+    const catalog = await pending
+
+    expect(maxActive).toBe(3)
+    expect(catalog.groups.find(group => group.id === 'parallel')).toEqual({
+      id: 'parallel',
+      name: 'Parallel',
+      models: [
+        { id: 'first', name: 'First' },
+        { id: 'last', name: 'Last' },
+      ],
+    })
+    expect(catalog.failures).toContainEqual({
+      id: 'parallel/middle',
+      name: 'Parallel / Middle',
+      message: 'middle metadata offline',
     })
     await ctx.fiber.dispose()
   })
@@ -494,18 +574,16 @@ describe('Web session model selection', () => {
       reasoningEffort: 'max',
     })
 
-    const unsupported = await remote.selectModel(request({
+    const unsupported = expectValue(await remote.selectModel(request({
       sessionId,
       provider: 'deepseek-official',
       model: 'private-preview',
       reasoningEffort: 'medium',
-    }))
-    expect(unsupported).toMatchObject({
-      ok: false,
-      error: {
-        code: 'session/model-unavailable',
-        message: 'provider "deepseek-official" model "private-preview" does not support reasoning effort "medium"',
-      },
+    })))
+    expect(unsupported.selected).toEqual({
+      provider: 'deepseek-official',
+      model: 'private-preview',
+      reasoningEffort: 'high',
     })
 
     const rejected = await remote.selectModel(request({
@@ -534,11 +612,11 @@ describe('Web session model selection', () => {
       },
     })
     expect(currentSelection(ctx, sessionId))
-      .toEqual({ provider: 'deepseek-official', model: 'private-preview', reasoningEffort: 'max' })
+      .toEqual({ provider: 'deepseek-official', model: 'private-preview', reasoningEffort: 'high' })
     await ctx.fiber.dispose()
   })
 
-  it('cuts the in-flight provider wait when the selection is applied immediately', async () => {
+  it('ignores deprecated immediate and does not cut the in-flight provider wait', async () => {
     const { ctx, agent, sessionId } = await harness()
     const remote = createSessionTestRemote(ctx, {
       defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
@@ -558,22 +636,18 @@ describe('Web session model selection', () => {
       model: 'private-preview',
       reasoningEffort: 'high',
     })
-    // An idle Agent has no provider wait to cut, so the call is a no-op but the
-    // selection still lands for the next request.
-    expect(interrupt).toHaveBeenCalledTimes(1)
+    expect(interrupt).not.toHaveBeenCalled()
+    expect(currentSelection(ctx, sessionId))
+      .toEqual({ provider: 'deepseek-official', model: 'private-preview', reasoningEffort: 'high' })
     await ctx.fiber.dispose()
   })
 
-  it('releases the park when the selection is applied immediately to a parked turn', async () => {
+  it('does not resume a parked turn when a model selection changes', async () => {
     const { ctx, agent, sessionId } = await harness()
     const remote = createSessionTestRemote(ctx, {
       defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
       cwd: '/tmp',
     })
-    // pause() already cut this turn's provider wait, so the cut has nothing to
-    // abort — but the turn the user asked to continue must continue, so the
-    // cut releases the park instead and the next step assembles from the
-    // selection just installed.
     ;(agent as { status: AgentStatus }).status = 'paused'
     const resume = vi.fn()
     ;(agent as { resume: () => void }).resume = resume
@@ -590,9 +664,173 @@ describe('Web session model selection', () => {
       model: 'private-preview',
       reasoningEffort: 'high',
     })
-    expect(resume).toHaveBeenCalledTimes(1)
+    expect(resume).not.toHaveBeenCalled()
     expect(currentSelection(ctx, sessionId))
       .toEqual({ provider: 'deepseek-official', model: 'private-preview', reasoningEffort: 'high' })
+    await ctx.fiber.dispose()
+  })
+
+  it('persists isolated advisor routes and validates unavailable models', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const other = ctx.sessions.create()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const first = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' } },
+    }))
+    expect(first.settings).toEqual({
+      enabled: true,
+      model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+    })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(first.settings)
+    expect(ctx.sessionProjections.stateOf(other, 'advisorMode')).toEqual({ enabled: false })
+    expect(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true, model: { provider: 'missing', model: 'advisor' } },
+    })).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(first.settings)
+    await ctx.fiber.dispose()
+  })
+
+  it('disables a stale advisor route without validating it, and keeps validation while enabling', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const stale = { provider: 'retired', model: 'advisor', reasoningEffort: 'high' }
+    const disabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: false, model: stale },
+    }))
+    expect(disabled.settings).toEqual({ enabled: false, model: stale })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+
+    expect(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true, model: stale },
+    })).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+    await ctx.fiber.dispose()
+  })
+
+  it('drops a stale advisor reasoning effort when re-enabling a model without reasoning', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    ctx.llm.registerAdapter(['mutantcat'], new CatalogAdapter(
+      'Mutantcat',
+      [{ provider: 'mutantcat', id: 'super', name: 'Super' }],
+    ))
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const stale = { provider: 'mutantcat', model: 'super', reasoningEffort: 'high' }
+    const disabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: false, model: stale },
+    }))
+    expect(disabled.settings).toEqual({ enabled: false, model: stale })
+
+    const enabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true, model: stale },
+    }))
+    expect(enabled.settings).toEqual({
+      enabled: true,
+      model: { provider: 'mutantcat', model: 'super' },
+    })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+
+    expect(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true, model: { provider: 'missing', model: 'super' } },
+    })).toMatchObject({
+      ok: false,
+      error: { code: 'session/model-unavailable' },
+    })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects empty advisor route fields even while disabling and keeps the projection unchanged', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const enabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: {
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+      },
+    }))
+
+    for (const model of [
+      { provider: '', model: 'advisor' },
+      { provider: 'retired', model: '' },
+      { provider: 'retired', model: 'advisor', reasoningEffort: '' },
+    ]) {
+      expect(await remote.setAdvisorMode({
+        sessionId,
+        settings: { enabled: false, model },
+      })).toMatchObject({
+        ok: false,
+        error: { code: 'session/model-unavailable', message: 'advisor model route fields must be non-empty' },
+      })
+      expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+    }
+    await ctx.fiber.dispose()
+  })
+
+  it('preserves a stored advisor route when disabling without a model', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const enabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: {
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+      },
+    }))
+    expect(enabled.settings.model).toBeDefined()
+    const disabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: false },
+    }))
+    expect(disabled.settings).toEqual({ enabled: false, model: enabled.settings.model })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects enabling advisor mode without a model and keeps the current projection', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const enabled = expectValue(await remote.setAdvisorMode({
+      sessionId,
+      settings: {
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' },
+      },
+    }))
+
+    expect(await remote.setAdvisorMode({
+      sessionId,
+      settings: { enabled: true },
+    })).toMatchObject({
+      ok: false,
+      error: { code: 'session/model-unavailable', message: 'advisor mode requires a model' },
+    })
+    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
     await ctx.fiber.dispose()
   })
 
@@ -679,6 +917,35 @@ describe('Web session model selection', () => {
     })
     expect(controller.selectionFor(agent).current)
       .toEqual({ provider: 'mutantcat', model: 'super' })
+    await ctx.fiber.dispose()
+  })
+
+  it('drops a stale selection effort when changing to a model without reasoning', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    ctx.llm.registerAdapter(['mutantcat'], new CatalogAdapter(
+      'Mutantcat',
+      [{ provider: 'mutantcat', id: 'super', name: 'Super' }],
+    ))
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+
+    const selected = expectValue(await remote.selectModel(request({
+      sessionId,
+      provider: 'mutantcat',
+      model: 'super',
+      reasoningEffort: 'high',
+    })))
+
+    expect(selected.selected).toEqual({ provider: 'mutantcat', model: 'super' })
+    expect(currentSelection(ctx, sessionId)).toEqual({ provider: 'mutantcat', model: 'super' })
+    await ctx.systemPrompt.assemble()
+    await expect(agentEvents(ctx, agent).waterfall(
+      'agent/request',
+      { turn: 1, step: 0, signal: new AbortController().signal },
+      () => Promise.resolve({ provider: 'seed', model: 'seed' }),
+    )).resolves.toEqual({ provider: 'mutantcat', model: 'super' })
     await ctx.fiber.dispose()
   })
 

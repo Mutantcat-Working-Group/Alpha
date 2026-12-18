@@ -7,12 +7,13 @@
 import type {
   ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection,
 } from '@mutantcat/dsh-api-session-controller/types'
-import type { SessionSnapshot } from '@mutantcat/dsh-api-session-controller/client'
 import type { SessionId } from '@mutantcat/dsh-api-remotes/client'
-import type { RemoteResult, TypertClientRemote } from '@mutantcat/dsh-typert-protocol'
+import { RemoteError, remoteErrorOf, type RemoteResult, type TypertClientRemote } from '@mutantcat/dsh-typert-protocol'
 import type { ObservableSnapshot, SnapshotStore } from '@mutantcat/dsh-client-store'
 import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { SessionSetAdvisorModeRequest } from '@mutantcat/dsh-api-session-controller/types'
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -43,15 +44,8 @@ export interface ModelDirectoryState {
   status: 'idle' | 'loading' | 'ready' | 'selecting' | 'error'
   /** Whole-request or selection failure text; null when none. */
   error: string | null
-  /**
-   * Whether "switch now" applies: the durable fold holds a selection the latest
-   * request did not use yet while this Session's turn is still live — running
-   * or parked between steps — so the in-flight turn is still generating with
-   * the previous model. False from the moment that request records the
-   * selection — the ordinary way a switch takes effect — and false while idle,
-   * when the next step or turn consumes it on its own.
-   */
-  switchPending: boolean
+  /** Session-local advisor configuration. */
+  advisor: AdvisorSettings
 }
 
 /** One session's shared directory controller; disposed with the session scope. */
@@ -59,13 +53,19 @@ export class ModelDirectory {
   /** The shared snapshot both entries render from (uSES-safe store). */
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
     current: null, routable: null, groups: [], failures: [], status: 'idle', error: null,
-    switchPending: false,
+    advisor: { enabled: false },
   })
 
   /** Latest selection operation wins; an older response never overwrites a newer one. */
   private generation = 0
+  private advisorGeneration = 0
+  private advisorQueue: Promise<void> = Promise.resolve()
+  private advisorSequence = 0
+  private advisorEpoch = 0
+  private advisorProjectionEpoch = 0
   private disposed = false
   private resolved = false
+  private lastAdvisorProjection: AdvisorSettings | undefined
   /**
    * Selection the Host accepted over the wire, shown before the durable
    * projection reports it. The frame carrying the same value arrives later
@@ -75,7 +75,7 @@ export class ModelDirectory {
   private confirmed: ModelSelection | null = null
   private readonly unsubscribeCatalog: () => void
   private readonly unsubscribeSelection: () => void
-  private readonly unsubscribeLive: () => void
+  private readonly unsubscribeAdvisor: () => void
 
   /**
    * @param sessions - the session wire face (captured from the plugin's root connection).
@@ -83,20 +83,22 @@ export class ModelDirectory {
    * @param available - whether this session may use Agent-bound model RPCs.
    * @param catalog - Host-generation catalog shared by every Session.
    * @param projected - durable model selection projected from Session history.
-   * @param live - the Session's own snapshot source (its run state).
+   * @param advisorProjected - durable advisor configuration projected from Session history.
    */
   constructor(
-    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel'>,
+    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode'>,
     private readonly sessionId: SessionId,
     private readonly available: () => boolean,
     private readonly catalog: ModelCatalogDirectory,
     private readonly projected: ObservableSnapshot<unknown>,
-    private readonly live: ObservableSnapshot<SessionSnapshot>,
+    private readonly advisorProjected: ObservableSnapshot<unknown>,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
-    this.unsubscribeLive = live.subscribe(() => { this.syncInputs() })
+    this.lastAdvisorProjection = advisorProjected.getSnapshot() as AdvisorSettings | undefined
+    this.unsubscribeAdvisor = advisorProjected.subscribe(() => { this.syncAdvisor() })
     this.syncInputs()
+    this.syncAdvisor()
   }
 
   /**
@@ -121,38 +123,119 @@ export class ModelDirectory {
    * @returns the selection outcome, including the original Remote failure.
    */
   async select(selection: ModelSelection): Promise<RemoteResult<void>> {
-    return this.submit(selection, false)
+    return this.submit(selection)
   }
 
   /**
-   * Apply a selection to the running turn now instead of parking it: the Host
-   * installs the selection and cuts the in-flight model step short, so the next
-   * step of the same turn continues under it. A parked turn has no provider
-   * wait left to cut, so the Host releases the park instead and the next step
-   * continues under the selection. An idle Session, or one between model steps,
-   * just keeps the parked selection.
-   * @param selection - provider, provider-owned model id, and optional adapter-owned effort.
-   * @returns the selection outcome, including the original Remote failure.
+   * Persist the advisor configuration for this Session only.
+   * @param settings - the complete advisor switch and model configuration.
+   * @returns the call outcome, including the original Remote failure.
    */
-  async switchNow(selection: ModelSelection): Promise<RemoteResult<void>> {
-    return this.submit(selection, true)
+  async setAdvisorMode(settings: AdvisorSettings): Promise<RemoteResult<void>> {
+    return this.updateAdvisorMode(() => settings)
   }
 
-  private async submit(selection: ModelSelection, immediate: boolean): Promise<RemoteResult<void>> {
+  /**
+   * Update the advisor configuration after earlier advisor writes settle.
+   * The callback runs against the effective advisor state at execution time,
+   * so a later user action always builds on the latest accepted configuration.
+   * A superseded write does not report a stale failure to its caller.
+   * @param update - computes the next configuration from the latest effective state.
+   * @returns the latest write outcome, or success when a newer action superseded it.
+   */
+  updateAdvisorMode(
+    update: (current: AdvisorSettings) => AdvisorSettings,
+  ): Promise<RemoteResult<void>> {
+    this.assertAvailable()
+    const action = ++this.advisorSequence
+    const epoch = this.advisorEpoch
+    const operation = this.advisorQueue.then(async (): Promise<RemoteResult<void>> => {
+      if (this.disposed || epoch !== this.advisorEpoch) return { ok: true, value: undefined }
+      this.assertAvailable()
+      const result = await this.writeAdvisorMode(update(this.store.getSnapshot().advisor))
+      return action === this.advisorSequence && epoch === this.advisorEpoch
+        ? result
+        : { ok: true, value: undefined }
+    })
+    this.advisorQueue = operation.then(() => undefined, () => undefined)
+    return operation
+  }
+
+  private async writeAdvisorMode(settings: AdvisorSettings): Promise<RemoteResult<void>> {
+    this.assertAvailable()
+    const generation = ++this.advisorGeneration
+    const projectionEpoch = this.advisorProjectionEpoch
+    let result: Awaited<ReturnType<typeof this.sessions.setAdvisorMode>>
+    try {
+      result = await this.sessions.setAdvisorMode({
+        sessionId: this.sessionId,
+        settings,
+      } satisfies SessionSetAdvisorModeRequest)
+    } catch (error) {
+      // Remote methods fold transport failures into RemoteResult, while a
+      // missing or disconnected carrier can still reject. Unwrap both here so
+      // every caller sees the same RemoteResult contract.
+      const remote = remoteErrorOf(error)
+      if (remote !== undefined) return { ok: false, error: remote }
+      if (error instanceof Error) {
+        return {
+          ok: false,
+          error: new RemoteError('gateway/internal', error.message, {}),
+        }
+      }
+      return {
+        ok: false,
+        error: new RemoteError('gateway/internal', String(error), {}),
+      }
+    }
+    if (!result.ok) return result
+    if (this.disposed
+      || !this.available()
+      || generation !== this.advisorGeneration) {
+      return { ok: true, value: undefined }
+    }
+    if (projectionEpoch !== this.advisorProjectionEpoch) {
+      return { ok: true, value: undefined }
+    }
+    this.confirmedAdvisor = result.value.settings
+    this.syncAdvisor()
+    return { ok: true, value: undefined }
+  }
+
+  private confirmedAdvisor: AdvisorSettings | undefined
+
+  private async submit(selection: ModelSelection): Promise<RemoteResult<void>> {
     this.assertAvailable()
     const generation = ++this.generation
     this.store.update((s) => { s.status = 'selecting'; s.error = null })
-    const result = await this.sessions.selectModel({
-      sessionId: this.sessionId,
-      provider: selection.provider,
-      model: selection.model,
-      ...selection.reasoningEffort === undefined
-        ? {}
-        : { reasoningEffort: selection.reasoningEffort },
-      ...immediate ? { immediate: true } : {},
-    })
+    let result: Awaited<ReturnType<typeof this.sessions.selectModel>>
+    try {
+      result = await this.sessions.selectModel({
+        sessionId: this.sessionId,
+        provider: selection.provider,
+        model: selection.model,
+        ...selection.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: selection.reasoningEffort },
+      })
+    } catch (error) {
+      const remote = remoteErrorOf(error)
+        ?? new RemoteError(
+          'gateway/internal',
+          error instanceof Error ? error.message : String(error),
+          {},
+        )
+      if (this.disposed || generation !== this.generation) {
+        return { ok: true, value: undefined }
+      }
+      this.store.update((s) => {
+        s.status = 'error'
+        s.error = `${remote.code}: ${remote.message}`
+      })
+      return { ok: false, error: remote }
+    }
     if (this.disposed || generation !== this.generation) {
-      return result.ok ? { ok: true, value: undefined } : result
+      return { ok: true, value: undefined }
     }
     if (!result.ok) {
       this.store.update((s) => {
@@ -173,20 +256,35 @@ export class ModelDirectory {
   resetConnected(): void {
     if (this.disposed) return
     ++this.generation
+    ++this.advisorSequence
+    ++this.advisorEpoch
+    ++this.advisorGeneration
+    // Drop the settled-write chain from the previous connection. A write that
+    // is still awaiting a disconnected transport must not block newer settings
+    // after reconnect; late settlements are ignored by the epochs above.
+    this.advisorQueue = Promise.resolve()
     this.confirmed = null
+    this.confirmedAdvisor = undefined
+    this.lastAdvisorProjection = this.advisorProjected.getSnapshot() as AdvisorSettings | undefined
     this.store.update((state) => {
       if (state.status === 'selecting') state.status = 'idle'
       state.error = null
     })
     this.syncInputs()
+    this.syncAdvisor()
   }
 
   /** Scope teardown: late settlements lose write access to the store. */
   dispose(): void {
     this.disposed = true
+    ++this.generation
+    ++this.advisorSequence
+    ++this.advisorEpoch
+    ++this.advisorGeneration
+    this.confirmedAdvisor = undefined
     this.unsubscribeSelection()
     this.unsubscribeCatalog()
-    this.unsubscribeLive()
+    this.unsubscribeAdvisor()
   }
 
   private assertAvailable(): void {
@@ -199,7 +297,6 @@ export class ModelDirectory {
     if (this.disposed) return
     const catalog = this.catalog.store.getSnapshot()
     const projected = modelSelectionProjection(this.projected.getSnapshot())
-    const switchPending = this.isSwitchPending(projected)
     // The durable projection is the record of what the Session will request; a
     // wire confirmation stands in only until that record reports the same route.
     if (this.confirmed !== null && projected !== undefined
@@ -217,7 +314,6 @@ export class ModelDirectory {
           state.current = confirmed
           state.routable = true
           state.error = null
-          state.switchPending = switchPending
           if (state.status !== 'selecting') state.status = 'ready'
         })
         return
@@ -238,7 +334,7 @@ export class ModelDirectory {
         failures: [],
         status: catalog.status === 'error' ? 'error' : 'loading',
         error: catalog.error,
-        switchPending,
+        advisor: this.store.getSnapshot().advisor,
       })
       return
     }
@@ -262,27 +358,25 @@ export class ModelDirectory {
       failures: catalogValue.failures,
       status,
       error: null,
-      switchPending,
+      advisor: this.store.getSnapshot().advisor,
     })
   }
 
-  /**
-   * Whether the running turn still generates with a model the fold has already
-   * replaced. A Session that has recorded no request yet reports its pending
-   * selection as `next` with no `lastUsed`, and the first request it admits
-   * uses that selection — so an unrecorded request never offers the cut.
-   *
-   * A parked turn still offers it: the Host reports a park as
-   * `running=false, paused=true`, the turn stays open with its in-flight work
-   * going, and the fold still holds a selection that turn has not used.
-   * @param projected - durable model selection fold, or undefined while unread.
-   * @returns true only while a live turn runs with a superseded selection.
-   */
-  private isSwitchPending(projected: ModelSelectionProjection | undefined): boolean {
-    if (projected === undefined || projected.lastUsed === null) return false
-    const live = this.live.getSnapshot()
-    if (!live.running && !live.paused) return false
-    return !sameSelection(projected.next, projected.lastUsed)
+  private syncAdvisor(): void {
+    if (this.disposed) return
+    const projected = this.advisorProjected.getSnapshot() as AdvisorSettings | undefined
+    const changed = !sameAdvisor(this.lastAdvisorProjection, projected)
+    this.lastAdvisorProjection = projected
+    let caughtUp = false
+    if (this.confirmedAdvisor !== undefined) {
+      caughtUp = projected !== undefined && sameAdvisor(projected, this.confirmedAdvisor)
+      // Either the projection echoes our accepted write, or another writer
+      // changed the durable value while our confirmation was pending. Once
+      // observed, the projection supersedes the local confirmation.
+      if (caughtUp || changed) this.confirmedAdvisor = undefined
+    }
+    if (changed && !caughtUp) this.advisorProjectionEpoch += 1
+    this.store.update((state) => { state.advisor = this.confirmedAdvisor ?? projected ?? { enabled: false } })
   }
 }
 
@@ -301,6 +395,21 @@ function sameSelection(left: ModelSelection | null, right: ModelSelection | null
     && left.provider === right.provider
     && left.model === right.model
     && left.reasoningEffort === right.reasoningEffort)
+}
+
+/**
+ * Whether two advisor configurations carry the same switch and model route.
+ * @param left - first advisor configuration, or undefined for no projection.
+ * @param right - second advisor configuration, or undefined for no projection.
+ * @returns true when both are absent or both name the same switch and route.
+ */
+function sameAdvisor(left: AdvisorSettings | undefined, right: AdvisorSettings | undefined): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  return left.enabled === right.enabled
+    && left.model?.provider === right.model?.provider
+    && left.model?.model === right.model?.model
+    && left.model?.reasoningEffort === right.model?.reasoningEffort
 }
 
 /**

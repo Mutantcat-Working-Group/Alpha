@@ -12,7 +12,7 @@
 import type { Agent, AgentOptions } from '@mutantcat/dsh-agent'
 import type { Branded } from '@mutantcat/dsh-brand'
 import type { ContentBlock, MessageId } from '@mutantcat/dsh-llm'
-import type { SessionEvent, SessionId } from '@mutantcat/dsh-session'
+import type { SessionEvent, SessionId, SessionSeedEventState } from '@mutantcat/dsh-session'
 import type { ObjectJsonSchema, ToolRestriction } from '@mutantcat/dsh-tools'
 import type { SubagentDescriptorData } from './descriptor.ts'
 
@@ -243,6 +243,12 @@ export interface ContinuableCreateSpec {
    * `CreateAgentOptions.seed`: contiguous from seq 0, lossless JSON, balanced.
    */
   readonly seed?: readonly SessionEvent[]
+  /**
+   * Aliasing state of {@link seed} when it is an already validated immutable
+   * fork prefix. The manager forwards it to `CreateAgentOptions`; omit it for
+   * ordinary snapshots that the agent factory must detach and freeze itself.
+   */
+  readonly forkSeedEventState?: SessionSeedEventState
 }
 
 /**

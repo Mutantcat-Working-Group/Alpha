@@ -17,7 +17,7 @@ import { brandString } from '@mutantcat/dsh-brand'
 import { foldConsumedWork } from '@mutantcat/dsh-agent'
 import type { Agent, AgentHandle } from '@mutantcat/dsh-agent'
 import { SessionLogOffset } from '@mutantcat/dsh-session'
-import type { SessionEvent, SessionId, SessionLogOffset as SessionLogOffsetType, TurnEndReason } from '@mutantcat/dsh-session'
+import type { SessionEvent, SessionId, SessionLogOffset as SessionLogOffsetType, SessionSeedEventState, TurnEndReason } from '@mutantcat/dsh-session'
 import { createUserMessage, type ContentBlock } from '@mutantcat/dsh-llm'
 import {
   appendDelegatedPolicyOverrides,
@@ -70,6 +70,8 @@ function toStopReason(reason: TurnEndReason | undefined): SubagentStopReason {
 export interface InProcessRunOptions {
   /** Completed-turn seed for fork, or undefined for a fresh spawn. */
   readonly seed?: readonly SessionEvent[]
+  /** Aliasing state of an already validated immutable fork seed. */
+  readonly forkSeedEventState?: SessionSeedEventState
 }
 
 /** Error used when cancellation wins before the child publication boundary. */
@@ -136,6 +138,9 @@ export async function startInProcessRun(
     parentAgent: parent,
     meta: childSessionMeta(parent, childDepth, seed !== undefined),
     ...seed !== undefined ? { seed } : {},
+    ...seed !== undefined && options.forkSeedEventState !== undefined
+      ? { forkSeedEventState: options.forkSeedEventState }
+      : {},
     ...seed === undefined ? {} : { inheritedEventCount: activationBoundary },
     agentOptions: resolveChildAgentOptions(parent, request.agentOptions, childDepth),
     signal: request.signal,

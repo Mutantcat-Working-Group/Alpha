@@ -469,10 +469,15 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
   const limits = resolveLimits(config)
   ctx.effect(() => ctx.sessionProjections.register(swarmProjectionDefinition), 'tool-swarm: projection')
   const compositionScope: ScopeKey | undefined = scopeOf(ctx)
-  let installs = new WeakMap<Agent, { fiber: ReturnType<Context['inject']>; owner: SwarmOwner }>()
-  let reconciling = new WeakMap<Agent, Promise<void>>()
-  const uninstalls = new WeakMap<Agent, Promise<void>>()
+  const installs = new WeakMap<Agent, ReturnType<Context['inject']>>()
+  const owners = new WeakMap<Agent, SwarmOwner>()
+  const reconciling = new WeakMap<Agent, Promise<void>>()
+  const uninstalls = new WeakMap<Agent, Map<ReturnType<Context['inject']>, Promise<void>>>()
+  const ownerCleanups = new WeakMap<Agent, Promise<void>>()
   const pendingUninstalls = new Set<Promise<void>>()
+  const pendingOwnerCleanups = new Set<Promise<void>>()
+  const pendingReconciles = new Set<Promise<void>>()
+  const pendingCleanups = new Set<Promise<void>>()
   const removed = new WeakSet<Agent>()
   const rerun = new Set<Agent>()
   let disposed = false
@@ -481,21 +486,40 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
       && scopeChainOf(scopeOf(agent.ctx)).includes(compositionScope)
     : agent.session === session
   const active = (agent: Agent): boolean =>
-    ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
+    agent.session.header.origin !== 'subagent'
+    && ctx.subagents.getProvider(limits.provider) !== undefined
+    && ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
   const stopped = (agent: Agent): boolean => disposed || removed.has(agent) || !belongs(agent)
-  const uninstall = (
-    agent: Agent,
-    entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner },
-  ): Promise<void> => {
-    const pending = uninstalls.get(agent)
+  const cleanupOwner = (agent: Agent): Promise<void> => {
+    const pending = ownerCleanups.get(agent)
     if (pending !== undefined) return pending
-    const operation = entry.owner.cleanup()
-      .then(() => entry.fiber.dispose())
+    const owner = owners.get(agent)
+    if (owner === undefined) return Promise.resolve()
+    owners.delete(agent)
+    const operation = owner.cleanup().finally(() => {
+      if (ownerCleanups.get(agent) === operation) ownerCleanups.delete(agent)
+      pendingOwnerCleanups.delete(operation)
+    })
+    ownerCleanups.set(agent, operation)
+    pendingOwnerCleanups.add(operation)
+    return operation
+  }
+  const uninstall = (agent: Agent, fiber: ReturnType<Context['inject']>): Promise<void> => {
+    let byFiber = uninstalls.get(agent)
+    if (byFiber === undefined) {
+      byFiber = new Map()
+      uninstalls.set(agent, byFiber)
+    }
+    const pending = byFiber.get(fiber)
+    if (pending !== undefined) return pending
+    const operation = Promise.resolve()
+      .then(() => fiber.dispose())
       .finally(() => {
-        if (uninstalls.get(agent) === operation) uninstalls.delete(agent)
+        byFiber.delete(fiber)
+        if (byFiber.size === 0) uninstalls.delete(agent)
         pendingUninstalls.delete(operation)
       })
-    uninstalls.set(agent, operation)
+    byFiber.set(fiber, operation)
     pendingUninstalls.add(operation)
     return operation
   }
@@ -518,27 +542,55 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
           continue
         }
         if (existing !== undefined) {
-          await existing.fiber.await()
-          if (active(agent)) return
+          await existing.await()
+          if (!stopped(agent) && active(agent)) return
           continue
         }
-        const owner = createSwarmOwner()
+        const cleaning = ownerCleanups.get(agent)
+        if (cleaning !== undefined) {
+          await cleaning.catch(() => undefined)
+          continue
+        }
+        let owner = owners.get(agent)
+        const createdOwner = owner === undefined
+        if (owner === undefined) {
+          owner = createSwarmOwner()
+          owners.set(agent, owner)
+        }
         const fiber = agent.ctx.inject(['tools'], (runtimeCtx) => {
           runtimeCtx.tools.register(createSwarmTool(ctx, limits, agent, owner))
-          runtimeCtx.effect(() => async () => { await owner.cleanup() }, 'tool-swarm: member runs')
         })
-        installs.set(agent, { fiber, owner })
-        await fiber.await()
+        installs.set(agent, fiber)
+        try {
+          await fiber.await()
+        } catch (error: unknown) {
+          if (installs.get(agent) === fiber) installs.delete(agent)
+          await uninstall(agent, fiber).catch((disposeError: unknown) => {
+            ctx.logger.warn(`tool-swarm: failed to dispose AgentSwarm after install error: ${String(disposeError)}`)
+          })
+          if (createdOwner) {
+            await cleanupOwner(agent).catch((cleanupError: unknown) => {
+              ctx.logger.warn(`tool-swarm: failed to clean up AgentSwarm owner: ${String(cleanupError)}`)
+            })
+          }
+          throw error
+        }
         if (stopped(agent) || !active(agent)) continue
         return
       }
     })()
     reconciling.set(agent, operation)
-    void operation.finally(() => {
-      if (reconciling.get(agent) !== operation) return
+    pendingReconciles.add(operation)
+    const tracked = operation.finally(() => {
+      pendingReconciles.delete(operation)
       reconciling.delete(agent)
       if (rerun.delete(agent)) void reconcile(agent)
-    }).catch(() => undefined)
+    }).catch((error: unknown) => {
+      if (!disposed && !removed.has(agent)) {
+        ctx.logger.warn(`tool-swarm: failed to reconcile AgentSwarm: ${String(error)}`)
+      }
+    })
+    void tracked
     return operation
   }
   ctx.on('session/event', (changed, event) => {
@@ -547,41 +599,65 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
       if (agent.session === changed) void reconcile(agent)
     }
   })
+  ctx.on('subagent/provider-added', (provider) => {
+    if (provider.name === limits.provider) {
+      for (const agent of ctx.agents.list()) void reconcile(agent)
+    }
+  })
+  ctx.on('subagent/provider-removed', (name) => {
+    if (name === limits.provider) {
+      for (const agent of ctx.agents.list()) void reconcile(agent)
+    }
+  })
   ctx.on('agent/created', async ({ agent }) => {
     removed.delete(agent)
     const pending = uninstalls.get(agent)
-    if (pending !== undefined) await pending.catch(() => undefined)
+    if (pending !== undefined) await Promise.allSettled([...pending.values()])
     await reconcile(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {
     removed.add(agent)
     const pending = reconciling.get(agent)
-    const cleanup = (entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner } | undefined) => {
-      if (entry === undefined) return
-      installs.delete(agent)
-      void uninstall(agent, entry).catch((error: unknown) => {
+    const cleanup = async (): Promise<void> => {
+      const work: Promise<void>[] = []
+      const entry = installs.get(agent)
+      if (entry !== undefined) {
+        installs.delete(agent)
+        work.push(uninstall(agent, entry).catch((error: unknown) => {
+          ctx.logger.warn(`tool-swarm: failed to clean up AgentSwarm: ${String(error)}`)
+        }))
+      }
+      work.push(cleanupOwner(agent).catch((error: unknown) => {
         ctx.logger.warn(`tool-swarm: failed to clean up AgentSwarm: ${String(error)}`)
-      })
+      }))
+      await Promise.allSettled(work)
     }
-    if (pending === undefined) {
-      cleanup(installs.get(agent))
-      return
-    }
-    void pending.then(() => { cleanup(installs.get(agent)) }).catch(() => undefined)
+    const operation = pending === undefined ? cleanup() : pending.then(cleanup, cleanup)
+    pendingCleanups.add(operation)
+    void operation.finally(() => { pendingCleanups.delete(operation) })
   })
   ctx.effect(() => async () => {
     disposed = true
     rerun.clear()
-    const entries: { agent: Agent; entry: { fiber: ReturnType<Context['inject']>; owner: SwarmOwner } }[] = []
-    for (const agent of ctx.agents.list()) {
+    await Promise.allSettled([...pendingReconciles])
+    const liveAgents = ctx.agents.list()
+    const entries: { agent: Agent; fiber: ReturnType<Context['inject']> }[] = []
+    const ownedAgents: Agent[] = []
+    for (const agent of liveAgents) {
       const entry = installs.get(agent)
-      if (entry !== undefined) entries.push({ agent, entry })
+      if (entry !== undefined) entries.push({ agent, fiber: entry })
+      if (owners.has(agent)) ownedAgents.push(agent)
     }
-    installs = new WeakMap()
-    reconciling = new WeakMap()
+    const owned = ownedAgents.flatMap((agent) => {
+      const owner = owners.get(agent)
+      return owner === undefined ? [] : [{ agent, owner }]
+    })
     await Promise.allSettled([
-      ...[...pendingUninstalls].map(pending => pending.catch(() => undefined)),
-      ...entries.map(({ agent, entry }) => uninstall(agent, entry)),
+      ...pendingUninstalls,
+      ...pendingOwnerCleanups,
+      ...pendingCleanups,
+      ...entries.map(({ agent, fiber }) => uninstall(agent, fiber)),
+      ...owned.map(owner => owner.owner.cleanup()),
     ])
   }, 'tool-swarm: dynamic tools')
   for (const agent of ctx.agents.list()) void reconcile(agent)

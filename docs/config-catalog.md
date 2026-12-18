@@ -220,7 +220,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/api/session-controller/src/index.ts:84`](../packages/api/session-controller/src/index.ts)
+Source: [`packages/api/session-controller/src/index.ts:86`](../packages/api/session-controller/src/index.ts)
 
 <a id="mutantcatdsh-api-settings-controller"></a>
 
@@ -3848,7 +3848,7 @@ Source: [`packages/deliverables/workspace-changes/src/index.ts:33`](../packages/
 These load from a `cordis.yml` entry with no `config:` block; they declare no configuration API.
 
 - `@mutantcat/dsh-acp-app` — requires `cmdlineArgs` ([`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts))
-- `@mutantcat/dsh-advisor` — requires `tools` · `subagents` · `settings` ([`packages/subagent/advisor/src/index.ts`](../packages/subagent/advisor/src/index.ts))
+- `@mutantcat/dsh-advisor` — requires `tools` · `subagents` · `sessionProjections` · `agents` ([`packages/subagent/advisor/src/index.ts`](../packages/subagent/advisor/src/index.ts))
 - `@mutantcat/dsh-agent` ([`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts))
 - `@mutantcat/dsh-api-remotes` — requires `typertGateway` ([`packages/api/remotes/src/index.ts`](../packages/api/remotes/src/index.ts))
 - `@mutantcat/dsh-api-workspace-controller` — requires `typert` · `workspaceRegistry` ([`packages/api/workspace-controller/src/index.ts`](../packages/api/workspace-controller/src/index.ts))

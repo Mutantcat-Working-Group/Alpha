@@ -149,7 +149,11 @@ export class SessionManager {
       && address === undefined) {
       throw new Error(`sessions.retain: unknown session ${id}`)
     }
-    if (address !== undefined) this.addresses.set(id, address)
+    const previous = this.navigationAddress(id)
+    if (address !== undefined) {
+      this.addresses.set(id, address)
+      if (!sameAddress(previous, address)) this.notifier.markDirty()
+    }
     this.sessions.get(id)?.configureSubagent(
       address,
       address === undefined ? undefined : this.catalogs.get(address.parentSessionId)?.parentAvailable,
@@ -858,6 +862,12 @@ export class SessionManager {
       jobsBySession: Object.fromEntries(this.jobsBySession),
     }
   }
+}
+
+function sameAddress(left: SubagentAddress | undefined, right: SubagentAddress | undefined): boolean {
+  return left?.parentSessionId === right?.parentSessionId
+    && left?.childSessionId === right?.childSessionId
+    && left?.mode === right?.mode
 }
 
 /** Apply one list mutation without deriving display order. */

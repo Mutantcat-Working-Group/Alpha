@@ -8,7 +8,7 @@ import { Context } from '@mutantcat/cordis'
 import z from '@mutantcat/schemastery'
 import { CompactionEngine, ManualCompactionError } from '@mutantcat/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@mutantcat/dsh-compaction'
-import type { Session, SessionSeq } from '@mutantcat/dsh-session'
+import type { EpochHeader, Session, SessionSeq } from '@mutantcat/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@mutantcat/dsh-llm'
 import type { LlmCallConfig } from '@mutantcat/dsh-llm'
 import { assertNever } from '@mutantcat/dsh-util-values'
@@ -27,6 +27,10 @@ import {
   compactSurfaceRegion,
   selectCompactableRange,
 } from './region.ts'
+import {
+  effectiveCompactionHeader,
+  overflowCompactionHeader,
+} from './effective-header.ts'
 import { summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 import type {
@@ -45,26 +49,17 @@ export type {
   ResolvedTargetPolicy,
 } from './types.ts'
 
-/** Resolve the exact provider/model durably routed for the latest request. */
-function routedTarget(
-  session: Session,
+/** Resolve the conversation target used to select an optional policy override. */
+function conversationTarget(
+  agent: Agent,
+  header?: EpochHeader,
 ): Pick<LlmCallConfig, 'provider' | 'model'> | undefined {
-  const config = session.requestHeader()?.config
+  const effective = header ?? effectiveCompactionHeader(agent.session, agent.options).header
+  const config = effective?.config
   if (config === undefined || config.provider.length === 0 || config.model.length === 0) {
     return undefined
   }
   return { provider: config.provider, model: config.model }
-}
-
-/** Resolve the conversation target used to select an optional policy override. */
-function conversationTarget(
-  agent: Agent,
-): Pick<LlmCallConfig, 'provider' | 'model'> | undefined {
-  const routed = routedTarget(agent.session)
-  if (routed !== undefined) return routed
-  if (agent.options.provider === undefined || agent.options.provider.length === 0
-    || agent.options.model === undefined || agent.options.model.length === 0) return undefined
-  return { provider: agent.options.provider, model: agent.options.model }
 }
 
 const thresholdRatioSchema = z.number()
@@ -119,6 +114,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   private readonly warnedPressureConfigTargets = new Set<string>()
   private readonly overflowRetries = new WeakMap<Agent, number>()
   private readonly overflowAgents = new WeakMap<Session, Agent>()
+  private readonly headerOverrides = new WeakMap<Agent, EpochHeader[]>()
 
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
@@ -179,8 +175,9 @@ export class BasicCompactionEngine extends CompactionEngine {
     ) => {
       if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
       this.overflowAgents.set(agent.session, agent)
-      const target = routedTarget(agent.session)
-      if (target === undefined) return next()
+      const header = overflowCompactionHeader(agent.session, agent.options)
+      if (header === undefined) return next()
+      const target = header.config
       const policy = resolveTargetPolicy(this.config, target)
       const retries = this.overflowRetries.get(agent) ?? 0
       if (retries >= policy.maxOverflowRetries) return next()
@@ -188,7 +185,8 @@ export class BasicCompactionEngine extends CompactionEngine {
       const generation = agent.session.surface.replaceGeneration
       let result: CompactionResult | null
       try {
-        result = await this.compactIfNeeded(agent, 'context-overflow', signal)
+        result = await this.withHeaderOverride(agent, header, () =>
+          this.compactIfNeeded(agent, 'context-overflow', signal))
       } catch (recoveryError: unknown) {
         const message = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
         // A model-free prune can land before later summary work fails. That
@@ -234,12 +232,14 @@ export class BasicCompactionEngine extends CompactionEngine {
     input: SummarizationInput,
     agent: Agent,
     signal?: AbortSignal,
+    header?: EpochHeader,
   ): Promise<SummaryResult> {
-    const target = conversationTarget(agent)
+    const resolvedHeader = header ?? effectiveCompactionHeader(agent.session, agent.options).header
+    const target = conversationTarget(agent, resolvedHeader)
     const config = target === undefined
       ? this.config
       : resolveTargetPolicy(this.config, target)
-    return summarizeWithLlm(this.ctx, config, input, agent, signal)
+    return summarizeWithLlm(this.ctx, config, input, agent, signal, resolvedHeader)
   }
 
   /**
@@ -257,11 +257,31 @@ export class BasicCompactionEngine extends CompactionEngine {
     trigger: CompactionTrigger,
     signal: AbortSignal,
   ): Promise<CompactionResult | null> {
-    const target = routedTarget(agent.session)
-    if (target === undefined) return null
+    const effective = effectiveCompactionHeader(agent.session, agent.options)
+    const override = this.currentHeaderOverride(agent)
+    if (override !== undefined) {
+      return this.compactWithHeader(agent, trigger, signal, override)
+    }
+    if (!effective.latest || effective.header === undefined) return null
+    return this.compactWithHeader(agent, trigger, signal, effective.header)
+  }
+
+  /**
+   * Run one compaction policy pass against an already-resolved effective
+   * header. Keeping this separate preserves the public `compactRegion`
+   * dispatch while ensuring overflow recovery and pending selections cannot
+   * silently re-resolve to a different route mid-transaction.
+   */
+  private async compactWithHeader(
+    agent: Agent,
+    trigger: CompactionTrigger,
+    signal: AbortSignal,
+    header: EpochHeader,
+  ): Promise<CompactionResult | null> {
+    const target = header.config
     const policy = resolveTargetPolicy(this.config, target)
     const meter = this.ctx.tokenMeter
-    let measurement = meter.measure(agent.session)
+    let measurement = meter.measure(agent.session, header)
     switch (trigger) {
       case 'context-overflow':
         break
@@ -280,11 +300,12 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (trigger === 'context-overflow') {
       if (prune !== undefined) {
         prune.pruneSession(agent.session)
-        measurement = meter.measure(agent.session)
+        measurement = meter.measure(agent.session, header)
       }
       const range = selectCompactableRange(agent.session, measurement, 0)
       if (range === null) return null
-      return this.compactRegion(range.start, range.end, agent, signal)
+      return this.withHeaderOverride(agent, header, () =>
+        this.compactRegion(range.start, range.end, agent, signal))
     }
 
     const context = (await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)).context
@@ -304,7 +325,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     // summary range, then remeasure through the singleton replay fold.
     if (prune !== undefined) {
       prune.pruneSession(agent.session)
-      measurement = meter.measure(agent.session)
+      measurement = meter.measure(agent.session, header)
     }
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
@@ -317,8 +338,9 @@ export class BasicCompactionEngine extends CompactionEngine {
         /* v8 ignore next -- paired with the defensive post-success branch above. */
         break
       }
-      result = await this.compactRegion(range.start, range.end, agent, signal)
-      measurement = meter.measure(agent.session)
+      result = await this.withHeaderOverride(agent, header, () =>
+        this.compactRegion(range.start, range.end, agent, signal))
+      measurement = meter.measure(agent.session, header)
       if (measurement.totalTokens < spec.thresholdTokens) return result
     }
 
@@ -343,8 +365,21 @@ export class BasicCompactionEngine extends CompactionEngine {
     agent: Agent,
     signal?: AbortSignal,
   ): Promise<CompactionResult> {
+    const header = this.currentHeaderOverride(agent)
+      ?? effectiveCompactionHeader(agent.session, agent.options).header
+    return this.compactRegionWithHeader(start, end, agent, signal, header)
+  }
+
+  /** Compact one region against an explicitly resolved effective header. */
+  private compactRegionWithHeader(
+    start: SessionSeq,
+    end: SessionSeq,
+    agent: Agent,
+    signal: AbortSignal | undefined,
+    header: EpochHeader | undefined,
+  ): Promise<CompactionResult> {
     return compactSurfaceRegion(
-      this.regionDependencies(),
+      this.regionDependencies(header),
       agent.session,
       start,
       end,
@@ -352,6 +387,32 @@ export class BasicCompactionEngine extends CompactionEngine {
       { owner: 'current-turn', stability: 'whole-surface' },
       signal,
     )
+  }
+
+  /** Resolve the pinned header for a nested public dispatch, if any. */
+  private currentHeaderOverride(agent: Agent): EpochHeader | undefined {
+    const stack = this.headerOverrides.get(agent)
+    return stack?.at(-1)
+  }
+
+  /**
+   * Pin one schema for the duration of a nested public dispatch so async
+   * re-resolution cannot switch routes mid-transaction.
+   */
+  private async withHeaderOverride<T>(
+    agent: Agent,
+    header: EpochHeader,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const stack = this.headerOverrides.get(agent) ?? []
+    stack.push(header)
+    this.headerOverrides.set(agent, stack)
+    try {
+      return await operation()
+    } finally {
+      stack.pop()
+      if (stack.length === 0) this.headerOverrides.delete(agent)
+    }
   }
 
   /**
@@ -373,14 +434,15 @@ export class BasicCompactionEngine extends CompactionEngine {
         const operationSignal = AbortSignal.any([agentSignal, signal])
         try {
           operationSignal.throwIfAborted()
+          const header = effectiveCompactionHeader(agent.session, agent.options).header
           const range = selectCompactableRange(
             agent.session,
-            this.ctx.tokenMeter.measure(agent.session),
+            this.ctx.tokenMeter.measure(agent.session, header),
             0,
           )
           if (range === null) return null
           return await compactSurfaceRegion(
-            this.regionDependencies(),
+            this.regionDependencies(header),
             agent.session,
             range.start,
             range.end,
@@ -417,10 +479,14 @@ export class BasicCompactionEngine extends CompactionEngine {
   }
 
   /** Bind the effective token meter and dynamically dispatched summarizer hook. */
-  private regionDependencies(): Parameters<typeof compactSurfaceRegion>[0] {
+  private regionDependencies(
+    header: EpochHeader | undefined,
+  ): Parameters<typeof compactSurfaceRegion>[0] {
     return {
       meter: this.ctx.tokenMeter,
-      summarize: (input, owner, abort) => this.summarize(input, owner, abort),
+      header,
+      summarize: (input, owner, abort, resolvedHeader) =>
+        this.summarize(input, owner, abort, resolvedHeader),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,
         sourceEventSeqs,

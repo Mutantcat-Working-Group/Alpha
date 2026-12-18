@@ -1,6 +1,6 @@
 {
   "name": "@mutantcat/dsh-advisor-mode",
-  "description": "Shared durable advisor-mode settings schema",
+  "description": "Shared durable advisor-mode schema and Session projection",
   "version": "1.0.20261217",
   "publishConfig": {
     "access": "public"
@@ -28,10 +28,16 @@
   "license": "MIT",
   "peerDependencies": {
     "@mutantcat/cordis": "workspace:^",
-    "@mutantcat/schemastery": "workspace:^"
+    "@mutantcat/dsh-session": "workspace:^",
+    "@mutantcat/dsh-session-projection": "workspace:^"
+  },
+  "dependencies": {
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@mutantcat/cordis": "workspace:^",
-    "@mutantcat/schemastery": "workspace:^"
+    "@mutantcat/dsh-session": "workspace:^",
+    "@mutantcat/dsh-session-projection": "workspace:^",
+    "zod": "^4.4.3"
   }
 }

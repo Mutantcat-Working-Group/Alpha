@@ -23,6 +23,7 @@ import type {
   SessionEvent,
   SessionId,
   SessionLogOffset as SessionLogOffsetType,
+  SessionSeedEventState,
   UserMessage,
 } from '@mutantcat/dsh-session'
 import type { ToolRestriction } from '@mutantcat/dsh-tools'
@@ -118,6 +119,8 @@ export interface MaterializeInputs {
    */
   create?: {
     seed: readonly SessionEvent[] | undefined
+    /** Aliasing state of {@link seed} when the provider supplied a validated fork prefix. */
+    forkSeedEventState?: SessionSeedEventState
     meta: NonNullable<CreateAgentOptions['meta']>
     /** Exact parent-log prefix length inside {@link seed}. */
     inheritedEventCount: SessionLogOffsetType
@@ -139,6 +142,21 @@ export interface MaterializeInputs {
 interface Materialization {
   readonly lineage: readonly Agent[]
   readonly settled: Promise<void>
+  /** Temporary manual-stop scopes that admitted this materialization. */
+  readonly stopScopes: Set<ManualStopScope>
+}
+
+/**
+ * One temporary manual-stop scope. It blocks descendant admission while a
+ * session cancellation converges, then is removed so the same live root can
+ * create subagents again. Kept separate from permanent teardown scopes, which
+ * remain closed until the root leaves the registry.
+ */
+interface ManualStopScope {
+  readonly root: Agent
+  readonly members: Set<Agent>
+  /** In-flight materializations admitted under this scope before cleanup. */
+  remaining: number
 }
 
 /** Residency state observed by the natural-settlement watcher. */
@@ -192,6 +210,8 @@ export class ContinuableActivationRegistry {
    * poisoning a later same-id replacement.
    */
   private readonly closingScopes = new Map<Agent, Set<Agent>>()
+  /** Short-lived stop scopes used by manual Session cancellation. */
+  private readonly manualStops = new Set<ManualStopScope>()
   private draining = false
 
   /**
@@ -412,6 +432,66 @@ export class ContinuableActivationRegistry {
   }
 
   /**
+   * Stop and dispose continuable descendants of exact live parents, then remove
+   * the temporary admission block so the same live root can delegate again.
+   * Unlike {@link drainDescendants}, this is a bounded cleanup for a manual
+   * cancellation rather than host teardown.
+   * @param parents - exact live roots whose continuable descendants must stop.
+   */
+  async stopDescendants(parents: readonly Agent[]): Promise<void> {
+    const roots = new Set(parents.filter(parent => this.ctx.agents.get(parent.id) === parent))
+    if (roots.size === 0) return
+
+    const scopes: ManualStopScope[] = []
+    for (const root of roots) {
+      const scope: ManualStopScope = { root, members: new Set([root]), remaining: 0 }
+      this.manualStops.add(scope)
+      scopes.push(scope)
+    }
+    try {
+      this.trackManualStopScopes(scopes)
+      for (;;) {
+        const targets = new Set<Activation>()
+        for (const activation of this.resident.values()) {
+          if (roots.has(activation.handle.agent)) continue
+          if (!scopes.some(scope => this.manualStopOwns(scope, activation.handle.agent))) continue
+          for (const scope of scopes) {
+            if (!this.manualStopOwns(scope, activation.handle.agent)) continue
+            scope.members.add(activation.handle.agent)
+            for (const ancestor of this.liveLineage(activation.handle.agent)) scope.members.add(ancestor)
+          }
+          targets.add(activation)
+        }
+        const disposals = [...targets].map((activation) => {
+          const disposal = this.dispose(activation)
+          void disposal.catch(() => undefined)
+          return disposal
+        })
+        const materializations = [...this.materializations].filter(materialization =>
+          scopes.some(scope => this.materializationStopped(materialization, scope)))
+        await Promise.allSettled([
+          ...disposals,
+          ...materializations.map(materialization => materialization.settled),
+        ])
+        const stillGoing = [...this.materializations].some(materialization =>
+          scopes.some(scope => this.materializationStopped(materialization, scope)))
+          || [...this.resident.values()].some(activation =>
+            !roots.has(activation.handle.agent)
+            && scopes.some(scope => this.manualStopOwns(scope, activation.handle.agent)))
+        if (stillGoing || scopes.some(scope => scope.remaining > 0)) continue
+        // No await separates this observation from scope removal, so later
+        // admissions see the removed block and cleanup cannot be bypassed.
+        break
+      }
+    } finally {
+      for (const scope of scopes) this.manualStops.delete(scope)
+      for (const materialization of this.materializations) {
+        for (const scope of scopes) materialization.stopScopes.delete(scope)
+      }
+    }
+  }
+
+  /**
    * Release selected resident direct children of one exact live parent.
    * @param parent - exact live direct parent authorizing the selected release.
    * @param childIds - durable direct-child ids to release when resident.
@@ -446,13 +526,21 @@ export class ContinuableActivationRegistry {
    */
   assertAdmitting(agent: Agent): void {
     const closing = this.closingTeardownFor(agent)
-    if (closing === undefined) return
-    throw new SubagentError(
-      closing === 'manager'
-        ? 'continuable subagents are draining; the operation was not admitted'
-        : `continuable subagents below parent "${closing.id}" are draining; the operation was not admitted`,
-      'DRAINING',
-    )
+    if (closing !== undefined) {
+      throw new SubagentError(
+        closing === 'manager'
+          ? 'continuable subagents are draining; the operation was not admitted'
+          : `continuable subagents below parent "${closing.id}" are draining; the operation was not admitted`,
+        'DRAINING',
+      )
+    }
+    const stopped = this.manualStopFor(agent)
+    if (stopped !== undefined) {
+      throw new SubagentError(
+        `continuable subagents below parent "${stopped.root.id}" are draining; the operation was not admitted`,
+        'DRAINING',
+      )
+    }
   }
 
   /**
@@ -489,16 +577,25 @@ export class ContinuableActivationRegistry {
     const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(inputs.parent)
     const releaseSlot = pool.reserve(this.maxActiveSubagents())
     const settled = Promise.withResolvers<void>()
+    const stopScopes = new Set<ManualStopScope>()
+    for (const scope of this.manualStops) {
+      if (!lineage.includes(scope.root) && !lineage.some(agent => scope.members.has(agent))) continue
+      stopScopes.add(scope)
+      scope.remaining += 1
+      for (const agent of lineage) scope.members.add(agent)
+    }
     const materialization: Materialization = {
       lineage,
       settled: settled.promise,
+      stopScopes,
     }
     this.materializations.add(materialization)
-    return this.materializeTracked(inputs, lineage, pool, releaseSlot).catch((error: unknown) => {
+    return this.materializeTracked(inputs, materialization, pool, releaseSlot).catch((error: unknown) => {
       releaseSlot()
       throw error
     }).finally(() => {
       this.materializations.delete(materialization)
+      for (const scope of stopScopes) scope.remaining -= 1
       settled.resolve()
     })
   }
@@ -602,6 +699,61 @@ export class ContinuableActivationRegistry {
     return undefined
   }
 
+  /** Return the temporary manual-stop scope that currently owns this Agent. */
+  private manualStopFor(agent: Agent): ManualStopScope | undefined {
+    if (this.manualStops.size === 0) return undefined
+    const lineage = this.liveLineage(agent)
+    for (const scope of this.manualStops) {
+      if (scope.members.has(agent) || lineage.includes(scope.root)) return scope
+    }
+    return undefined
+  }
+
+  /** Whether a temporary stop scope owns an Activation by identity or ancestry. */
+  private manualStopOwns(scope: ManualStopScope, agent: Agent): boolean {
+    if (scope.members.has(agent)) return true
+    return this.liveLineage(agent).includes(scope.root)
+  }
+
+  /** Whether one admitted materialization belongs to a manual-stop scope. */
+  private materializationStopped(
+    materialization: Materialization,
+    scope: ManualStopScope,
+  ): boolean {
+    return materialization.stopScopes.has(scope)
+      || materialization.lineage.includes(scope.root)
+      || materialization.lineage.some(agent => scope.members.has(agent))
+  }
+
+  /**
+   * Retain every activation and materialization already admitted below a newly
+   * installed manual-stop scope. Runs synchronously before the first await.
+   */
+  private trackManualStopScopes(scopes: readonly ManualStopScope[]): void {
+    for (const activation of this.resident.values()) {
+      for (const scope of scopes) {
+        if (activation.handle.agent === scope.root
+          || activation.ancestry.has(scope.root)
+          || this.manualStopOwns(scope, activation.handle.agent)) {
+          scope.members.add(activation.handle.agent)
+          for (const agent of this.liveLineage(activation.handle.agent)) scope.members.add(agent)
+        }
+      }
+    }
+    for (const materialization of this.materializations) {
+      for (const scope of scopes) {
+        if (materialization.lineage.includes(scope.root)
+          || materialization.lineage.some(agent => scope.members.has(agent))) {
+          if (!materialization.stopScopes.has(scope)) {
+            materialization.stopScopes.add(scope)
+            scope.remaining += 1
+          }
+          for (const agent of materialization.lineage) scope.members.add(agent)
+        }
+      }
+    }
+  }
+
   /** Resolve a root's pool once; descendants inherit their resident parent's pool directly. */
   private rootPool(parent: Agent): ActivationPool {
     let pool = this.rootPools.get(parent)
@@ -615,11 +767,12 @@ export class ContinuableActivationRegistry {
   /** Perform one tracked materialization through publication or rollback. */
   private async materializeTracked(
     inputs: MaterializeInputs,
-    parentLineage: readonly Agent[],
+    materialization: Materialization,
     pool: ActivationPool,
     releaseSlot: () => void,
   ): Promise<Activation> {
     const { childId, provider, parent, create } = inputs
+    const parentLineage = materialization.lineage
     inputs.signal.throwIfAborted()
     const setup = (childCtx: Context, child: Agent): void => {
       // Only fresh creation appends the descriptor and delegated policy after
@@ -644,6 +797,9 @@ export class ContinuableActivationRegistry {
         parentAgent: parent,
         meta: create.meta,
         ...(create.seed === undefined ? {} : { seed: create.seed }),
+        ...create.seed !== undefined && create.forkSeedEventState !== undefined
+          ? { forkSeedEventState: create.forkSeedEventState }
+          : {},
         inheritedEventCount: create.inheritedEventCount,
         agentOptions: inputs.agentOptions,
         signal: inputs.signal,
@@ -664,6 +820,10 @@ export class ContinuableActivationRegistry {
       announced: false,
       poke: Promise.withResolvers<void>(),
     }
+    for (const scope of materialization.stopScopes) {
+      scope.members.add(handle.agent)
+      for (const agent of this.liveLineage(handle.agent)) scope.members.add(agent)
+    }
     this.resident.set(childId, activation)
     try {
       inputs.signal.throwIfAborted()
@@ -678,6 +838,19 @@ export class ContinuableActivationRegistry {
        * that prevented this operation from returning an accepted message id. */
       await this.rollbackUnpublished(activation).catch(() => undefined)
       throw error
+    }
+    if (this.manualStopFor(handle.agent) !== undefined) {
+      try {
+        await this.dispose(activation)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(
+          `subagent "${childId}" manual-stop cleanup failed: ${errorChain(error)}`,
+        )
+      }
+      throw new SubagentError(
+        `continuable subagents below parent "${parent.id}" are draining; the operation was not admitted`,
+        'DRAINING',
+      )
     }
     this.watchSettlement(activation)
     return activation
@@ -795,6 +968,7 @@ export class ContinuableActivationRegistry {
     this.wake(activation)
     const { childId } = activation
     const failures: SubagentError[] = []
+    const stoppedParent = this.manualStopFor(activation.handle.agent)
     if (finalStateFlushed) {
       try {
         activation.observer.capture(activation.handle.agent)
@@ -862,7 +1036,12 @@ export class ContinuableActivationRegistry {
     }
     this.resident.delete(childId)
     activation.releaseSlot()
-    this.notifySettlement(activation, activation.observer.terminal(failure))
+    // A manual stop is an implicit, user-owned child cancellation. Its
+    // settlement belongs in the child's lifecycle event, not in a parent
+    // notice that could add work to the preserved root queue.
+    if (stoppedParent === undefined) {
+      this.notifySettlement(activation, activation.observer.terminal(failure))
+    }
     this.releaseOwnership(childId)
     activation.observer.settle(failure)
     if (failure !== undefined) throw failure

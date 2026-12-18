@@ -259,6 +259,12 @@ interface ContinuableCreateSpec {
    * `CreateAgentOptions.seed`: contiguous from seq 0, lossless JSON, balanced.
    */
   readonly seed?: readonly SessionEvent[]
+  /**
+   * Aliasing state of {@link seed} when it is an already validated immutable
+   * fork prefix. The manager forwards it to `CreateAgentOptions`; omit it for
+   * ordinary snapshots that the agent factory must detach and freeze itself.
+   */
+  readonly forkSeedEventState?: SessionSeedEventState
 }
 ```
 
@@ -564,6 +570,15 @@ interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): vo
  * @throws an aggregate error after all branches settle when any failed.
  */
 async drainContinuableDescendants(parents: readonly Agent[]): Promise<void>
+
+/**
+ * Stop continuable descendants of exact live roots for a manual Session
+ * cancellation, then release the temporary admission block so the same root
+ * can delegate again. Pending work on each root is not touched.
+ * @param parents - exact live roots whose continuable descendants must stop.
+ * @returns once every descendant Activation released its `AgentHandle`.
+ */
+async stopContinuableDescendants(parents: readonly Agent[]): Promise<void>
 
 /**
  * Release selected resident continuable direct children of one exact live

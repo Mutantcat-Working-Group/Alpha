@@ -1,5 +1,5 @@
 ---
-description: "顾问开关与顾问模型路由的共享持久化设置 schema。"
+description: "顾问开关与顾问模型路由的共享持久化会话 schema。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包定义模型选择器与顾问工具共享的 `advisor-mode` 命名空间，不依赖 UI 或 Host 运行时。
+本包定义存储在各 Session 的 `advisor/mode` 事件中、并通过 `advisorMode` 投影公开的顾问配置，不依赖 UI 或 Host 运行时。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 
-`enabled` 默认为 false。可选 `model` 包含 `provider`、`model` 与可选 `reasoningEffort`。顾问路由独立于 Session 执行选择存储。`@mutantcat/dsh-advisor` 负责向设置提供方注册此 schema。
+`enabled` 默认为 false。可选 `model` 包含 `provider`、`model` 与可选 `reasoningEffort`。顾问路由独立于 Session 执行选择存储。Session Controller 在开启顾问模式时解析路由并持久化修改；关闭时会保留已存路由，不要求该路由仍可解析。如果保存的推理强度不再受所选模型支持，开启顾问模式会丢弃这个过期强度并持久化规范化后的路由。每个 Session 从 `{ enabled: false }` 开始，并从日志恢复最新完整配置。
 
 ## 模型体验
 
@@ -34,17 +34,18 @@ kind: "package-reference"
 
 #### KV Cache 影响
 
-只有顾问工具添加或移除其 schema 时，这些设置才影响父请求。
+修改顾问路由只影响后续顾问调用，不会取消正在运行的调用。开启或关闭顾问模式时，顾问工具添加或移除 schema，从而影响父请求。
 
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
 - schema 只验证字段类型，不验证提供方当前能否服务该路由。
-- 关闭开关时，本包不会迁移或清除已存储的顾问模型。
+- 关闭顾问模式会保留其模型路由，重新开启时不会被已改变的执行模型替换。
+- 关闭顾问模式时不会校验或刷新已存路由，因此已停用的提供方或模型仍可在关闭状态下保留。
 
 ### 开发备注
 
 <a id="dev-note"></a>
 
-不发布 invariant 伴随包，因为本包只拥有设置 schema，没有独立事件流或可变的运行时关系。
+不发布 invariant 伴随包，因为本包只拥有会话 schema 与声明，没有独立事件流或可变的运行时关系。

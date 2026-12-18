@@ -66,6 +66,16 @@ export class ModelCatalogDirectory {
   }
 
   /**
+   * Reload even when the last complete catalog is still usable. Used by an
+   * explicit Retry after one provider or model metadata lookup failed.
+   * @returns the refreshed global catalog.
+   */
+  reload(): Promise<ModelCatalog> {
+    this.invalidate()
+    return this.load()
+  }
+
+  /**
    * Invalidate the loaded catalog; the next explicit menu read reloads it.
    * @param clear - whether values from the previous Host generation must be hidden.
    */

@@ -11,6 +11,7 @@ import type { SessionProjectionMap } from '@mutantcat/dsh-session-projection/typ
 import type { JobId } from '@mutantcat/dsh-jobs/brand'
 import type { JsonValue } from '@mutantcat/dsh-util-values'
 import type { WorkspaceId } from '@mutantcat/dsh-workspace/types'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 
 declare module '@mutantcat/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
@@ -124,6 +125,8 @@ export interface ModelCatalogModel {
   readonly name: string
   readonly description?: string
   readonly reasoning?: ModelReasoning
+  /** Input modalities advertised by the exact model route. */
+  readonly inputModalities?: readonly string[]
 }
 
 /** One provider and its successfully loaded model catalog. */
@@ -291,12 +294,21 @@ export interface SessionCreateValue {
 export interface SessionSelectModelRequest extends ModelSelection {
   readonly sessionId: SessionId
   /**
-   * Apply the selection to the running turn now: cut its in-flight model step
-   * short so the next step continues under this selection, instead of waiting
-   * for the current step or turn to reach the switch. Absent or false only
-   * parks the selection for the next request, which is the ordinary behavior.
+   * Deprecated and ignored. Selection never interrupts the active request;
+   * subsequent prompt assemblies use the new route.
    */
   readonly immediate?: boolean
+}
+
+/** Complete Session-local advisor configuration requested by the Client. */
+export interface SessionSetAdvisorModeRequest {
+  readonly sessionId: SessionId
+  readonly settings: AdvisorSettings
+}
+
+/** Accepted Session-local advisor configuration. */
+export interface SessionSetAdvisorModeValue {
+  readonly settings: AdvisorSettings
 }
 
 /** Accepted model selection after Host resolution. */

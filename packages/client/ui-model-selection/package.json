@@ -44,8 +44,7 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@mutantcat/cordis": "workspace:^",
-    "@mutantcat/dsh-advisor-mode": "workspace:^"
+    "@mutantcat/cordis": "workspace:^"
   },
   "devDependencies": {
     "@mutantcat/dsh-advisor-mode": "workspace:^",

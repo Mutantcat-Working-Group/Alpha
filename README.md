@@ -88,7 +88,7 @@ Alpha 不重造插件生态，而是把已有的生态直接接进来。下面�
 
 ### 八、社区与贡献
 
-- 在会话中输入 `/feedback`，或对任意回复点赞/点踩并填写分类与详情，反馈会随当前对话日志一并记录。
+- 本项目独立维护，不向 DeepSeek 或任何上游服务上传会话与遥测数据；反馈入口默认关闭。
 - 给插件仓库加上 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 主题，便于他人发现。
 - agent 参与者遵循 [AGENTS.md](AGENTS.md)。
 

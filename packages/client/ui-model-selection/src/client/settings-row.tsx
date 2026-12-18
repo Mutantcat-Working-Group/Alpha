@@ -8,7 +8,7 @@ import css from './settings-row.module.css'
 
 /** Injected write face of the advisor setting row. */
 export interface AdvisorRowInjected {
-  /** Enable or disable advisor mode. */
+  /** Enable or disable advisor mode for the visible Session. */
   setAdvisorMode: (enabled: boolean) => void
 }
 
@@ -24,18 +24,24 @@ export type AdvisorRowComponentProps =
  */
 export function AdvisorRow({ t, setAdvisorMode, useStore }: AdvisorRowComponentProps) {
   const enabled = useStore(state => state.enabled)
+  const available = useStore(state => state.available)
   const error = useStore(state => state.error)
   return (
     <div className={css.row}>
       <div className={css.copy}>
         <div className={css.title}>{t('advisor.title')}</div>
         <div className={css.description}>{t('advisor.description')}</div>
+        {!available && <div className={css.description}>{t('advisor.unavailable')}</div>}
         {error !== null && <div className={css.error}>{error}</div>}
       </div>
       <Switch
         checked={enabled}
-        onChange={setAdvisorMode}
+        onChange={(next) => {
+          if (available) setAdvisorMode(next)
+        }}
+        disabled={!available}
         label={t('advisor.title')}
+        title={available ? undefined : t('advisor.unavailable')}
       />
     </div>
   )

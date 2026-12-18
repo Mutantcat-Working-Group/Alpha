@@ -19,13 +19,20 @@ import type { CommandId } from '@mutantcat/dsh-commands/brand'
 import { createUserMessage, errorChain } from '@mutantcat/dsh-llm'
 import type { Message, UserMessage } from '@mutantcat/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@mutantcat/dsh-token-meter'
-import { SessionSeq, type Session, type SessionEvent } from '@mutantcat/dsh-session'
+import { SessionSeq, type EpochHeader, type Session, type SessionEvent } from '@mutantcat/dsh-session'
 import type { Agent } from '@mutantcat/dsh-agent'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
-  summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
+  /** Canonical effective request header; omitted means the latest durable one. */
+  readonly header?: EpochHeader | undefined
+  summarize(
+    input: SummarizationInput,
+    agent: Agent,
+    signal?: AbortSignal,
+    header?: EpochHeader,
+  ): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
 }
 
@@ -363,7 +370,7 @@ function prepareCompaction(
   session: Session,
   selection: SurfaceSelection,
 ): PreparedCompaction {
-  const measurement = dependencies.meter.measure(session)
+  const measurement = dependencies.meter.measure(session, dependencies.header)
   const selectedNodes = measurement.nodes.slice(selection.startIdx, selection.endIdx + 1)
   if (selectedNodes.length !== selection.shadowedSeqs.length
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
@@ -379,7 +386,7 @@ function prepareCompaction(
     // route-priced `tokens` instead.
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.heuristicTokens, 0),
     shadowedRouteTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
-    input: buildSummarizationInput(session, selection.shadowedSeqs),
+    input: buildSummarizationInput(session, selection.shadowedSeqs, dependencies.header),
   }
 }
 
@@ -397,7 +404,12 @@ async function summarizeCompaction(
   for (;;) {
     signal?.throwIfAborted()
     try {
-      summaryResult = await dependencies.summarize(prepared.input, agent, signal)
+      summaryResult = await dependencies.summarize(
+        prepared.input,
+        agent,
+        signal,
+        dependencies.header,
+      )
       break
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
@@ -433,7 +445,7 @@ function assertWholeSurfaceUnchanged(
   session: Session,
   prepared: PreparedCompaction,
 ): void {
-  const current = dependencies.meter.measure(session)
+  const current = dependencies.meter.measure(session, dependencies.header)
   if (!isDeepStrictEqual(current.nodes, prepared.measurement.nodes)) {
     throw new SurfaceChangedError('compaction: session surface changed during summarization')
   }
@@ -461,7 +473,8 @@ function assertSelectedSpanStable(
   if (!isDeepStrictEqual([...current.shadowedSeqs], [...prepared.shadowedSeqs])) {
     throw new SurfaceChangedError('compaction: the selected span changed during summarization')
   }
-  const measured = dependencies.meter.measure(session).nodes.slice(current.startIdx, current.endIdx + 1)
+  const measured = dependencies.meter.measure(session, dependencies.header)
+    .nodes.slice(current.startIdx, current.endIdx + 1)
   if (!isDeepStrictEqual(measured, prepared.selectedNodes)) {
     throw new SurfaceChangedError('compaction: the selected span was rewritten during summarization')
   }
@@ -544,8 +557,9 @@ function completeCompaction(
 function buildSummarizationInput(
   session: Session,
   shadowedSeqs: readonly SessionSeq[],
+  effectiveHeader?: EpochHeader,
 ): SummarizationInput {
-  const header = session.requestHeader()
+  const header = effectiveHeader ?? session.requestHeader()
   // shadowedSeqs are current surface seqs, so the surface has a node 0.
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const head = systemHead(session, session.surface.nodes[0]!)

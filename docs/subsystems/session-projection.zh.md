@@ -13,11 +13,11 @@
 ```ts type-equiv
 /**
  * One domain's state-driven computation unit: a pure synchronous fold plus
- * declarations and an optional client view — never an opaque getter. The framework drives
- * `apply` on every committed session event; the domain holds no
- * subscriptions and owns only the computation. All functions MUST be
- * synchronous (an async unit would tear the carriers' consistency cut), and
- * `state` MUST be plain JSON (the persisted-cache precondition).
+ * declarations and an optional client view. The framework drives `apply` on
+ * every committed session event; the domain holds no subscriptions and owns
+ * only the computation. All functions MUST be synchronous (an async unit would
+ * tear the carriers' consistency cut), and `state` MUST be plain JSON (the
+ * persisted-cache precondition).
  */
 interface ProjectionDefinition<
   K extends keyof SessionProjectionStateMap,

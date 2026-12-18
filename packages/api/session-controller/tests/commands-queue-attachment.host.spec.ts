@@ -220,10 +220,10 @@ describe('Session queue commands', () => {
       content: [{ type: 'file', attachment: { name: 'queued.txt', bytes: 6 } }],
     })
 
-    await expectFailure(Promise.resolve().then(() => controller.cancel({
+    await expectFailure(controller.cancel({
       sessionId: SessionId('missing'),
-    })), 'session/not-found')
-    expect(controller.cancel({ sessionId: agent.id })).toEqual({ accepted: true })
+    }), 'session/not-found')
+    expect(await controller.cancel({ sessionId: agent.id })).toEqual({ accepted: true })
     expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
     await ctx.fiber.dispose()
   })

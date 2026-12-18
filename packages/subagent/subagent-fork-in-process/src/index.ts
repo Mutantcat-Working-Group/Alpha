@@ -9,7 +9,7 @@
 
 import type { Context } from '@mutantcat/cordis'
 import z from '@mutantcat/schemastery'
-import type { SessionEvent } from '@mutantcat/dsh-session'
+import type { SessionEvent, SessionSeedEventState } from '@mutantcat/dsh-session'
 import type { Agent } from '@mutantcat/dsh-agent'
 import type {
   ContinuableCreateRequest,
@@ -43,15 +43,24 @@ export const Config: z<Config> = z.object({
  * fresh. Because live sequence numbers equal array indexes, the result remains a valid seed
  * beginning at sequence zero.
  * @param parent - the agent whose session log to slice.
- * @returns the seed events, contiguous from seq 0; empty when no turn has completed.
+ * @returns the seed events, contiguous from seq 0, and their adoptable state;
+ *   the seed is empty when no turn has completed.
  */
-function completedTurnPrefix(parent: Agent): SessionEvent[] {
+function completedTurnPrefix(parent: Agent): {
+  readonly seed: readonly SessionEvent[]
+  readonly forkSeedEventState?: SessionSeedEventState
+} {
   // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
   const events = parent.session.snapshotEvents()
   const lastEnd = events.findLast(e => e.type === 'turn/end')
-  if (lastEnd === undefined) return []
+  if (lastEnd === undefined) return { seed: [] }
   // seq === array index (the append contract), so slice up to and including it.
-  return events.slice(0, lastEnd.seq + 1)
+  return {
+    seed: events.slice(0, lastEnd.seq + 1),
+    ...parent.session.eventState === 'shared-frozen'
+      ? { forkSeedEventState: 'shared-frozen' as const }
+      : {},
+  }
 }
 
 /**
@@ -74,11 +83,14 @@ class ForkInProcessProvider implements SubagentProvider {
   constructor(readonly name: string) {}
 
   start(request: ResolvedSubagentStartRequest) {
-    const seed = completedTurnPrefix(request.parent)
+    const { seed, forkSeedEventState } = completedTurnPrefix(request.parent)
     return startInProcessRun(request, {
       // Only pass a seed when there's a completed turn to inherit; an empty seed
       // is equivalent to a fresh child, so omit it to keep the session unseeded.
       ...seed.length > 0 ? { seed } : {},
+      ...seed.length > 0 && forkSeedEventState !== undefined
+        ? { forkSeedEventState }
+        : {},
     })
   }
 
@@ -86,8 +98,13 @@ class ForkInProcessProvider implements SubagentProvider {
     // The fork prefix is captured ONCE, at creation: it becomes part of the
     // child's own durable transcript, so a later cold resume replays that
     // prefix instead of re-forking the parent's newer history.
-    const seed = completedTurnPrefix(request.parent)
-    return Promise.resolve(seed.length > 0 ? { seed } : {})
+    const { seed, forkSeedEventState } = completedTurnPrefix(request.parent)
+    return Promise.resolve(seed.length > 0
+      ? {
+        seed,
+        ...forkSeedEventState !== undefined ? { forkSeedEventState } : {},
+      }
+      : {})
   }
 }
 

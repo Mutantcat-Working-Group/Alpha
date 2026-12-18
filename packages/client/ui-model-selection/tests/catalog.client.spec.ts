@@ -70,6 +70,25 @@ describe('ModelCatalogDirectory', () => {
     })
   })
 
+  it('reloads a ready catalog from one failed provider on explicit retry', async () => {
+    const stale = {
+      ...catalog('before'),
+      failures: [{ id: 'fixture', name: 'Fixture', message: 'provider offline' }],
+    }
+    const models = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: stale })
+      .mockResolvedValueOnce({ ok: true, value: catalog('after') })
+    const subject = directory(models)
+
+    await expect(subject.load()).resolves.toEqual(stale)
+    expect(subject.store.getSnapshot()).toMatchObject({ value: stale, status: 'ready' })
+    await expect(subject.reload()).resolves.toEqual(catalog('after'))
+    expect(models).toHaveBeenCalledTimes(2)
+    expect(subject.store.getSnapshot()).toEqual({
+      value: catalog('after'), status: 'ready', error: null,
+    })
+  })
+
   it('contains refresh failures while retaining old data and clears it on a failed Host reset', async () => {
     const models = vi.fn()
       .mockResolvedValueOnce({ ok: true, value: catalog('old') })

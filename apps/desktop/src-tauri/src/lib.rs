@@ -74,6 +74,8 @@ const ENGINE_HEALTH_TIMEOUT_MS: u64 = 3_000;
 const WAKE_GAP_MS: u64 = 20_000;
 /// How many probe cycles a waking engine gets to answer before the host is replaced.
 const MAX_WAKE_PROBES: u32 = 3;
+/// Consecutive failed probes tolerated for a live host before it is replaced.
+const MAX_HOST_PROBE_FAILURES: u32 = 3;
 /// Restarts the watchdog allows before it concedes and surfaces the failure.
 const MAX_HOST_RESTARTS: u32 = 4;
 /// Window event through which the Web client reports a failed boot to the shell.
@@ -1693,6 +1695,7 @@ fn supervise(
     let mut failures: u32 = 0;
     let mut woke = false;
     let mut wake_probes: u32 = 0;
+    let mut probe_failures: u32 = 0;
     let mut mono = Instant::now();
     let mut wall = SystemTime::now();
     // The flag records that the shell is exiting, so supervision runs until it is set.
@@ -1712,9 +1715,11 @@ fn supervise(
         if slept {
             woke = true;
             wake_probes = 0;
+            probe_failures = 0;
         }
         if host_running(&handle) && engine_healthy(&url) {
             failures = 0;
+            probe_failures = 0;
             if woke {
                 revive(&handle, &window, &url);
                 woke = false;
@@ -1728,12 +1733,21 @@ fn supervise(
             wake_probes += 1;
             continue;
         }
+        // A live host can pause while Node copies or persists a large fork.
+        // Tolerate short stalls instead of killing work that still holds the
+        // only durable copy of an in-flight tool result.
+        if host_running(&handle) && probe_failures < MAX_HOST_PROBE_FAILURES {
+            probe_failures += 1;
+            woke = false;
+            continue;
+        }
         woke = false;
         // Either the process is gone or the request loop stopped answering: replace it.
         match restart_host(&handle, &window, &launch, &payload) {
             Ok(fresh) => {
                 url = fresh;
                 failures = 0;
+                probe_failures = 0;
                 // The window shows no trace of the swap, so the only sign the engine was
                 // replaced reaches the log.
                 eprintln!("alpha: engine restarted at {url}");

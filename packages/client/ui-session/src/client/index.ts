@@ -286,6 +286,7 @@ export class UiSession extends Service {
   private readonly bindings = new WeakMapWithValues<SessionBinding, MaterializedBinding>()
   private readonly absent: BindingSource
   private readonly current: BindingSource
+  private currentOwner: SessionBinding | undefined
   private readonly pendingDomains: RuntimePendingDomain[] = []
   private pendingSnapshot: ReadonlyMap<SessionId, SessionPendingInteractionBase> = new Map()
   private readonly running = new Map<SessionId, boolean>()
@@ -452,7 +453,8 @@ export class UiSession extends Service {
     this.watchMainRetention(nextId)
     const owner = nextId === undefined ? undefined : this.sessions.binding(nextId)
     const value = owner === undefined ? this.absent.value : this.sourceFor(owner).value
-    if (this.current.value === value) return
+    if (this.current.value === value && this.currentOwner === owner) return
+    this.currentOwner = owner
     this.current.value = value
     notifySubscribers(this.current.listeners, '[ui-session] main binding')
   }
@@ -713,6 +715,7 @@ function sameSessionStatus(left: SessionStatusSnapshot, right: SessionStatusSnap
     const candidate = right.get(id)
     if (candidate === undefined
       || candidate.running !== status.running
+      || candidate.paused !== status.paused
       || candidate.pendingInteraction !== status.pendingInteraction
       || candidate.completionUnread !== status.completionUnread) return false
   }

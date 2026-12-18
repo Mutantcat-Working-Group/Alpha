@@ -67,7 +67,7 @@ describe('projectOffloadedImages', () => {
       { role: 'user', content: [{ type: 'text', text: OMITTED }] },
     ])
     expect(projectImagesForTextModel([input])).toEqual([
-      { role: 'user', content: [{ type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' }] },
+      { role: 'user', content: [{ type: 'text', text: `[image omitted because this model accepts text only; attachment sha256:${'a'.repeat(64)}]` }] },
     ])
     expect(input.content).toEqual([image(3, true)])
   })
@@ -301,12 +301,12 @@ describe('projectImagesForTextModel', () => {
     expect(projected[0]).toBe(plain)
     expect(projected[1]?.content).toEqual([
       { type: 'text', text: 'lead' },
-      { type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' },
+      { type: 'text', text: `[image omitted because this model accepts text only; attachment sha256:${'a'.repeat(64)}]` },
     ])
     expect(projected[2]).toBe(unchangedTool)
     expect(projected[3]?.content).toEqual([
       { type: 'text', text: 'before' },
-      { type: 'text', text: '[image omitted because this model accepts text only; attachment sha256:aaaaaaaa]' },
+      { type: 'text', text: `[image omitted because this model accepts text only; attachment sha256:${'a'.repeat(64)}]` },
       { type: 'text', text: 'after' },
     ])
   })

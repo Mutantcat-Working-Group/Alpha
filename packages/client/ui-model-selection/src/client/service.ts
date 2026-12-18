@@ -7,7 +7,7 @@
  * Per-session storage follows the client service pattern (InputTriggerService /
  * CommandUiRuntime): a lazy service-internal map whose entry is deleted by the
  * owning scope's disposer. The host `dsh-scope` ScopedLayers registry does
- * does not belong here: it derives scope from the host carrier mechanism
+ * not belong here: it derives scope from the host carrier mechanism
  * (object-keyed), while client scopes tag contexts with branded SessionId
  * strings, and it models global+shadow named registries — this is a
  * per-session singleton with no global layer to merge.
@@ -15,7 +15,9 @@
 import { Service } from '@mutantcat/cordis'
 import type { Context } from '@mutantcat/cordis'
 import type { SessionBinding } from '@mutantcat/dsh-api-session-controller/client'
+import type { ModelCatalog } from '@mutantcat/dsh-api-remotes/client'
 import type { SessionId } from '@mutantcat/dsh-session/types'
+import type { HostObservable } from '@mutantcat/dsh-client-ui-slots'
 import { WeakMapWithValues } from '@mutantcat/dsh-util-values'
 import { ModelCatalogDirectory } from './catalog.ts'
 import { ModelDirectory } from './directory.ts'
@@ -81,7 +83,7 @@ export class ModelDirectoryResolver extends Service {
       () => sessions.subagentAddress(sessionId) === undefined,
       this.catalog,
       binding.session.projections.faceOf('modelSelection'),
-      binding.session,
+      binding.session.projections.faceOf('advisorMode'),
     )
     live.directories.set(binding, directory)
     // The composer cannot read this plugin (the dependency runs one way), so
@@ -110,5 +112,28 @@ export class ModelDirectoryResolver extends Service {
       live.directories.delete(binding)
     }, 'ui-model-selection: session directory')
     return directory
+  }
+
+  /**
+   * Force one fresh catalog read for an explicit user retry.
+   * @returns the refreshed shared catalog.
+   */
+  reload(): Promise<ModelCatalog> {
+    return this.catalog.reload()
+  }
+
+  /**
+   * Observe whether a Session may use Agent-bound model operations.
+   * The Session list changes when a direct-child address is discovered or
+   * replaced, so consumers can hide an entry without re-running slot inject.
+   * @param sessionId - Session whose subagent address determines availability.
+   * @returns an observable boolean that is true only for ordinary Sessions.
+   */
+  availabilityFor(sessionId: SessionId): HostObservable<boolean> {
+    const sessions = this.ctx.sessions
+    return {
+      getSnapshot: () => sessions.subagentAddress(sessionId) === undefined,
+      subscribe: listener => sessions.list.subscribe(listener),
+    }
   }
 }
