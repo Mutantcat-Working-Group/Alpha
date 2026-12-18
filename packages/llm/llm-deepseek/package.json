@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-llm-deepseek",
   "description": "DeepSeek adapter with Chat Completions and Messages protocols",
-  "version": "1.0.20261218",
+  "version": "1.0.20270101",
   "publishConfig": {
     "access": "public"
   },

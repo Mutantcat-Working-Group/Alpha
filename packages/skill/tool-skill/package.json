@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-skill",
   "description": "Model-facing skill loading tool for the Alpha",
-  "version": "1.0.20261218",
+  "version": "1.0.20270101",
   "publishConfig": {
     "access": "public"
   },
