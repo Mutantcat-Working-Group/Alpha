@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-advisor",
   "description": "Optional per-Session advisor model tool over the subagent spawn provider",
-  "version": "1.0.20261217",
+  "version": "1.0.20261218",
   "publishConfig": {
     "access": "public"
   },
