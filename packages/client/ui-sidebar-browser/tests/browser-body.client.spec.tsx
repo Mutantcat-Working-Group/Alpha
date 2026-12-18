@@ -53,6 +53,7 @@ function documentBridge() {
   const open = vi.fn<(request: BrowserDocumentOpenRequest) => Promise<void>>(() => Promise.resolve())
   const move = vi.fn<(request: BrowserDocumentMoveRequest) => Promise<void>>(() => Promise.resolve())
   const close = vi.fn<(key: string) => Promise<void>>(() => Promise.resolve())
+  const setVisible = vi.fn<(visible: boolean) => Promise<void>>(() => Promise.resolve())
   return {
     bridge: {
       openBrowserDocument: (request: BrowserDocumentOpenRequest) => open(request),
@@ -62,10 +63,12 @@ function documentBridge() {
         listeners.add(listener)
         return Promise.resolve(() => { listeners.delete(listener) })
       },
+      setBrowserDocumentsVisible: (visible: boolean) => setVisible(visible),
     },
     open,
     move,
     close,
+    setVisible,
     emit: (event: BrowserDocumentEvent) => { for (const listener of listeners) listener(event) },
   }
 }

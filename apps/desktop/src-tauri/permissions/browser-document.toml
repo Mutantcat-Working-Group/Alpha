@@ -1,8 +1,9 @@
 [[permission]]
 identifier = "allow-browser-document"
-description = "Allow the Web client to open, move, and close the native Browser document webview."
+description = "Allow the Web client to open, move, close, show, and hide native Browser document webviews."
 commands.allow = [
   "open_browser_document",
   "move_browser_document",
   "close_browser_document",
+  "set_browser_documents_visible",
 ]

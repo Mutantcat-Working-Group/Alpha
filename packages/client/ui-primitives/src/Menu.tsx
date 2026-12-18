@@ -81,6 +81,8 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * the trigger (render-prop anchors, effect-positioned proxies — measuring the
  * wrapper there races the host's layout effects). Called on open and on every
  * scroll/resize; return null to skip placement for that frame.
+ * @param props.onPlace - portal mode only: called with the final clamped menu
+ * rectangle after each placement, or null when placement cannot run.
  * @param props.footer - rows pinned below the scrolling items area, separated
  * by a hairline; they stay visible while the items above scroll.
  * @param props.selection - how a selected row is marked: a trailing check
@@ -89,7 +91,7 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  * crowds the cell).
  * @returns anchor wrapper with the conditional list.
  */
-export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, autoFocus = false, selection = 'check', getAnchorRect, footer, className }: {
+export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, autoFocus = false, selection = 'check', getAnchorRect, onPlace, footer, className }: {
   open: boolean
   autoFocus?: boolean
   anchor: ReactNode
@@ -107,6 +109,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   compact?: boolean
   selection?: 'check' | 'fill'
   getAnchorRect?: () => DOMRect | null
+  onPlace?: (rect: DOMRect | null) => void
   className?: string | undefined
 }) {
   const rootRef = useRef<HTMLSpanElement>(null)
@@ -151,6 +154,8 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   }
   const openRef = useRef(open)
   openRef.current = open
+  const onPlaceRef = useRef(onPlace)
+  onPlaceRef.current = onPlace
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
   const [fixedPos, setFixedPos] = useState<CSSProperties | null>(null)
   const { arm: armClose, cancel: cancelClose } = usePointerGrace(onClose)
@@ -161,7 +166,11 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   // runs before the parent's, so a wrapper the host positions in its own
   // effect measures stale here — the host callback owns the truth instead.
   useLayoutEffect(() => {
-    if (!open || !portal) { setFixedPos(null); return }
+    if (!open || !portal) {
+      setFixedPos(null)
+      onPlaceRef.current?.(null)
+      return
+    }
     const place = () => {
       let r: DOMRect | null
       if (getAnchorRect !== undefined) {
@@ -170,7 +179,10 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
         /* v8 ignore next 2 -- the ref is attached before the layout effect runs and the listeners die with it. */
         r = rootRef.current?.getBoundingClientRect() ?? null
       }
-      if (r === null) return
+      if (r === null) {
+        onPlaceRef.current?.(null)
+        return
+      }
       const MARGIN = 12
       const vw = window.innerWidth
       const vh = window.innerHeight
@@ -195,6 +207,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       if (lh > 0) y = Math.min(Math.max(y, MARGIN), vh - lh - MARGIN)
 
       setFixedPos({ left: x, top: y })
+      onPlaceRef.current?.(new DOMRect(x, y, lw, lh))
     }
     // First run measures the hidden pre-render (same commit as `open`), so
     // end/top alignment and clamping use real dimensions before anything
@@ -207,6 +220,10 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       window.removeEventListener('resize', place)
     }
   }, [open, portal, align, side, getAnchorRect])
+
+  useEffect(() => () => {
+    onPlaceRef.current?.(null)
+  }, [])
 
   // Opening remembers where the keyboard was, so closing can hand it back to
   // that control — an anchor wrapping several (a split button) cannot be asked

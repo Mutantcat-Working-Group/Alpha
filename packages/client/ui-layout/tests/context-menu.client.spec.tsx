@@ -9,6 +9,7 @@ const writeText = vi.fn(async (_text: string) => {})
 const readText = vi.fn(async () => 'pasted')
 const originalExec = Object.getOwnPropertyDescriptor(document, 'execCommand')
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+const appendedCarriers: HTMLElement[] = []
 
 beforeEach(() => {
   exec.mockReset().mockReturnValue(true)
@@ -19,6 +20,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  for (const element of appendedCarriers.splice(0)) element.remove()
+  delete (globalThis as { dshDesktopBoot?: unknown }).dshDesktopBoot
   window.getSelection()?.removeAllRanges()
   if (originalExec === undefined) Reflect.deleteProperty(document, 'execCommand')
   else Object.defineProperty(document, 'execCommand', originalExec)
@@ -28,9 +31,32 @@ afterEach(() => {
 })
 
 function menu() { return <ContextMenu t={key => key} /> }
-function open(element: Element) { return fireEvent.contextMenu(element, { clientX: 40, clientY: 60 }) }
+function open(element: Element, clientX = 40, clientY = 60) {
+  return fireEvent.contextMenu(element, { clientX, clientY })
+}
 async function choose(name: string) {
   await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name })) })
+}
+
+function stubMenuSize(width = 200, height = 120): void {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(width)
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height)
+}
+
+function installVisibilityBridge(
+  setBrowserDocumentsVisible = vi.fn<(visible: boolean) => Promise<void>>(() => Promise.resolve()),
+) {
+  ;(globalThis as { dshDesktopBoot?: unknown }).dshDesktopBoot = { setBrowserDocumentsVisible }
+  return setBrowserDocumentsVisible
+}
+
+function carrier(left: number, top: number, width: number, height: number): HTMLElement {
+  const element = document.createElement('div')
+  element.dataset.sidebarBrowserCarrier = ''
+  element.getBoundingClientRect = () => new DOMRect(left, top, width, height)
+  document.body.append(element)
+  appendedCarriers.push(element)
+  return element
 }
 
 describe('application context menu', () => {
@@ -177,5 +203,79 @@ describe('application context menu', () => {
     const { unmount } = render(menu())
     unmount()
     expect(fireEvent.contextMenu(document.body)).toBe(true)
+  })
+
+  it('hides native browser documents when the menu overlaps a carrier and restores on close', () => {
+    stubMenuSize()
+    const setVisible = installVisibilityBridge()
+    carrier(100, 100, 300, 200)
+    render(<>{menu()}<textarea defaultValue="draft" /></>)
+    const input = screen.getByRole('textbox')
+    open(input)
+    expect(setVisible).toHaveBeenCalledExactlyOnceWith(false)
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(setVisible.mock.calls).toEqual([[false], [true]])
+  })
+
+  it('leaves native browser documents visible when the menu misses every carrier', () => {
+    stubMenuSize()
+    const setVisible = installVisibilityBridge()
+    carrier(900, 700, 100, 100)
+    render(<>{menu()}<textarea defaultValue="draft" /></>)
+    open(screen.getByRole('textbox'))
+    expect(screen.getByRole('menu')).not.toBeNull()
+    expect(setVisible).not.toHaveBeenCalled()
+  })
+
+  it('restores live documents when the menu moves onto a target away from the carrier', () => {
+    stubMenuSize()
+    const setVisible = installVisibilityBridge()
+    carrier(100, 100, 300, 200)
+    render(<>{menu()}<textarea defaultValue="draft" /></>)
+    const input = screen.getByRole('textbox')
+    open(input)
+    expect(setVisible).toHaveBeenCalledExactlyOnceWith(false)
+    open(input, 500, 600)
+    expect(setVisible.mock.calls).toEqual([[false], [true]])
+  })
+
+  it('deduplicates repeated overlapping placement and restores when the menu unmounts', () => {
+    stubMenuSize()
+    const setVisible = installVisibilityBridge()
+    carrier(100, 100, 300, 200)
+    const view = render(<>{menu()}<textarea defaultValue="draft" /></>)
+    const input = screen.getByRole('textbox')
+    open(input)
+    open(input, 50, 60)
+    expect(setVisible).toHaveBeenCalledExactlyOnceWith(false)
+    view.unmount()
+    expect(setVisible.mock.calls).toEqual([[false], [true]])
+  })
+
+  it('stays harmless in plain Web without a Desktop bridge', () => {
+    stubMenuSize()
+    carrier(100, 100, 300, 200)
+    render(<>{menu()}<textarea defaultValue="draft" /></>)
+    expect(() => open(screen.getByRole('textbox'))).not.toThrow()
+    expect(screen.getByRole('menu')).not.toBeNull()
+  })
+
+  it('swallows rejected and synchronously failing browser visibility updates', async () => {
+    stubMenuSize()
+    carrier(100, 100, 300, 200)
+    const rejecting = installVisibilityBridge(vi.fn(() => Promise.reject(new Error('bridge rejected'))))
+    const view = render(<>{menu()}<textarea defaultValue="draft" /></>)
+    open(screen.getByRole('textbox'))
+    await act(async () => { await Promise.resolve() })
+    expect(rejecting).toHaveBeenCalledWith(false)
+    view.unmount()
+    await act(async () => { await Promise.resolve() })
+    expect(rejecting).toHaveBeenLastCalledWith(true)
+
+    const throwing = vi.fn(() => { throw new Error('bridge detached') })
+    ;(globalThis as { dshDesktopBoot?: unknown }).dshDesktopBoot = { setBrowserDocumentsVisible: throwing }
+    render(<>{menu()}<textarea defaultValue="draft" /></>)
+    expect(() => open(screen.getByRole('textbox'))).not.toThrow()
+    expect(throwing).toHaveBeenCalledWith(false)
   })
 })

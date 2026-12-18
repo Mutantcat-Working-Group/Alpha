@@ -5,6 +5,10 @@ import { IconCopyOutline16, IconLinkOutline16, Menu, Toast, writeClipboard } fro
 import type { MenuEntry } from '@mutantcat/dsh-client-ui-primitives'
 
 type TextInput = HTMLInputElement | HTMLTextAreaElement
+interface BrowserDocumentVisibilityBridge {
+  readonly setBrowserDocumentsVisible?: (visible: boolean) => Promise<void>
+}
+
 interface Target {
   element: HTMLElement
   input: TextInput | null
@@ -43,6 +47,17 @@ function resolveTarget(event: MouseEvent): Target | null {
   return { element, input, start, end, range, text, editable, link, rect: new DOMRect(event.clientX, event.clientY, 0, 0) }
 }
 
+function setBrowserDocumentsVisible(visible: boolean): void {
+  const bridge = (globalThis as { dshDesktopBoot?: BrowserDocumentVisibilityBridge }).dshDesktopBoot
+  const setVisible = bridge?.setBrowserDocumentsVisible
+  if (setVisible === undefined) return
+  try {
+    void setVisible(visible).catch(() => {})
+  } catch (_error) {
+    // A missing or detached native bridge cannot affect plain Web rendering.
+  }
+}
+
 function restore(target: Target): void {
   target.element.focus({ preventScroll: true })
   if (target.input !== null && target.start !== null && target.end !== null) {
@@ -75,6 +90,12 @@ export function ContextMenu({ t }: PropsLocale<'common'>) {
   const [target, setTarget] = useState<Target | null>(null)
   const [failed, setFailed] = useState(false)
   const active = useRef<Target | null>(null)
+  const browserDocumentsVisible = useRef(true)
+  useEffect(() => () => {
+    if (browserDocumentsVisible.current) return
+    browserDocumentsVisible.current = true
+    setBrowserDocumentsVisible(true)
+  }, [])
   useEffect(() => {
     const open = (event: MouseEvent) => {
       // Terminal and code-editor carriers own their selection and edit commands.
@@ -167,10 +188,29 @@ export function ContextMenu({ t }: PropsLocale<'common'>) {
     if (!success) setFailed(true)
   }
 
+  const placeContextMenu = (rect: DOMRect | null): void => {
+    let overlaps = false
+    if (rect !== null) {
+      for (const carrier of document.querySelectorAll('[data-sidebar-browser-carrier]')) {
+        const area = carrier.getBoundingClientRect()
+        if (rect.left < area.right && rect.right > area.left
+          && rect.top < area.bottom && rect.bottom > area.top) {
+          overlaps = true
+          break
+        }
+      }
+    }
+    const visible = !overlaps
+    if (browserDocumentsVisible.current === visible) return
+    browserDocumentsVisible.current = visible
+    setBrowserDocumentsVisible(visible)
+  }
+
   return <>
     {target !== null && items.length > 0 && <Menu
       open autoFocus compact portal anchor={null} items={items}
       getAnchorRect={() => target.rect}
+      onPlace={placeContextMenu}
       onSelect={(id) => { void select(id) }}
       onClose={() => {
         if (document.activeElement?.closest('[role="menu"]') !== null) restore(target)

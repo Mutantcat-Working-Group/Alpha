@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Button, ConnectionIndicator, Input, Menu, Modal, Pill } from '@mutantcat/dsh-client-ui-primitives'
 import { POINTER_GRACE_MS } from '../src/pointer-grace.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('Button', () => {
   it('renders children, icon, and forwards clicks', () => {
@@ -414,6 +417,90 @@ describe('Menu', () => {
     // side=bottom, align=start: below the host-supplied rect, left-aligned.
     expect(menu.style.left).toBe('40px')
     expect(menu.style.top).toBe('132px')
+  })
+
+  it('portal mode reports the final clamped rectangle through onPlace', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120)
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(80)
+    const width = window.innerWidth
+    const height = window.innerHeight
+    const onPlace = vi.fn()
+    const rect = new DOMRect(width - 10, height - 10, 30, 8)
+    render(
+      <Menu
+        portal
+        open
+        getAnchorRect={() => rect}
+        onPlace={onPlace}
+        anchor={null}
+        items={items}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    const placed = onPlace.mock.calls.at(-1)?.[0] as DOMRect
+    expect(placed).toBeInstanceOf(DOMRect)
+    expect({ x: placed.x, y: placed.y, width: placed.width, height: placed.height })
+      .toEqual({ x: width - 120 - 12, y: height - 80 - 12, width: 120, height: 80 })
+  })
+
+  it('reports null through onPlace when a portal cannot be placed, closes, or unmounts', () => {
+    const onPlace = vi.fn()
+    const { rerender, unmount } = render(
+      <Menu
+        open={false}
+        portal
+        anchor={null}
+        items={items}
+        onPlace={onPlace}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    rerender(
+      <Menu
+        open
+        portal
+        getAnchorRect={() => null}
+        anchor={null}
+        items={items}
+        onPlace={onPlace}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    rerender(
+      <Menu
+        open
+        portal
+        getAnchorRect={() => new DOMRect(10, 20, 30, 40)}
+        anchor={null}
+        items={items}
+        onPlace={onPlace}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    expect(onPlace).toHaveBeenLastCalledWith(expect.any(DOMRect))
+    rerender(
+      <Menu
+        open
+        anchor={null}
+        items={items}
+        onPlace={onPlace}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    expect(onPlace).toHaveBeenLastCalledWith(null)
+    rerender(
+      <Menu
+        open
+        portal
+        getAnchorRect={() => new DOMRect(10, 20, 30, 40)}
+        anchor={null}
+        items={items}
+        onPlace={onPlace}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    unmount()
+    expect(onPlace).toHaveBeenLastCalledWith(null)
   })
 
   it('portal mode skips the frame when getAnchorRect returns null (no menu until a rect exists)', () => {

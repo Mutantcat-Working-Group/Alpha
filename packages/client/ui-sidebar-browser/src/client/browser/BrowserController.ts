@@ -90,6 +90,7 @@ interface DesktopBrowserDocumentBridge {
   readonly moveBrowserDocument: (request: BrowserDocumentMoveRequest) => Promise<void>
   readonly closeBrowserDocument: (key: string) => Promise<void>
   readonly onBrowserDocument: (listener: (event: BrowserDocumentEvent) => void) => Promise<() => void>
+  readonly setBrowserDocumentsVisible: (visible: boolean) => Promise<void>
 }
 
 /** Desktop boot seam; every method is installed together in the shell. */
@@ -116,11 +117,19 @@ function browserDocumentBridge(): DesktopBrowserDocumentBridge | undefined {
   const moveBrowserDocument = bridge?.moveBrowserDocument
   const closeBrowserDocument = bridge?.closeBrowserDocument
   const onBrowserDocument = bridge?.onBrowserDocument
+  const setBrowserDocumentsVisible = bridge?.setBrowserDocumentsVisible
   if (openBrowserDocument === undefined) return undefined
   if (moveBrowserDocument === undefined) return undefined
   if (closeBrowserDocument === undefined) return undefined
   if (onBrowserDocument === undefined) return undefined
-  return { openBrowserDocument, moveBrowserDocument, closeBrowserDocument, onBrowserDocument }
+  if (setBrowserDocumentsVisible === undefined) return undefined
+  return {
+    openBrowserDocument,
+    moveBrowserDocument,
+    closeBrowserDocument,
+    onBrowserDocument,
+    setBrowserDocumentsVisible,
+  }
 }
 /* jscpd:ignore-end */
 

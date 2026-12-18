@@ -470,6 +470,15 @@ const BOOT_BRIDGE: &str = r#"(() => {
         listener(event.payload);
       }));
     },
+    setBrowserDocumentsVisible: (visible) => {
+      const api = global.__TAURI__;
+      if (api === undefined || api.core === undefined || typeof api.core.invoke !== "function") {
+        return Promise.reject(new Error("native browser document unavailable"));
+      }
+      return Promise.resolve(api.core.invoke("set_browser_documents_visible", {
+        visible: Boolean(visible),
+      }));
+    },
   };
 })();
 "#;
@@ -958,6 +967,8 @@ struct WindowScaleFactor(Mutex<f64>);
 struct BrowserDocumentRegistry {
     /// Monotonic counter that keeps every child webview label unique.
     sequence: u64,
+    /// Whether all Browser document child webviews are hidden behind an application overlay.
+    hidden: bool,
     /// Live child webview per tab key.
     documents: HashMap<String, Webview>,
 }
@@ -1025,12 +1036,13 @@ async fn open_browser_document(
     let window = app
         .get_window("main")
         .ok_or_else(|| "browser document: main window unavailable".to_string())?;
-    let label = {
+    let (label, initially_hidden) = {
         let mut registry = state
             .0
             .lock()
             .map_err(|_| "browser document: state lock poisoned".to_string())?;
         registry.sequence = registry.sequence.saturating_add(1);
+        let hidden = registry.hidden;
         let sequence = registry.sequence;
         let previous = registry.documents.remove(&request.key);
         drop(registry);
@@ -1044,7 +1056,7 @@ async fn open_browser_document(
                 let _ = previous.close();
             });
         }
-        format!("{BROWSER_DOCUMENT_LABEL}-{sequence}")
+        (format!("{BROWSER_DOCUMENT_LABEL}-{sequence}"), hidden)
     };
     let webview = browser_webview::add_child(
         &window,
@@ -1110,12 +1122,68 @@ async fn open_browser_document(
         position,
         size,
     )?;
-    {
+    if initially_hidden {
+        if let Err(error) = webview.hide() {
+            tauri::async_runtime::spawn(async move {
+                let _ = webview.close();
+            });
+            return Err(format!(
+                "browser document: could not hide the newly opened document: {error}"
+            ));
+        }
+    }
+    let reconcile_visibility = {
         let mut registry = state
             .0
             .lock()
             .map_err(|_| "browser document: state lock poisoned".to_string())?;
-        registry.documents.insert(request.key.clone(), webview);
+        let hidden = registry.hidden;
+        // Register before reconciling under the same lock so a visibility switch
+        // cannot overtake a document creation that read the previous state.
+        registry.documents.insert(request.key.clone(), webview.clone());
+        let reconcile = if hidden != initially_hidden {
+            Some(if hidden { webview.hide() } else { webview.show() })
+        } else {
+            None
+        };
+        reconcile
+    };
+    if let Some(result) = reconcile_visibility {
+        result.map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Show or hide every live Browser document while an application overlay covers it.
+///
+/// Native child webviews render above the main window HTML regardless of CSS stacking,
+/// so a menu that overlaps one must temporarily hide it. The saved state lets a
+/// document opened during that interval inherit the hidden state.
+/// @param state - shell-owned registry of live document webviews.
+/// @param visible - `true` to restore live documents, `false` to hide them.
+/// @returns an acknowledgement after every live document has been updated.
+#[tauri::command]
+fn set_browser_documents_visible(
+    state: tauri::State<'_, BrowserDocumentState>,
+    visible: bool,
+) -> Result<(), String> {
+    let mut registry = state
+        .0
+        .lock()
+        .map_err(|_| "browser document: state lock poisoned".to_string())?;
+    registry.hidden = !visible;
+    let webviews: Vec<Webview> = registry.documents.values().cloned().collect();
+    let mut first_error = None;
+    for webview in webviews {
+        let result = if visible { webview.show() } else { webview.hide() };
+        if let Err(error) = result {
+            if first_error.is_none() {
+                first_error = Some(error.to_string());
+            }
+        }
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
     Ok(())
 }
@@ -1215,7 +1283,8 @@ pub fn run() {
             cancel_component_picker,
             open_browser_document,
             move_browser_document,
-            close_browser_document
+            close_browser_document,
+            set_browser_documents_visible
         ])
         .setup(|app| {
             app.manage(HostState::default());

@@ -77,6 +77,7 @@ function documentBridge() {
   const open = vi.fn<(request: BrowserDocumentOpenRequest) => Promise<void>>(() => Promise.resolve())
   const move = vi.fn<(request: BrowserDocumentMoveRequest) => Promise<void>>(() => Promise.resolve())
   const close = vi.fn<(key: string) => Promise<void>>(() => Promise.resolve())
+  const setVisible = vi.fn<(visible: boolean) => Promise<void>>(() => Promise.resolve())
   const subscribe = vi.fn((listener: (event: BrowserDocumentEvent) => void) => {
     listeners.add(listener)
     return Promise.resolve(() => { listeners.delete(listener) })
@@ -86,12 +87,14 @@ function documentBridge() {
     moveBrowserDocument: (request: BrowserDocumentMoveRequest) => move(request),
     closeBrowserDocument: (key: string) => close(key),
     onBrowserDocument: subscribe,
+    setBrowserDocumentsVisible: (visible: boolean) => setVisible(visible),
   }
   return {
     bridge,
     open,
     move,
     close,
+    setVisible,
     emit: (event: BrowserDocumentEvent): void => { for (const listener of [...listeners]) listener(event) },
     listenerCount: (): number => listeners.size,
   }
@@ -629,6 +632,15 @@ describe('BrowserController', () => {
       closeBrowserDocument: vi.fn(() => Promise.resolve()),
       onBrowserDocument: vi.fn(() => Promise.resolve(() => {})),
     })
+    expect(createBrowserControllers(store.actions, SESSION, conversation).nativeAvailable).toBe(false)
+
+    installBridge({
+      openBrowserDocument: open,
+      moveBrowserDocument: vi.fn(() => Promise.resolve()),
+      closeBrowserDocument: vi.fn(() => Promise.resolve()),
+      onBrowserDocument: vi.fn(() => Promise.resolve(() => {})),
+      setBrowserDocumentsVisible: vi.fn(() => Promise.resolve()),
+    })
     expect(createBrowserControllers(store.actions, SESSION, conversation).nativeAvailable).toBe(true)
   })
 
@@ -845,6 +857,7 @@ describe('BrowserController', () => {
       onBrowserDocument: (_listener: (event: BrowserDocumentEvent) => void) => {
         return registration.promise.then(() => unsubscribe)
       },
+      setBrowserDocumentsVisible: vi.fn(() => Promise.resolve()),
     })
     const store = createBrowserStore().create('browser-controller-native-race-test')
     const { conversation } = conversationStub()
