@@ -258,13 +258,14 @@ export function apply(ctx: Context): void {
                 if (images.length > 0 && !route.imageCapable) {
                   throw new Error(`advisor model "${model.model}" does not support image input`)
                 }
+                // Subagent-origin sessions never register ask_advisor. Filtering
+                // this scoped parent tool by name would fail global-tool validation.
                 const run = await ctx.subagents.start('spawn', {
                   label: 'Advisor',
                   prompt: [...promptOf(args), ...images],
                   parent,
                   signal: exec.signal,
                   agentOptions: route.agentOptions,
-                  toolFilter: { deny: ['ask_advisor'] },
                 })
                 return { text: await settle(run) }
               },

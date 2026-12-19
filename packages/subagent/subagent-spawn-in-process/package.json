@@ -35,6 +35,7 @@
     "@mutantcat/schemastery": "workspace:^"
   },
   "devDependencies": {
+    "@mutantcat/dsh-advisor": "workspace:^",
     "@mutantcat/cordis-plugin-loader": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-agent-loop": "workspace:^",

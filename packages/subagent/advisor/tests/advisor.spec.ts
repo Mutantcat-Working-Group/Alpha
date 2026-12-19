@@ -197,9 +197,7 @@ describe('advisor', () => {
     expect(starts[0]?.parent).toBe(agent)
     expect(starts[0]?.signal).toBe(signal)
     expect(starts[0]?.agentOptions).toEqual({ provider: 'advisor-provider', model: 'advisor-model', reasoningEffort: 'high' })
-    // Explicitly deny recursion for every spawn provider, including providers
-    // that do not rely solely on the in-process subagent-origin filter.
-    expect(starts[0]?.toolFilter).toEqual({ deny: ['ask_advisor'] })
+    expect(starts[0]?.toolFilter).toBeUndefined()
     expect(starts[0]!.prompt).toHaveLength(1)
     expect(starts[0]!.prompt[0]).toMatchObject({ type: 'text' })
     expect(starts[0]!.prompt[0]?.type === 'text' ? starts[0]!.prompt[0].text : '').toContain(

@@ -11413,6 +11413,9 @@ importers:
       '@mutantcat/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader
+      '@mutantcat/dsh-advisor':
+        specifier: workspace:^
+        version: link:../advisor
       '@mutantcat/dsh-agent':
         specifier: workspace:^
         version: link:../../core/agent

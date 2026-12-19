@@ -2,7 +2,7 @@ import { createUserMessage, type GenerateOptions } from '@mutantcat/dsh-llm'
 import { describe, expect, it } from 'vitest'
 import { Context, symbols, type EffectMeta } from '@mutantcat/cordis'
 import Loader from '@mutantcat/cordis-plugin-loader'
-import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
+import AgentRegistry, { installModelSelection, type Agent } from '@mutantcat/dsh-agent'
 import { SessionId } from '@mutantcat/dsh-session'
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@mutantcat/dsh-agent-loop-testkit'
@@ -16,6 +16,7 @@ import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '
 import * as spawn from '../src/index.ts'
 import { STRUCTURED_OUTPUT_TOOL } from '@mutantcat/dsh-subagent-in-process-driver'
 import { defineContentToolFixture } from '@mutantcat/dsh-tools'
+import * as Advisor from '@mutantcat/dsh-advisor'
 
 type Script = ConstructorParameters<typeof MockAdapter>[0]
 
@@ -452,6 +453,40 @@ describe('dsh-subagent-spawn-in-process', () => {
         toolFilter: { deny: ['no_such_tool'] },
       })).rejects.toThrow(/unknown global tool "no_such_tool"/)
       expect(ctx.agents.list().length).toBe(before)
+    })
+
+    it('runs an advisor call through the real spawn provider without recursive tool access', async () => {
+      const { ctx, parent, adapter } = await setup([
+        toolCallResponse('advisor-call', 'ask_advisor', { question: 'Which design?' }),
+        textResponse('advisor answer'),
+        textResponse('executor answer'),
+      ])
+      try {
+        await ctx.plugin(Advisor)
+        installModelSelection(parent.ctx, {
+          current: { provider: 'mock', model: 'mock' },
+          assembled: undefined,
+        })
+        parent.session.appendIgnorable('advisor/mode', {
+          enabled: true,
+          model: { provider: 'mock', model: 'advisor' },
+        })
+        parent.followup(createUserMessage({
+          content: [{ type: 'text', text: 'Choose a design' }],
+          source: { kind: 'user' },
+        }))
+        await parent.whenIdle()
+
+        const toolResult = parent.session.snapshotEvents().find(event => event.type === 'tool/result')
+        expect(toolResult?.data.message.isError, JSON.stringify(toolResult?.data)).not.toBe(true)
+        expect(JSON.stringify(toolResult?.data)).toContain('advisor answer')
+        expect(adapter.requests.map(request => request.model)).toEqual(['mock', 'advisor', 'mock'])
+        const advisorRequest = adapter.requests.find(request => request.model === 'advisor')!
+        expect((advisorRequest.tools ?? []).map(tool => tool.name)).not.toContain('ask_advisor')
+        expect(ctx.agents.list()).toHaveLength(1)
+      } finally {
+        await ctx.fiber.dispose()
+      }
     })
   })
 
