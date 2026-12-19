@@ -10,7 +10,11 @@ import type {
 } from '@mutantcat/dsh-session-persistence'
 import type { ProjectionSnapshot } from '@mutantcat/dsh-session-projection'
 import type {} from '@mutantcat/dsh-session-projection-cache'
-import { SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE, SessionQueryError } from './config.ts'
+import {
+  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_BYTES,
+  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+  SessionQueryError,
+} from './config.ts'
 import { readColdSessionLog, type ColdSessionLog } from './cold-read.ts'
 
 /** One exact immutable Session cut retained for the caller's read lifetime. */
@@ -66,6 +70,8 @@ interface PreparedEntry {
   readonly events: readonly SessionEvent[]
   /** Aliasing state transferred from the stored log reader. */
   readonly eventState: SessionSeedEventState
+  /** Stored artifact bytes reported by `stat`, when the backend exposes them. */
+  readonly sizeBytes?: number
   /** Active observation leases; a pinned entry (`refs > 0`) is never evicted. */
   refs: number
 }
@@ -77,6 +83,8 @@ interface PreparedEntry {
  * the `stat` revision observed before the log read: an unchanged revision
  * reuses the restored Session without re-reading the log. The cache is bounded
  * (least-recently-used unpinned entries are evicted past the capacity), and
+ * by the summed stored byte size reported by `stat` (entries over budget are
+ * retained only for the lifetime of an active lease),
  * entries pinned by active leases survive eviction and replacement — a lease's
  * cut stays valid for the lease lifetime even after a newer revision lands.
  */
@@ -86,10 +94,12 @@ export class SessionObservationReader {
   /**
    * @param ctx - context carrying Session and optional persistence/projection services.
    * @param cacheCapacity - maximum unpinned cold observations retained for reuse.
+   * @param cacheMaxBytes - maximum summed stored bytes of retained cold observations.
    */
   constructor(
     private readonly ctx: Context,
     private readonly cacheCapacity: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+    private readonly cacheMaxBytes: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_BYTES,
   ) {}
 
   /**
@@ -147,9 +157,10 @@ export class SessionObservationReader {
           session,
           eventState: loaded.eventState,
           events: Object.freeze(seed),
+          ...snapshot.sizeBytes === undefined ? {} : { sizeBytes: snapshot.sizeBytes },
           refs: 0,
         }
-        this.store(sessionId, entry)
+        if (!this.exceedsBudget(entry)) this.store(sessionId, entry)
       }
 
       let projections: ProjectionSnapshot | undefined
@@ -219,7 +230,7 @@ export class SessionObservationReader {
     return cached
   }
 
-  /** Insert or replace the entry for one id, then evict past the capacity. */
+  /** Insert or replace the entry for one id, then evict past the count or byte bound. */
   private store(sessionId: SessionId, entry: PreparedEntry): void {
     // Replacing a stale revision only drops the map's reference; live leases
     // keep the old entry alive through their own references.
@@ -228,18 +239,25 @@ export class SessionObservationReader {
     this.evictPastCapacity(entry)
   }
 
-  /**
-   * Evict oldest unpinned entries until the cache fits its capacity again.
-   * Runs on store and whenever a lease release unpins an entry, so leases
-   * that pinned every candidate cannot leave the cache over budget for good.
-   * @param keep - the entry being stored, about to be leased; never evicted.
-   */
+  /** Whether one entry alone exceeds the retained-byte budget. */
+  private exceedsBudget(entry: PreparedEntry): boolean {
+    return (entry.sizeBytes ?? 0) > this.cacheMaxBytes
+  }
+
+  /** Sum retained bytes without overflow for the bounded cache. */
+  private cacheBytes(): number {
+    let bytes = 0
+    for (const entry of this.cache.values()) bytes += entry.sizeBytes ?? 0
+    return bytes
+  }
+
+  /** Evict oldest unpinned entries until the cache fits both bounds again. */
   private evictPastCapacity(keep?: PreparedEntry): void {
-    if (this.cache.size <= this.cacheCapacity) return
+    if (this.cache.size <= this.cacheCapacity && this.cacheBytes() <= this.cacheMaxBytes) return
     for (const [id, candidate] of this.cache) {
       if (candidate === keep || candidate.refs > 0) continue
       this.cache.delete(id)
-      if (this.cache.size <= this.cacheCapacity) return
+      if (this.cache.size <= this.cacheCapacity && this.cacheBytes() <= this.cacheMaxBytes) return
     }
   }
 

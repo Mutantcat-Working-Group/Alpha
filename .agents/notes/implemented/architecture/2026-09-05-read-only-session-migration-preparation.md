@@ -100,9 +100,9 @@ write open
 
 No external caller can append before the handle exists. `append`, `flush`, and `close` therefore retain their ordinary current-generation behavior and never need a “publishing” branch. Service `flush()` continues to flush only already adopted writers; it does not turn a read-only preparation into a write.
 
-### Follow and Agent promotion
+### Follow and explicit Agent activation
 
-`session.follow` opens history through the read path, restores the Session and projections, emits the opening snapshot, and then starts Agent promotion. Agent resume uses write open, so it waits for publication before the Agent accepts a new turn. History visibility and write readiness are separate timing points without introducing an unpublished append state.
+`session.follow` opens history through the read path, restores the Session and projections, releases the opening observation, and emits the snapshot without activating an Agent. A later explicit prompt or command resumes the Agent through write open, so it waits for publication before the Agent accepts a new turn. History visibility, writable readiness, and explicit activation are separate timing points without introducing an unpublished append state.
 
 ## Problem-to-solution mapping
 

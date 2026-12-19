@@ -48,6 +48,7 @@ interface StoredEntry {
   header: SessionHeader
   events: SessionEvent[]
   revision: string
+  sizeBytes?: number
 }
 
 interface StubCounters {
@@ -92,6 +93,7 @@ function stubPersistence(
     return Promise.resolve({
       header: structuredClone(entry.header),
       revision: SessionPersistenceRevision(entry.revision),
+      ...entry.sizeBytes === undefined ? {} : { sizeBytes: entry.sizeBytes },
     })
   }
   const open = (id: SessionIdType, access: SessionAccess): Promise<SessionHandle> => {
@@ -454,6 +456,125 @@ describe('SessionObservationReader cold path', () => {
     expect(counters.read).toBe(3)
     await readOnce(b.id)
     expect(counters.read).toBe(4)
+    await ctx.fiber.dispose()
+  })
+
+  it('evicts unpinned entries by byte budget', async () => {
+    const ctx = await readerContext()
+    const a = header('bytes-a')
+    const b = header('bytes-b')
+    const store = new Map([
+      [a.id, { header: a, events: [messageEvent(0, 'a')], revision: 'ra', sizeBytes: 60 }],
+      [b.id, { header: b, events: [messageEvent(0, 'b')], revision: 'rb', sizeBytes: 60 }],
+    ])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx, 5, 100)
+
+    {
+      using first = await reader.read(a.id, { projectionMode: 'none' })
+      void first
+    }
+    {
+      using second = await reader.read(b.id, { projectionMode: 'none' })
+      void second
+    }
+    {
+      using hit = await reader.read(b.id, { projectionMode: 'none' })
+      void hit
+    }
+    expect(counters.read).toBe(2)
+    {
+      using reread = await reader.read(a.id, { projectionMode: 'none' })
+      void reread
+    }
+    expect(counters.read).toBe(3)
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps an oversized observation usable without retaining it', async () => {
+    const ctx = await readerContext()
+    const oversized = header('bytes-oversized')
+    const store = new Map([
+      [oversized.id, {
+        header: oversized, events: [messageEvent(0, 'large')], revision: 'rl', sizeBytes: 101,
+      }],
+    ])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx, 5, 100)
+
+    {
+      using lease = await reader.read(oversized.id, { projectionMode: 'none' })
+      expect(lease.events).toHaveLength(1)
+    }
+    {
+      using lease = await reader.read(oversized.id, { projectionMode: 'none' })
+      expect(lease.events).toHaveLength(1)
+    }
+    expect(counters.read).toBe(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('evicts pinned byte-budget entries after their final lease releases', async () => {
+    const ctx = await readerContext()
+    const a = header('pinned-bytes-a')
+    const b = header('pinned-bytes-b')
+    const store = new Map([
+      [a.id, { header: a, events: [messageEvent(0, 'a')], revision: 'ra', sizeBytes: 60 }],
+      [b.id, { header: b, events: [messageEvent(0, 'b')], revision: 'rb', sizeBytes: 60 }],
+    ])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx, 5, 100)
+
+    const pinnedA = await reader.read(a.id, { projectionMode: 'none' })
+    {
+      using pinnedB = await reader.read(b.id, { projectionMode: 'none' })
+      void pinnedB
+    }
+    expect(counters.read).toBe(2)
+    pinnedA[Symbol.dispose]()
+    // Releasing the earlier lease evicts the now-unpinned oldest entry, while
+    // the still-pinned entry remains cached for reuse after release.
+    {
+      using hitB = await reader.read(b.id, { projectionMode: 'none' })
+      void hitB
+    }
+    expect(counters.read).toBe(3)
+    {
+      using hitA = await reader.read(a.id, { projectionMode: 'none' })
+      void hitA
+    }
+    expect(counters.read).toBe(4)
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps a backend without size metadata bounded only by capacity', async () => {
+    const ctx = await readerContext()
+    const a = header('unsized-a')
+    const b = header('unsized-b')
+    const store = new Map([
+      [a.id, { header: a, events: [messageEvent(0, 'a')], revision: 'ra' }],
+      [b.id, { header: b, events: [messageEvent(0, 'b')], revision: 'rb' }],
+    ])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx, 5, 1)
+
+    {
+      using first = await reader.read(a.id, { projectionMode: 'none' })
+      void first
+    }
+    {
+      using second = await reader.read(b.id, { projectionMode: 'none' })
+      void second
+    }
+    {
+      using hit = await reader.read(a.id, { projectionMode: 'none' })
+      void hit
+    }
+    expect(counters.read).toBe(2)
     await ctx.fiber.dispose()
   })
 

@@ -45,11 +45,9 @@ export class SessionHistoryController {
 
   /**
    * @param ctx - Host context carrying Session query and projection services.
-   * @param promote - starts ordinary Session activation after snapshot delivery.
    */
   constructor(
     private readonly ctx: Context,
-    private readonly promote: (observation: SessionObservation) => void,
   ) {
     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       let stream = this.assistantStreams.get(agent.session.id)
@@ -178,40 +176,39 @@ export class SessionHistoryController {
     const onAbort = (): void => { notify() }
     signal.addEventListener('abort', onAbort, { once: true })
     try {
-      using source = await this.sourceFor(address, signal, true)
-      const events = source.events
-      signal.throwIfAborted()
-      const cursor = source.cursor
-      snapshotCursor = cursor
-      const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES)
-      const assistantStream = request.assistantStream === true
-        ? this.assistantStreams.get(target)?.snapshot() ?? { revision: 0 }
-        : undefined
-      // The accumulator snapshot and this watermark are synchronous. Frames
-      // through the cut are represented or superseded by that baseline,
-      // including larger revisions from a retired Agent; later revision
-      // resets reach Client continuity validation.
-      const assistantStreamOrdinalCut = assistantStreamOrdinal
-      yield {
-        type: 'snapshot',
-        header: wireHeader(source.header),
-        cursor,
-        records: pageRecords(page.events),
-        hasMore: page.hasMore,
-        projections: source.projections === undefined
-          ? { asOfSeq: cursor, values: {} }
-          : projectionBlock(source.projections),
-        ...assistantStream === undefined ? {} : { assistantStream },
-      }
-      if (address.kind === 'session' && source.source === 'prepared') {
-        const promotion = source.retain()
-        try {
-          this.promote(promotion)
-        } catch (error: unknown) {
-          promotion[Symbol.dispose]()
-          throw error
+      let opening: SessionFollowFrame
+      let cursor: SessionSeqCursor
+      let assistantStreamOrdinalCut: number
+      {
+        // The opening observation is read-only. Release it before yielding so
+        // viewing a cold history neither pins nor activates a Session.
+        using source = await this.sourceFor(address, signal, true)
+        const events = source.events
+        signal.throwIfAborted()
+        cursor = source.cursor
+        snapshotCursor = cursor
+        const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES)
+        const assistantStream = request.assistantStream === true
+          ? this.assistantStreams.get(target)?.snapshot() ?? { revision: 0 }
+          : undefined
+        // The accumulator snapshot and this watermark are synchronous. Frames
+        // through the cut are represented or superseded by that baseline,
+        // including larger revisions from a retired Agent; later revision
+        // resets reach Client continuity validation.
+        assistantStreamOrdinalCut = assistantStreamOrdinal
+        opening = {
+          type: 'snapshot',
+          header: wireHeader(source.header),
+          cursor,
+          records: pageRecords(page.events),
+          hasMore: page.hasMore,
+          projections: source.projections === undefined
+            ? { asOfSeq: cursor, values: {} }
+            : projectionBlock(source.projections),
+          ...assistantStream === undefined ? {} : { assistantStream },
         }
       }
+      yield opening
       let nextOffset = SessionLogOffset(cursor + 1)
       while (!follower.closed && !signal.aborted) {
         const item = buffered.popFront()

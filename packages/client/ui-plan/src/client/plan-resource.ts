@@ -28,7 +28,7 @@ declare module '@mutantcat/dsh-client-ui-slots' {
 
 /**
  * Bind plan reads to the generated Session Remote face.
- * Opening a follow reads projections and may activate a prepared Session on the Host.
+ * Opening a read-only follow reads projections without activating a prepared Session on the Host.
  * Generated Remote streams can throw carrier failures; the provider reports failed
  * reads as resource failure frames and preserves Remote error codes.
  * @param remote - Existing Session history API.

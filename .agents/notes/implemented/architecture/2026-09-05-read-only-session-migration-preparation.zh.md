@@ -100,9 +100,9 @@ write open
 
 Handle 返回前，外部 caller 无法 append。因此 `append`、`flush` 与 `close` 保持普通 current-generation 行为，不需要“publishing”分支。Service `flush()` 继续只 flush 已经 adopt 的 writer；它不会把 read-only preparation 转成 write。
 
-### Follow 与 Agent promotion
+### Follow 与显式 Agent 激活
 
-`session.follow` 通过 read path 打开历史、恢复 Session 与 projections、发出 opening snapshot，然后启动 Agent promotion。Agent resume 使用 write open，因此会在 Agent 接收新一轮对话前等待 publication。历史可见与写入就绪成为两个明确时间点，同时不引入 unpublished append state。
+`session.follow` 通过 read path 打开历史、恢复 Session 与 projections、释放 opening observation，并在不激活 Agent 的情况下发出 snapshot。后续显式 prompt 或命令通过 write open 恢复 Agent，因此会在 Agent 接收新一轮对话前等待 publication。历史可见、可写就绪与显式激活成为三个明确时间点，同时不引入 unpublished append state。
 
 ## 问题与方案对照
 

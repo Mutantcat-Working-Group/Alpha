@@ -8,7 +8,6 @@ import type {} from '@mutantcat/dsh-client-file-upload'
 import { canOpenNativePath, nativeFileManager, openNativePath, revealNativePath } from '@mutantcat/dsh-native-command'
 import type { SessionId } from '@mutantcat/dsh-session'
 import type { SessionInspection } from '@mutantcat/dsh-session-persistence'
-import type { SessionObservation } from '@mutantcat/dsh-session-query'
 import { Remote, RemoteError, TypertRemoteService } from '@mutantcat/dsh-typert-protocol'
 import {
   ApiSessionAgentController,
@@ -134,7 +133,6 @@ export class SessionController extends TypertRemoteService {
   private readonly openPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
-  private readonly promotions = new Set<Promise<void>>()
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
@@ -152,12 +150,7 @@ export class SessionController extends TypertRemoteService {
       return result.agent
     }), 'session-controller: file-upload Agent resolver')
     this.controlState = new SessionControlController(ctx)
-    // Registered before history so reverse-order teardown closes every
-    // follower before waiting for already-admitted promotions.
-    ctx.effect(() => async () => {
-      await Promise.allSettled([...this.promotions])
-    }, 'session-controller.promotions')
-    this.history = new SessionHistoryController(ctx, (observation) => { this.promote(observation) })
+    this.history = new SessionHistoryController(ctx)
     this.harnessImport = new HarnessSessionImport(
       ctx,
       configuredHarnessSessionsRoot(config.harnessSessionsRoot),
@@ -200,19 +193,6 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
-  }
-
-  private promote(observation: SessionObservation): void {
-    const sessionId = observation.header.id
-    const task = (async () => {
-      using ownedObservation = observation
-      const result = await this.agents.resolveObservedAgent(ownedObservation)
-      if ('error' in result) this.ctx.emit('api-session/error', sessionId, result.error.message)
-    })().catch((error: unknown) => {
-      this.ctx.logger.error(`session-controller: background activation for "${sessionId}" failed: ${errorChain(error)}`)
-    })
-    this.promotions.add(task)
-    void task.finally(() => { this.promotions.delete(task) })
   }
 
   /**

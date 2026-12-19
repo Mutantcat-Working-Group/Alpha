@@ -139,69 +139,11 @@ describe('SessionController facade', () => {
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
   })
 
-  it.each(['success', 'domain-error', 'throw'] as const)(
-    'promotes a prepared follow observation in the background: %s',
-    async (outcome) => {
-      const ctx = new Context()
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(AgentRegistry)
-      const sessionId = SessionId(`background-${outcome}`)
-      const header: SessionHeader = {
-        version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace', isSeeded: false,
-      }
-      ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
-        list: () => Promise.resolve([header]),
-        inspect: () => Promise.resolve({
-          meta: header,
-          inheritedEventCount: SessionLogOffset(0),
-          events: [],
-        }),
-      }) as never)
-      const controller = createSessionTestController(ctx, defaults)
-      const agents = (controller as unknown as { agents: ApiSessionAgentController }).agents
-      const apiError = vi.fn()
-      ctx.on('api-session/error', apiError)
-      const logError = vi.spyOn(ctx.logger, 'error').mockImplementation(() => {})
-      const live = { id: sessionId, session: { id: sessionId }, ctx, status: 'idle' } as unknown as Agent
-      const resolve = vi.spyOn(agents, 'resolveObservedAgent')
-      if (outcome === 'success') resolve.mockResolvedValue({ agent: live })
-      else if (outcome === 'domain-error') {
-        resolve.mockResolvedValue({
-          error: new RemoteError('gateway/internal', 'activation unavailable', {}),
-        })
-      } else {
-        resolve.mockRejectedValue(new Error('activation crashed'))
-      }
-      const abort = new AbortController()
-      const iterator = controller.follow({
-        address: { kind: 'session', sessionId },
-      }, abort.signal)[Symbol.asyncIterator]()
-
-      await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'snapshot' } })
-      const waiting = iterator.next()
-      await vi.waitFor(() => { expect(resolve).toHaveBeenCalledOnce() })
-      if (outcome === 'domain-error') {
-        await vi.waitFor(() => {
-          expect(apiError).toHaveBeenCalledWith(sessionId, 'activation unavailable')
-        })
-      } else if (outcome === 'throw') {
-        await vi.waitFor(() => {
-          expect(logError).toHaveBeenCalledWith(expect.stringContaining('activation crashed'))
-        })
-      } else {
-        expect(apiError).not.toHaveBeenCalled()
-      }
-      abort.abort()
-      await expect(waiting).resolves.toMatchObject({ done: true })
-      await ctx.fiber.dispose()
-    },
-  )
-
-  it('waits for an admitted background promotion during teardown', async () => {
+  it('keeps a cold follow read-only while later explicit activation streams events', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
-    const sessionId = SessionId('background-disposal')
+    const sessionId = SessionId('read-only-follow')
     const header: SessionHeader = {
       version: SESSION_FORMAT_VERSION, id: sessionId, createdAt: 1, cwd: '/workspace', isSeeded: false,
     }
@@ -215,29 +157,40 @@ describe('SessionController facade', () => {
     }) as never)
     const controller = createSessionTestController(ctx, defaults)
     const agents = (controller as unknown as { agents: ApiSessionAgentController }).agents
-    const started = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    vi.spyOn(agents, 'resolveObservedAgent').mockImplementation(async () => {
-      started.resolve(undefined)
-      await release.promise
-      return {
-        agent: { id: sessionId, session: { id: sessionId }, ctx, status: 'idle' } as unknown as Agent,
-      }
+    const resolveObserved = vi.spyOn(agents, 'resolveObservedAgent')
+    const resume = vi.spyOn(ctx.agents, 'resume').mockImplementation(async () => {
+      const session = ctx.sessions.create(sessionId, { meta: header })
+      const agent = { id: sessionId, session, ctx, status: 'idle' } as unknown as Agent
+      await ctx.agents.register(agent)
+      return { agent, dispose: async () => {} }
     })
+    const abort = new AbortController()
     const iterator = controller.follow({
       address: { kind: 'session', sessionId },
-    }, new AbortController().signal)[Symbol.asyncIterator]()
+    }, abort.signal)[Symbol.asyncIterator]()
 
     await expect(iterator.next()).resolves.toMatchObject({ value: { type: 'snapshot' } })
-    const waiting = iterator.next()
-    await started.promise
-    let disposed = false
-    const disposal = ctx.fiber.dispose().then(() => { disposed = true })
     await Promise.resolve()
-    expect(disposed).toBe(false)
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+    expect(resolveObserved).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
 
-    release.resolve(undefined)
-    await disposal
-    await expect(waiting).resolves.toMatchObject({ done: true })
+    const result = await controller.resolveAgent(sessionId)
+    expect('agent' in result).toBe(true)
+    expect(resume).toHaveBeenCalledOnce()
+    const session = ctx.sessions.get(sessionId)
+    if (session === undefined) throw new Error('explicit activation did not attach the Session')
+    const waiting = iterator.next()
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'activate explicitly' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    await expect(waiting).resolves.toMatchObject({
+      done: false,
+      value: { type: 'event', event: { type: 'user/message' } },
+    })
+    abort.abort()
+    await waiting
+    await ctx.fiber.dispose()
   })
 })
