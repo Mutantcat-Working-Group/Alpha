@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-compaction",
   "description": "Abstract compaction service seam (ctx.compaction) for the Alpha",
-  "version": "1.0.20270105",
+  "version": "1.0.20270106",
   "publishConfig": {
     "access": "public"
   },
