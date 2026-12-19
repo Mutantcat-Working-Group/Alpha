@@ -261,8 +261,8 @@ export function apply(ctx: ClientContext): void {
   })
 
   ctx.inject(['modelDirectories'], (scope) => {
-    scope.slots.inject('settings.general.item', () => scope.slots.register({
-      name: 'settings.general.item',
+    scope.slots.inject('settings.session.item', () => scope.slots.register({
+      name: 'settings.session.item',
       id: 'advisor-mode',
       order: 12,
       store: advisorRowStore,

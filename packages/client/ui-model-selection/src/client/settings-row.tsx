@@ -1,4 +1,4 @@
-/** General setting row for advisor mode. */
+/** Current-session setting row for advisor mode. */
 
 import { Switch } from '@mutantcat/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@mutantcat/dsh-client-ui-slots'
@@ -14,7 +14,7 @@ export interface AdvisorRowInjected {
 
 /** Full props of the advisor setting row. */
 export type AdvisorRowComponentProps =
-  PropsRuntime<'settings.general.item'> & PropsStore<ReturnType<typeof createAdvisorRowStore>>
+  PropsRuntime<'settings.session.item'> & PropsStore<ReturnType<typeof createAdvisorRowStore>>
   & PropsLocale<'model'> & AdvisorRowInjected
 
 /**

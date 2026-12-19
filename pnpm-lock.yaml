@@ -2172,6 +2172,9 @@ importers:
       '@mutantcat/dsh-client-ui-settings-plugins':
         specifier: workspace:^
         version: link:../../client/ui-settings-plugins
+      '@mutantcat/dsh-client-ui-settings-session':
+        specifier: workspace:^
+        version: link:../../client/ui-settings-session
       '@mutantcat/dsh-client-ui-settings-unarchive-sessions':
         specifier: workspace:^
         version: link:../../client/ui-settings-unarchive-sessions
@@ -4335,6 +4338,57 @@ importers:
       react:
         specifier: ^18.2.0
         version: 18.3.1
+
+  packages/client/ui-settings-session:
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@mutantcat/dsh-api-remotes':
+        specifier: workspace:^
+        version: link:../../api/remotes
+      '@mutantcat/dsh-api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
+      '@mutantcat/dsh-api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
+      '@mutantcat/dsh-client-locale':
+        specifier: workspace:^
+        version: link:../locale
+      '@mutantcat/dsh-client-test-runtime':
+        specifier: workspace:^
+        version: link:../../test-support/client-runtime
+      '@mutantcat/dsh-client-ui-primitives':
+        specifier: workspace:^
+        version: link:../ui-primitives
+      '@mutantcat/dsh-client-ui-renderer':
+        specifier: workspace:^
+        version: link:../ui-renderer
+      '@mutantcat/dsh-client-ui-session':
+        specifier: workspace:^
+        version: link:../ui-session
+      '@mutantcat/dsh-client-ui-settings':
+        specifier: workspace:^
+        version: link:../ui-settings
+      '@mutantcat/dsh-client-ui-slots':
+        specifier: workspace:^
+        version: link:../ui-slots
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@testing-library/react':
+        specifier: ^16.1.0
+        version: 16.3.2(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@types/react':
+        specifier: ~18.3.1
+        version: 18.3.31
+      react:
+        specifier: ^18.2.0
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.2.0
+        version: 18.3.1(react@18.3.1)
 
   packages/client/ui-settings-unarchive-sessions:
     devDependencies:

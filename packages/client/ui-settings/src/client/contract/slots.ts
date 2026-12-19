@@ -87,10 +87,18 @@ declare module '@mutantcat/dsh-client-ui-slots' {
      * layer and every registrant already depends on it for `ctx.settingsScope`.
      */
     'settings.general.item': { kind: 'list'; scope: 'root'; owner: SettingsGeneralItemOwnerProps }
+    /** One current-Session preference contributed to the Current session page. */
+    'settings.session.item': { kind: 'list'; scope: 'root'; owner: SettingsSessionItemOwnerProps }
   }
 }
 /** Owner share of a General preference row (the section supplies nothing). */
 export interface SettingsGeneralItemOwnerProps {
+  /** Marker field: item owner props are intentionally empty. */
+  children?: never
+}
+
+/** Owner share of a current-Session preference row (the section supplies nothing). */
+export interface SettingsSessionItemOwnerProps {
   /** Marker field: item owner props are intentionally empty. */
   children?: never
 }

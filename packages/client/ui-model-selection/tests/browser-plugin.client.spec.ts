@@ -185,7 +185,7 @@ async function bench(
       locale?: string
       inject?: ((sessionId: SessionId) => ModelSelectInjected) | (() => typeof advisorActions)
     }) {
-      if (options.name === 'settings.general.item') {
+      if (options.name === 'settings.session.item') {
         advisorRow = {
           inject: () => (options.inject as (actions: typeof advisorActions) => typeof advisorActions)(advisorActions),
         }

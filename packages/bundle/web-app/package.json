@@ -84,6 +84,7 @@
     "@mutantcat/dsh-client-ui-settings-plugin-inventory": "workspace:^",
     "@mutantcat/dsh-client-ui-settings-plugins": "workspace:^",
     "@mutantcat/dsh-client-ui-settings-import-sessions": "workspace:^",
+    "@mutantcat/dsh-client-ui-settings-session": "workspace:^",
     "@mutantcat/dsh-client-ui-settings-unarchive-sessions": "workspace:^",
     "@mutantcat/dsh-client-ui-sidebar": "workspace:^",
     "@mutantcat/dsh-client-ui-sidebar-browser": "workspace:^",
