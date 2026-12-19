@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-spill-local",
   "description": "Local-filesystem implementation of the Alpha spill storage seam (private session-scoped files)",
-  "version": "1.0.20270104",
+  "version": "1.0.20270105",
   "publishConfig": {
     "access": "public"
   },

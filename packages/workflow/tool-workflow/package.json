@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-workflow",
   "description": "Model-facing workflow tool: run a JavaScript orchestration script over ctx.workflowEngine",
-  "version": "1.0.20270104",
+  "version": "1.0.20270105",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-ptc-runtime",
   "description": "Abstract PTC execution seam (ctx.ptcRuntime) for the Alpha",
-  "version": "1.0.20270104",
+  "version": "1.0.20270105",
   "publishConfig": {
     "access": "public"
   },

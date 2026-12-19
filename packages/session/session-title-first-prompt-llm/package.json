@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-session-title-first-prompt-llm",
   "description": "First-message LLM provider plugin for Alpha session titles",
-  "version": "1.0.20270104",
+  "version": "1.0.20270105",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-session-format",
   "description": "Streaming adjacent Session format migration machinery",
-  "version": "1.0.20270104",
+  "version": "1.0.20270105",
   "publishConfig": {
     "access": "public"
   },
