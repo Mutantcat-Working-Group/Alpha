@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { SlotTestRuntime } from '@mutantcat/dsh-client-test-runtime'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import type { ClientRemote } from '@mutantcat/dsh-api-gateway/client'
@@ -36,7 +37,11 @@ afterEach(async () => {
 async function boot() {
   const rt = await SlotTestRuntime.create()
   runtime = rt
-  rt.ctx.provide('layout', { openRightbar: vi.fn(), closeRightbar: vi.fn() } as never)
+  rt.ctx.provide('layout', {
+    panelInfo: createSnapshotStore({ activePanelId: null }),
+    openRightbar: vi.fn(),
+    closeRightbar: vi.fn(),
+  } as never)
   const locale = new LocaleRuntime(rt.ctx)
   rt.ctx.provide('locale', locale)
   rt.slots.installLocale(locale)

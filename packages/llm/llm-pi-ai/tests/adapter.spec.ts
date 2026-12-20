@@ -413,6 +413,73 @@ describe('PiAiAdapter provider routing', () => {
     })
   })
 
+  it('recovers a one-token length stop as context overflow near the catalog window', async () => {
+    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
+    if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')
+    const promptTokens = Math.floor(model.contextWindow * 0.86)
+    const events = [
+      '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{"content":"The"},"index":0,"finish_reason":null}]}',
+      JSON.stringify({
+        choices: [{ delta: {}, index: 0, finish_reason: 'length' }],
+        usage: { prompt_tokens: promptTokens, completion_tokens: 1 },
+      }),
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events }])
+    const ctx = await harness(server.url)
+
+    const result = await assemble(ctx, {
+      model: model.id,
+      messages: [],
+      maxTokens: 64,
+    })
+
+    expect(result.message.content).toEqual([{ type: 'text', text: 'The' }])
+    expect(result.finish).toEqual({
+      kind: 'error',
+      failure: {
+        message: `pi-ai detected context overflow for model "${model.id}"`,
+        code: CONTEXT_WINDOW_EXCEEDED_CODE,
+      },
+    })
+  })
+
+  it('honors caller cancellation while a truncated response is still streaming', async () => {
+    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
+    if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')
+    const events = [
+      '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
+      '{"choices":[{"delta":{"content":"The"},"index":0,"finish_reason":null}]}',
+      JSON.stringify({
+        choices: [{ delta: {}, index: 0, finish_reason: 'length' }],
+        usage: { prompt_tokens: Math.floor(model.contextWindow * 0.86), completion_tokens: 1 },
+      }),
+      '[DONE]',
+    ]
+    const server = await mockServer([{ events, delayMs: 100 }])
+    const ctx = await harness(server.url)
+    const controller = new AbortController()
+
+    const chunks = []
+    for await (const chunk of ctx.llm.stream({
+      provider: 'deepseek',
+      model: model.id,
+      messages: [],
+      signal: controller.signal,
+    })) {
+      chunks.push(chunk)
+      if (chunk.type === 'text-delta') {
+        controller.abort('stop while streaming')
+      }
+    }
+
+    expect(chunks.at(-1)).toMatchObject({
+      type: 'finish',
+      reason: { kind: 'aborted' },
+    })
+  })
+
   it('stops the SDK request when the adapter idle watchdog expires', { timeout: 15_000 }, async () => {
     const server = await mockServer([{ events: textEvents, delayMs: 200 }])
     const ctx = await harness(server.url, { streamIdleTimeoutMs: 20 })

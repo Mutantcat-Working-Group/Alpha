@@ -29,6 +29,7 @@ const COLD_BOOT_TIMEOUT_MS = 60_000
 type SummaryOver = Partial<{
   updatedAt: number
   running: boolean
+  paused: boolean
   blank: boolean
   cwd: string
   parentSessionId: SessionId
@@ -356,6 +357,22 @@ describe('Host Remote event routing', () => {
     expect(manager.getListSnapshot().items).toHaveLength(0)
     expect(session.getSnapshot().removed).toBe(true)
     expect(manager.get(S1)).toBe(session) // resident-instance rule survives removal
+
+    manager.handleSessionAdded(summary(S1, { blank: false }))
+    expect(session.getSnapshot().removed).toBe(false)
+    expect(session.getSnapshot().blank).toBe(false)
+  })
+
+  it('clears removal when a refreshed list names the resident Session again', async ({ mock, remote }) => {
+    const manager = makeManager(mock, remote)
+    manager.handleSessionAdded(summary(S1, { blank: true }))
+    const session = manager.get(S1)
+    manager.handleSessionRemoved(S1)
+    expect(session.getSnapshot().removed).toBe(true)
+    remote.session.list.mockResolvedValue(ok({ items: [summary(S1, { blank: false })] as never[] }))
+    await manager.refreshList()
+    expect(session.getSnapshot().removed).toBe(false)
+    expect(manager.get(S1)).toBe(session)
   })
 
   it('maps the tri-state agent status onto the running and paused bits', async ({ mock, remote }) => {
@@ -366,11 +383,19 @@ describe('Host Remote event routing', () => {
     manager.handleSessionStatus(S1, 'running')
     expect(session.getSnapshot().running).toBe(true)
     expect(session.getSnapshot().paused).toBe(false)
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ running: true, paused: false })
 
     manager.handleSessionStatus(S1, 'paused')
     expect(session.getSnapshot().running).toBe(false)
     expect(session.getSnapshot().paused).toBe(true)
-    expect(manager.getListSnapshot().items[0]?.running).toBe(false)
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ running: false, paused: true })
+
+    // A paused row and an idle row share running:false. The entry cache must
+    // still replace the paused row instead of reusing its stale parked bit.
+    manager.handleSessionStatus(S1, 'idle')
+    expect(session.getSnapshot().running).toBe(false)
+    expect(session.getSnapshot().paused).toBe(false)
+    expect(manager.getListSnapshot().items[0]).toMatchObject({ running: false, paused: false })
 
     manager.handleSessionStatus(S1, 'running')
     expect(session.getSnapshot().running).toBe(true)

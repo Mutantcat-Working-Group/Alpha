@@ -60,7 +60,7 @@ function transition(property = 'transform') {
 async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0) {
   const runtime = await SlotTestRuntime.create()
   runtimes.push(runtime)
-  const frame = { openRightbar: vi.fn(), closeRightbar: vi.fn() }
+  const frame = { panelInfo: runtime.panelInfo, openRightbar: vi.fn(), closeRightbar: vi.fn() }
   const pin = vi.fn<(address: string, signal: AbortSignal) => void>()
   runtime.ctx.provide('layout', frame as never)
   runtime.ctx.provide('resources', { pin } as never)
@@ -110,8 +110,9 @@ async function mountSeat(viewportWidth = 1440, canShow = true, entryCount = 0) {
   }
   const selectSession = (id: SessionId): void => {
     const next = runtime.sessions.retainFor(runtime.ctx, id, { source: 'mainView' })
-    reference.release()
+    const previous = reference
     reference = next
+    previous.release()
   }
   return {
     runtime, feature, controller, instance, actions: instance.actions, layout,
@@ -132,11 +133,39 @@ describe('RightbarSeat presentation', () => {
     const retained = h.layout()
     act(() => { h.runtime.panelInfo.set({ activePanelId: 'other-panel' as MainPanelId }) })
     expect(h.view.container.querySelector('[data-sidebar-right-panel]')).toBeNull()
-    expect(h.frame.closeRightbar).toHaveBeenCalled()
+    expect(h.frame.closeRightbar).toHaveBeenLastCalledWith(true)
     expect(h.layout()).toBe(retained)
+    h.frame.openRightbar.mockClear()
     act(() => { h.runtime.panelInfo.set({ activePanelId: null }) })
     expect(h.view.container.querySelector('[data-sidebar-right-panel]')).not.toBeNull()
+    // The frame gets the recorded panel before the returning seat reports the same one.
+    expect(h.frame.openRightbar.mock.calls).toEqual([[true, false, true], [true, false]])
     expect(h.layout()).toBe(retained)
+  })
+
+  it('reports a Session switch as instant before the arriving seat reports, and a toggle there as eased', async () => {
+    const h = await mountSeat()
+    h.open()
+    // A Session that was never on screen renders its saved layout, here a copy of the open one.
+    const saved = JSON.parse(localStorage.getItem(`dsh.sidebar-right.v1.${SESSION}`) ?? '') as { bySession: Record<string, unknown> }
+    localStorage.setItem(`dsh.sidebar-right.v1.${OTHER}`, JSON.stringify({ bySession: { [OTHER]: saved.bySession[SESSION] } }))
+    await act(async () => { await h.runtime.sessions.add({ id: OTHER }) })
+    h.frame.openRightbar.mockClear()
+    h.frame.closeRightbar.mockClear()
+    act(() => { h.selectSession(OTHER) })
+    expect(h.frame.openRightbar.mock.calls).toEqual([[true, false, true], [true, false]])
+    // The leaving seat reports nothing; only the registration reports the new presence.
+    expect(h.frame.closeRightbar.mock.calls).toEqual([[true]])
+    h.frame.closeRightbar.mockClear()
+    act(() => { h.controller.toggleExpanded() })
+    expect(h.frame.closeRightbar.mock.calls).toEqual([[]])
+    // A Session that was on screen before is reported from the store its seat left behind.
+    h.frame.openRightbar.mockClear()
+    act(() => { h.selectSession(SESSION) })
+    expect(h.frame.openRightbar.mock.calls).toEqual([[true, false, true], [true, false]])
+    h.frame.openRightbar.mockClear()
+    act(() => { h.selectSession(OTHER) })
+    expect(h.frame.closeRightbar.mock.calls).toEqual([[], [true], [true], []])
   })
 
   it.each([0, 1, 2])('selects the default from %i guide entries and protects only a sole guide', async (entryCount) => {
@@ -197,7 +226,30 @@ describe('RightbarSeat presentation', () => {
     expect(getPane(h.layout(), h.layout().rootId).tabs).toHaveLength(1)
   })
 
-  it('keeps the panel mounted while collapsed and releases the frame on unmount', async () => {
+  it('hands the track back when the on-screen seat crashes, and reports no panel for later Sessions', async () => {
+    const h = await mountSeat()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.open()
+    const saved = JSON.parse(localStorage.getItem(`dsh.sidebar-right.v1.${SESSION}`) ?? '') as { bySession: Record<string, unknown> }
+    localStorage.setItem(`dsh.sidebar-right.v1.${OTHER}`, JSON.stringify({ bySession: { [OTHER]: saved.bySession[SESSION] } }))
+    await act(async () => { await h.runtime.sessions.add({ id: OTHER }) })
+    act(() => { h.controller.toggleExpanded() })
+    h.frame.openRightbar.mockClear()
+    h.frame.closeRightbar.mockClear()
+    // The seat's next report throws in its layout effect, which the slot boundary treats as a crash of the seat.
+    h.frame.openRightbar.mockImplementationOnce(() => { throw new Error('seat crashed') })
+    act(() => { h.controller.toggleExpanded() })
+    expect(h.frame.closeRightbar.mock.calls).toEqual([[]])
+    expect(h.view.container.querySelector('[data-sidebar-right-panel]')).toBeNull()
+    expect(errors.mock.calls.map(call => String(call[0])).some(text => text.includes('slot entry crashed'))).toBe(true)
+    // The crash retired the seat registration for every Session: a recorded panel has nothing to draw it.
+    h.frame.openRightbar.mockClear()
+    act(() => { h.selectSession(OTHER) })
+    expect(h.frame.openRightbar).not.toHaveBeenCalled()
+    expect(h.frame.closeRightbar).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps the panel mounted while collapsed, and the plugin releases the frame on unload', async () => {
     const h = await mountSeat()
     const panel = element(h.view.container, '[data-sidebar-right-panel]')
     expect(panel.getAttribute('aria-hidden')).toBe('true')
@@ -206,8 +258,10 @@ describe('RightbarSeat presentation', () => {
     expect(element(h.view.container, '[data-sidebar-right-panel]')).toBe(panel)
     expect(panel.hasAttribute('data-sidebar-right-open')).toBe(true)
     expect(h.frame.openRightbar).toHaveBeenLastCalledWith(true, false)
+    h.frame.closeRightbar.mockClear()
     await h.runtime.dispose()
-    expect(h.frame.closeRightbar).toHaveBeenCalled()
+    // The seat unmounts while its Session is on screen and hands the track back; the plugin then reports no Session.
+    expect(h.frame.closeRightbar.mock.calls).toEqual([[], [true]])
   })
 
   it('fills the viewport without replacing the content tree or releasing the wide track', async () => {

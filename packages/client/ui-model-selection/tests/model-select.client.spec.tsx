@@ -432,6 +432,63 @@ describe('ModelSelect reasoning effort', () => {
     }
   })
 
+  it('tracks a sticky trigger that moves while the menu is open', () => {
+    const offsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!
+    const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
+    const frame = Object.getOwnPropertyDescriptor(window, 'requestAnimationFrame')
+    const cancel = Object.getOwnPropertyDescriptor(window, 'cancelAnimationFrame')
+    let pending: Array<{ id: number; callback: FrameRequestCallback }> = []
+    let nextId = 0
+    let rect = new DOMRect(300, 500, 120, 28)
+    // oxlint-disable-next-line typescript/unbound-method -- the receiver and this-bound call are supplied explicitly.
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 200 })
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 100 })
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      value: (callback: FrameRequestCallback) => {
+        const id = ++nextId
+        pending.push({ id, callback })
+        return id
+      },
+    })
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      value: (id: number) => { pending = pending.filter(item => item.id !== id) },
+    })
+    const triggerRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('aria-haspopup') === 'menu' ? rect : originalRect.call(this)
+    })
+    try {
+      render(<ModelSelect
+        locked={false}
+        available
+        directory={createSnapshotStore(state())}
+        load={vi.fn()}
+        select={vi.fn().mockResolvedValue({ ok: true, value: undefined })}
+        t={t}
+      />)
+      fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+      const menu = screen.getByRole('menu')
+      expect(menu.style.top).toBe('392px')
+      rect = new DOMRect(300, 440, 120, 28)
+      const callbacks = pending
+      pending = []
+      act(() => {
+        for (const item of callbacks) item.callback(16)
+      })
+      expect(menu.style.top).toBe('332px')
+    } finally {
+      triggerRect.mockRestore()
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', offsetWidth)
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight)
+      if (frame === undefined) Reflect.deleteProperty(window, 'requestAnimationFrame')
+      else Object.defineProperty(window, 'requestAnimationFrame', frame)
+      if (cancel === undefined) Reflect.deleteProperty(window, 'cancelAnimationFrame')
+      else Object.defineProperty(window, 'cancelAnimationFrame', cancel)
+    }
+  })
+
   // WebKit keeps buttons unfocused on mousedown: pressing a row blurs the row
   // that held the keyboard (the drill hands it there) and drops focus on the
   // document body, with a null relatedTarget. Read as focus leaving, that tore

@@ -8,6 +8,7 @@
 import { describe, expect, onTestFinished, vi } from 'vitest'
 import { SessionSeq, type SessionEvent } from '@mutantcat/dsh-session/types'
 import { AttachmentId } from '@mutantcat/dsh-attachment'
+import { LlmAttemptId } from '@mutantcat/dsh-llm'
 import type { SessionId } from '@mutantcat/dsh-api-remotes/client'
 import { RemoteStreamCarrierError } from '@mutantcat/dsh-api-gateway/client'
 import { RemoteError, type RemoteResult } from '@mutantcat/dsh-typert-protocol'
@@ -711,6 +712,38 @@ describe('remaining branches', () => {
     expect(notified).toBe(seen)
   })
 
+  it('appends live Assistant chunks to the event feed without publishing a Session snapshot', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    mock.stream(FOLLOW, followScript(history([])))
+    await session.open()
+    const attemptId = LlmAttemptId('live-attempt')
+    const snapshot = session.getSnapshot()
+    const published = vi.fn()
+    onTestFinished(session.subscribe(published))
+
+    mock.streams.push(FOLLOW, {
+      type: 'assistant-stream',
+      frame: { type: 'start', attemptId, revision: 1, startedAfterSeq: -1, turn: 1, step: 1 },
+    })
+    for (const index of [0, 1, 2]) {
+      mock.streams.push(FOLLOW, {
+        type: 'assistant-stream',
+        frame: {
+          type: 'chunk', attemptId, revision: index + 2, index, time: 1,
+          chunk: { type: 'text-delta', index: 0, text: 'live' },
+        },
+      })
+    }
+    await mock.streams.drained(FOLLOW)
+    await vi.waitFor(() => {
+      expect(windowEntries(session).map(entry => entry.event.type)).toEqual(Array(3).fill('assistant/live-chunk'))
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(published).not.toHaveBeenCalled()
+    expect(session.getSnapshot()).toBe(snapshot)
+  })
+
   it('records an opening page that does not end at the opening cursor', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     mock.stream(FOLLOW, followScript(history(plainTurn(SessionSeq(0), 0, 'a', 'b')), { cursor: 11 }))
@@ -729,8 +762,13 @@ describe('remaining branches', () => {
     const before = session.getSnapshot()
     session.handleRunning(false) // already false: dedup branch
     expect(session.getSnapshot()).toBe(before)
-    session.handleRemoved()
+    session.handleRemoved(true)
     expect(session.getSnapshot().removed).toBe(true)
+    const removed = session.getSnapshot()
+    session.handleRemoved(true) // repeated removal: dedup branch
+    expect(session.getSnapshot()).toBe(removed)
+    session.handleRemoved(false)
+    expect(session.getSnapshot().removed).toBe(false)
   })
 
   it('drops live events while cold/error (no window upkeep)', async ({ mock, start }) => {

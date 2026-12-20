@@ -136,6 +136,7 @@ const kit: Omit<QuestionComposerProps, 'matched'> = {
   useStore: selector => selector(questionDraftStore.getSnapshot()),
   actions: questionDraftStore.actions,
   t: seatOver(zh, commonZh),
+  scheduleWithdrawn: vi.fn(() => true),
 }
 
 const PLAN = '# Ship the picker\n\n- read the store\n- render the rows\n'

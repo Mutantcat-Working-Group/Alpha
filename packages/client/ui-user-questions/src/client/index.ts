@@ -18,6 +18,7 @@ import type { ISessions } from '@mutantcat/dsh-api-session-controller/client'
 import type { ComposerChainProps } from '@mutantcat/dsh-client-ui-conversation/client'
 import type {} from '@mutantcat/dsh-client-ui-renderer/client'
 import type { PendingInteractionPublisher } from '@mutantcat/dsh-client-ui-session/client'
+import type { SessionId } from '@mutantcat/dsh-session/types'
 import type { TypertClientEventListener } from '@mutantcat/dsh-typert-protocol'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@mutantcat/dsh-client-locale/client'
@@ -46,6 +47,12 @@ type QuestionListener = TypertClientEventListener<'user-questions/request'>
 type ClientQuestionRequest = Parameters<QuestionListener>[0]
 type ClientQuestionNext = Parameters<QuestionListener>[1]
 type ClientQuestionAnswer = Awaited<ReturnType<QuestionListener>>
+
+interface WithdrawnAnswerMove {
+  readonly text: string
+  readonly pending: PendingQuestion
+  readonly move: () => boolean
+}
 
 /** Required services: Agent scopes, Remote Events, Session UI, Slot registry, and copy. */
 export const inject = ['sessions', 'remote', 'uiSession', 'slots', 'locale']
@@ -88,6 +95,89 @@ async function answerQuestion(
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-user-questions: dictionaries')
   const questionDraftStore = createQuestionDraftStore()
+  const withdrawnMoves = new Map<SessionId, Set<WithdrawnAnswerMove>>()
+  const activeStops = new Set<() => void>()
+  const releaseMoves = (sessionId: SessionId, entry: WithdrawnAnswerMove): void => {
+    const moves = withdrawnMoves.get(sessionId)
+    if (moves === undefined) return
+    moves.delete(entry)
+    if (moves.size === 0) withdrawnMoves.delete(sessionId)
+  }
+  const scheduleWithdrawn = (
+    sessionId: SessionId,
+    pending: PendingQuestion,
+    text: string,
+  ): boolean => {
+    if (pending.answersMoved()) return true
+    if (text === '') {
+      pending.moveAnswers(() => true)
+      return true
+    }
+    const binding = (ctx.sessions as ISessions).binding(sessionId)
+    const input = binding?.ctx.get('conversation')?.input.for(binding.ctx)
+    if (binding === undefined || input === undefined) return false
+    const appendToBinding = (): boolean => input.appendDraft(text)
+    const phase = input.state.getSnapshot().phase
+    if (phase !== 'adjudicating' && phase !== 'submitting') {
+      return pending.moveAnswers(appendToBinding)
+    }
+    const entry: WithdrawnAnswerMove = {
+      text,
+      pending,
+      move: () => pending.moveAnswers(appendToBinding),
+    }
+    let moves = withdrawnMoves.get(sessionId)
+    if (moves === undefined) {
+      moves = new Set()
+      withdrawnMoves.set(sessionId, moves)
+    }
+    moves.add(entry)
+    let unsubscribe = (): void => {}
+    let active = true
+    let queued = false
+    const stop = (releaseEffect: boolean): void => {
+      if (!active) return
+      active = false
+      unsubscribe()
+      activeStops.delete(cancel)
+      releaseMoves(sessionId, entry)
+      if (releaseEffect) void disposeEffect()
+    }
+    const cancel = (): void => {
+      stop(false)
+    }
+    const settle = (): boolean => {
+      if (pending.answersMoved()) {
+        stop(true)
+        return true
+      }
+      const next = input.state.getSnapshot().phase
+      if (next === 'adjudicating' || next === 'submitting') return false
+      if (!entry.move()) return false
+      stop(true)
+      return true
+    }
+    const disposeEffect = binding.ctx.effect(
+      () => () => { cancel() },
+      'ui-user-questions: withdrawn answer move',
+    )
+    activeStops.add(cancel)
+    // A withdrawn card normally unmounts while the composer is still busy, so
+    // its component cannot retry. Retain one observer per Session until the
+    // input leaves adjudicating/submitting, then append exactly once.
+    unsubscribe = input.state.subscribe(() => {
+      if (queued || !active) return
+      const next = input.state.getSnapshot().phase
+      if (next === 'adjudicating' || next === 'submitting') return
+      queued = true
+      queueMicrotask(() => {
+        queued = false
+        if (active) settle()
+      })
+    })
+    settle()
+    return true
+  }
   const registerPendingInteraction = ctx.uiSession.registerPendingInteraction<PendingQuestion>(
     pending => pending.kind === 'plan-review' ? 2 : 1,
   )
@@ -98,6 +188,10 @@ export function apply(ctx: ClientContext): void {
         pendingInteraction instanceof PendingQuestion ? pendingInteraction : null,
       locale: NS,
       store: questionDraftStore,
+      inject: (sessionId: SessionId) => ({
+        scheduleWithdrawn: (text: string, pending: PendingQuestion): boolean =>
+          scheduleWithdrawn(sessionId, pending, text),
+      }),
       children: { 'conversation.plan-review.actions': { kind: 'list', scope: 'session' } },
     },
     QuestionComposer,
@@ -105,4 +199,12 @@ export function apply(ctx: ClientContext): void {
   ctx.remote.$on('user-questions/request', function (request, next) {
     return answerQuestion(ctx, this, request, next, registerPendingInteraction)
   })
+  ctx.effect(
+    () => () => {
+      for (const stop of [...activeStops]) stop()
+      activeStops.clear()
+      withdrawnMoves.clear()
+    },
+    'ui-user-questions: withdrawn answer retry',
+  )
 }

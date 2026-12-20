@@ -28,6 +28,7 @@ import type {
 import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
+import { ReasoningEffortId } from './brand.ts'
 import type { ProviderRequestId } from './brand.ts'
 import { callConfigEquals } from './call-config.ts'
 import type { LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
@@ -51,6 +52,8 @@ export * from './retry-policy.ts'
 export { BlockAssembler } from './assembler.ts'
 export { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
 export type { LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
+export { sanitizeModelSelection } from './model-selection.ts'
+export type { SelectableModelConfig } from './model-selection.ts'
 
 declare module '@mutantcat/cordis' {
   interface Context {
@@ -877,6 +880,7 @@ export class LlmRuntime extends TypertRemoteService {
   private resolveCallWithInfo(
     config: LlmCallConfig,
     info: LlmResolvedModelInfo,
+    purpose?: GenerateOptions['purpose'],
   ): { config: LlmCallConfig; context?: LlmModelContext; modelInfo: LlmResolvedModelInfo } {
     const defaulted = config.maxTokens === undefined && info.defaultMaxTokens !== undefined
       ? { ...config, maxTokens: info.defaultMaxTokens }
@@ -892,7 +896,8 @@ export class LlmRuntime extends TypertRemoteService {
         )
       }
     } else {
-      const effective = requested ?? reasoning.defaultEffort
+      const effective = requested
+        ?? (purpose === 'compaction' ? cheapestReasoningEffort(reasoning) : reasoning.defaultEffort)
       if (effective !== undefined) {
         if (!reasoning.efforts.some(effort => effort.id === effective)) {
           throw new LlmError(
@@ -1028,7 +1033,7 @@ export class LlmRuntime extends TypertRemoteService {
       if (prepared === undefined) {
         const adapterCall = await adapter.prepareCall(options.provider, options.model, options.signal)
         modelInfo = this.normalizeModelInfo(registration, options.model, adapterCall.model)
-        resolvedConfig = this.resolveCallWithInfo(options, modelInfo).config
+        resolvedConfig = this.resolveCallWithInfo(options, modelInfo, options.purpose).config
         dispatch = options => adapterCall.stream(options)
       } else {
         modelInfo = prepared.modelInfo
@@ -1058,7 +1063,7 @@ export class LlmRuntime extends TypertRemoteService {
       }
       const projectedOptions = projectedMessages === resolvedOptions.messages
         ? resolvedOptions
-        : Object.isFrozen(resolvedOptions)
+        : Object.isFrozen(options)
           ? deepFreeze({ ...resolvedOptions, messages: projectedMessages as RequestMessage[] })
           : { ...resolvedOptions, messages: projectedMessages as RequestMessage[] }
       const stream = dispatch(this.forAdapter(projectedOptions, adapter))
@@ -1151,3 +1156,29 @@ interface PreparedDispatch {
 }
 
 export default LlmRuntime
+
+/** Preference order for low-cost auxiliary calls whose visible output must not be starved by reasoning. */
+const COMPACTION_REASONING_ORDER = [
+  'off',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+
+/**
+ * Pick the least expensive reasoning effort advertised by a compaction target.
+ * Known low-cost levels win even when metadata lists them out of order; an
+ * unfamiliar adapter vocabulary falls back to its first advertised entry.
+ */
+function cheapestReasoningEffort(
+  reasoning: NonNullable<LlmResolvedModelInfo['reasoning']>,
+): ReasoningEffortId | undefined {
+  const advertised = new Set(reasoning.efforts.map(effort => String(effort.id)))
+  for (const level of COMPACTION_REASONING_ORDER) {
+    if (advertised.has(level)) return ReasoningEffortId(level)
+  }
+  return reasoning.efforts[0]?.id
+}

@@ -26,6 +26,12 @@ export interface SessionObservation extends Disposable {
   /** Exact fork-inherited event count paired with {@link header}. */
   readonly inheritedEventCount: SessionLogOffsetType
   /**
+   * Cold observations only: how many of {@link events} are stored, before the
+   * interrupted-turn repairs the read appended in memory. A live observation
+   * omits it.
+   */
+  readonly persistedEventCount?: SessionLogOffsetType
+  /**
    * Immutable contiguous events at {@link cursor}. A live observation
    * materializes this array on first read, so a consumer that reads only the
    * header, cursor, or projections never copies the log.
@@ -68,6 +74,8 @@ interface PreparedEntry {
   readonly session: Session
   /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
   readonly events: readonly SessionEvent[]
+  /** Stored event count before in-memory interrupted-turn closers were appended. */
+  readonly persistedEventCount: SessionLogOffsetType
   /** Aliasing state transferred from the stored log reader. */
   readonly eventState: SessionSeedEventState
   /** Stored artifact bytes reported by `stat`, when the backend exposes them. */
@@ -157,6 +165,7 @@ export class SessionObservationReader {
           session,
           eventState: loaded.eventState,
           events: Object.freeze(seed),
+          persistedEventCount: loaded.persistedEventCount,
           ...snapshot.sizeBytes === undefined ? {} : { sizeBytes: snapshot.sizeBytes },
           refs: 0,
         }
@@ -275,6 +284,7 @@ export class SessionObservationReader {
         eventState: entry.eventState,
         header: entry.session.header,
         inheritedEventCount: entry.session.inheritedEventCount,
+        persistedEventCount: entry.persistedEventCount,
         events: entry.events,
         cursor: entry.events.at(-1)?.seq ?? -1,
         revision: entry.revision,

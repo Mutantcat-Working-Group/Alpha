@@ -8,7 +8,7 @@
  * right-panel show/hide from ui-sidebar-right) — writes stay inside the
  * store's declared action set, shared with the root registration.
  */
-import type { BoundActions } from '@mutantcat/dsh-client-ui-slots'
+import type { BoundActions, HostObservable } from '@mutantcat/dsh-client-ui-slots'
 import type { Branded } from '@mutantcat/dsh-brand'
 import type { createLayoutStore } from './stores.ts'
 
@@ -26,6 +26,8 @@ export type PanelActions = BoundActions<ReturnType<typeof createLayoutStore>>
 
 /** Panel navigation and geometry actions exposed through ctx.layout. */
 export interface ILayout {
+  /** Root-scoped panel selection shared with the standard `usePanelInfo` hook. */
+  readonly panelInfo: HostObservable<PanelInfo>
   /**
    * Select a global central panel without changing the current Session.
    * @param panelId - registered main key, or null to show the Conversation.
@@ -45,10 +47,20 @@ export interface ILayout {
    *   including beneath a fullscreen overlay.
    * @param fullscreen - whether the panel covers the frame and hides its outer
    *   resize handle; independent of the underlying grid track.
+   * @param instant - true drops the frame's track transition, including one in
+   *   progress, for a report that replaces the layout without the panel
+   *   opening; omitted or false leaves the choice to the frame, which still
+   *   installs a fullscreen exit at once.
    */
-  openRightbar(track: boolean, fullscreen: boolean): void
-  /** Report the right panel as hidden: no track, no handle. */
-  closeRightbar(): void
+  openRightbar(track: boolean, fullscreen: boolean, instant?: boolean): void
+  /**
+   * Report the right panel as hidden: no track, no handle.
+   * @param instant - true drops the frame's track transition, including one in
+   *   progress, for a report that replaces the layout without the panel
+   *   closing; omitted or false leaves the choice to the frame, which still
+   *   installs a fullscreen exit at once.
+   */
+  closeRightbar(instant?: boolean): void
 }
 
 /** Cross-plugin panel-action face (ctx.layout). */
@@ -58,10 +70,12 @@ export class LayoutController implements ILayout {
   /**
    * @param panels - actions of the instance shared with the root entry.
    * @param hasMainPanel - checks the live main-slot registry for a panel id.
+   * @param panelInfo - root-scoped panel selection observable shared with the root entry.
    */
   constructor(
     private readonly panels: PanelActions,
     private readonly hasMainPanel: (id: MainPanelId) => boolean,
+    readonly panelInfo: HostObservable<PanelInfo>,
   ) {}
 
   /** Select a global panel or return to the Conversation. */
@@ -91,12 +105,14 @@ export class LayoutController implements ILayout {
   }
 
   /** Report the right panel's track and fullscreen presentation. */
-  openRightbar(track: boolean, fullscreen: boolean): void {
-    this.panels.openRightbar(track, fullscreen)
+  openRightbar(track: boolean, fullscreen: boolean, instant?: boolean): void {
+    if (instant === undefined) this.panels.openRightbar(track, fullscreen)
+    else this.panels.openRightbar(track, fullscreen, instant)
   }
 
   /** Report the right panel as hidden: no track, no handle. */
-  closeRightbar(): void {
-    this.panels.closeRightbar()
+  closeRightbar(instant?: boolean): void {
+    if (instant === undefined) this.panels.closeRightbar()
+    else this.panels.closeRightbar(instant)
   }
 }

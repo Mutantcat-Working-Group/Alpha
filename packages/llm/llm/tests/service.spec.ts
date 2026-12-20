@@ -61,7 +61,7 @@ class ThrowingAdapter extends LlmAdapter {
   }
 }
 
-class CatalogAdapter extends ScriptedAdapter {
+class CatalogAdapter extends RecordingAdapter {
   constructor(
     private readonly provider: LlmProviderInfo,
     private readonly models: readonly LlmModelInfo[],
@@ -867,6 +867,101 @@ describe('LlmRuntime', () => {
     for await (const _chunk of ctx.llm.stream(frozenRequest)) { /* drain */ }
     expect(adapter.lastOptions?.reasoningEffort).toBe(ReasoningEffortId('standard'))
     expect(Object.isFrozen(adapter.lastOptions)).toBe(true)
+  })
+
+  it('uses the cheapest advertised reasoning effort for compaction', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new CatalogAdapter(
+      { id: 'route', name: 'Route' },
+      [],
+      {},
+      {
+        off: {
+          efforts: [
+            { id: ReasoningEffortId('high'), name: 'High' },
+            { id: ReasoningEffortId('off'), name: 'Off' },
+          ],
+          defaultEffort: ReasoningEffortId('high'),
+        },
+        low: {
+          efforts: [
+            { id: ReasoningEffortId('max'), name: 'Max' },
+            { id: ReasoningEffortId('low'), name: 'Low' },
+            { id: ReasoningEffortId('minimal'), name: 'Minimal' },
+          ],
+          defaultEffort: ReasoningEffortId('max'),
+        },
+        unknown: {
+          efforts: [
+            { id: ReasoningEffortId('deep'), name: 'Deep' },
+            { id: ReasoningEffortId('quick'), name: 'Quick' },
+          ],
+          defaultEffort: ReasoningEffortId('deep'),
+        },
+      },
+    )
+    ctx.llm.registerAdapter(['route'], adapter)
+
+    const offChunks = await collect(ctx.llm.stream({
+      provider: 'route',
+      model: 'off',
+      messages: [],
+      purpose: 'compaction',
+    }))
+    expect(offChunks.at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+    expect(adapter.lastOptions?.reasoningEffort).toBe(ReasoningEffortId('off'))
+
+    for await (const _chunk of ctx.llm.stream({
+      provider: 'route',
+      model: 'low',
+      messages: [],
+      purpose: 'compaction',
+    })) { /* drain */ }
+    expect(adapter.lastOptions?.reasoningEffort).toBe(ReasoningEffortId('minimal'))
+
+    for await (const _chunk of ctx.llm.stream({
+      provider: 'route',
+      model: 'unknown',
+      messages: [],
+      purpose: 'compaction',
+    })) { /* drain */ }
+    expect(adapter.lastOptions?.reasoningEffort).toBe(ReasoningEffortId('deep'))
+  })
+
+  it('omits reasoning for compaction when the target advertises none and preserves explicit efforts', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const adapter = new CatalogAdapter(
+      { id: 'route', name: 'Route' },
+      [],
+      {},
+      {
+        plain: undefined as never,
+        reasoning: {
+          efforts: [{ id: ReasoningEffortId('high'), name: 'High' }],
+          defaultEffort: ReasoningEffortId('high'),
+        },
+      },
+    )
+    ctx.llm.registerAdapter(['route'], adapter)
+
+    for await (const _chunk of ctx.llm.stream({
+      provider: 'route',
+      model: 'plain',
+      messages: [],
+      purpose: 'compaction',
+    })) { /* drain */ }
+    expect(adapter.lastOptions?.reasoningEffort).toBeUndefined()
+
+    for await (const _chunk of ctx.llm.stream({
+      provider: 'route',
+      model: 'reasoning',
+      reasoningEffort: ReasoningEffortId('high'),
+      messages: [],
+      purpose: 'compaction',
+    })) { /* drain */ }
+    expect(adapter.lastOptions?.reasoningEffort).toBe(ReasoningEffortId('high'))
   })
 
   it('pins one adapter registration across asynchronous exact-model resolution and dispatch', async () => {

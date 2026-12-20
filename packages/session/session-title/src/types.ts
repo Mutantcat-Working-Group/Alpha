@@ -80,6 +80,8 @@ declare module '@mutantcat/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
     /** Latest logged title text, or null. */
     title: string | null
+    /** Host-only latest immutable title snapshot, or null before the first title. */
+    titleSnapshot: SessionTitleSnapshot | null
     /** Eligible human title input. */
     titleInput: TitleInputState
   }

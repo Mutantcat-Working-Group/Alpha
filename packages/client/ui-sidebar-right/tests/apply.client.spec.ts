@@ -10,7 +10,10 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import type { SlotRegistry } from '@mutantcat/dsh-client-ui-renderer/client'
+import { LayoutController, type ILayout, type MainPanelId } from '@mutantcat/dsh-client-ui-layout/client'
+import { createLayoutStore } from '@mutantcat/dsh-client-ui-layout/src/client/stores.ts'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import { apply, inject } from '../src/client/index.ts'
 import type { GuideInjected, SidebarRightInjected } from '../src/client/index.ts'
@@ -19,7 +22,7 @@ import { SidebarRightController } from '../src/client/service.ts'
 import { SidebarRightTabRegistry } from '../src/client/tab-registry.ts'
 import type { createSidebarRightStore } from '../src/client/stores.ts'
 import { RightbarSeat } from '../src/client/shell/SidebarRight.tsx'
-import { RightbarRoot } from '../src/client/shell/RightbarRoot.tsx'
+import { RightbarRoot, type RightbarRootInjected } from '../src/client/shell/RightbarRoot.tsx'
 import { ExpandButton } from '../src/client/shell/ExpandButton.tsx'
 import { GuideBody } from '../src/client/tabs/guide/GuideBody.tsx'
 import { GuideTitle } from '../src/client/tabs/guide/GuideTitle.tsx'
@@ -38,7 +41,7 @@ interface Recorded {
   component: unknown
 }
 
-async function boot() {
+async function boot(frame?: ILayout) {
   const ctx = new Context()
   const registered: Recorded[] = []
   const slots = {
@@ -48,6 +51,8 @@ async function boot() {
       registered.push(entry)
       return () => { registered.splice(registered.indexOf(entry), 1) }
     }),
+    entries: vi.fn((name: string) => registered.filter(entry => entry.name === name)),
+    entriesOfSlot: vi.fn((name: string) => registered.filter(entry => entry.name === name)),
   }
   const dictionaries = new Map<string, unknown>()
   const locale = {
@@ -58,12 +63,28 @@ async function boot() {
       return () => { dictionaries.delete(ns) }
     }),
   }
-  const layout = { openRightbar: vi.fn(), closeRightbar: vi.fn() }
+  const panelInfo = createSnapshotStore<{ activePanelId: MainPanelId | null }>({ activePanelId: null })
+  const openRightbar = vi.fn(frame === undefined
+    ? () => {}
+    : (track: boolean, fullscreen: boolean, instant?: boolean) => { frame.openRightbar(track, fullscreen, instant) })
+  const closeRightbar = vi.fn(frame === undefined
+    ? () => {}
+    : (instant?: boolean) => { frame.closeRightbar(instant) })
+  const layout: ILayout = frame ?? {
+    panelInfo,
+    selectPanel: vi.fn(),
+    beginNavigation: vi.fn(() => new AbortController().signal),
+    toggleSidebar: vi.fn(),
+    openRightbar,
+    closeRightbar,
+  }
+  const current = createSnapshotStore<{ key?: SessionId }>({})
   const resources = { pin: vi.fn<(address: string, signal: AbortSignal) => void>() }
   ctx.provide('slots', slots as never)
   ctx.provide('locale', locale as never)
   ctx.provide('layout', layout as never)
   ctx.provide('resources', resources as never)
+  ctx.provide('uiSession', { adapter: { current } } as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const seat = (name: string): Recorded => {
@@ -75,7 +96,10 @@ async function boot() {
     if (entry.inject === undefined) throw new Error(`expected ${entry.name} to inject`)
     return entry.inject(SESSION)
   }
-  return { ctx, registered, dictionaries, layout, resources, fiber, seat, injectedOf }
+  return {
+    ctx, registered, slots, dictionaries, layout, panelInfo, current, resources, fiber, seat, injectedOf,
+    openRightbar, closeRightbar,
+  }
 }
 
 describe('ui-sidebar-right apply', () => {
@@ -113,18 +137,120 @@ describe('ui-sidebar-right apply', () => {
     expect(seat('conversation.session.header.corner').store).toBe(seat('rightbar.session').store)
   })
 
+  it('reports the recorded panel of the Session that comes on screen, instantly and with no seat mounted', async () => {
+    const { panelInfo, openRightbar, closeRightbar, current, fiber, seat, injectedOf, slots, registered } = await boot()
+    const handle = seat('rightbar.session').store as ReturnType<typeof createSidebarRightStore>
+    const instance = handle.create(SESSION)
+    instance.actions.setExpanded(SESSION, true)
+    expect(openRightbar).not.toHaveBeenCalled()
+    expect(closeRightbar).not.toHaveBeenCalled()
+    current.set({ key: SESSION })
+    expect(openRightbar).toHaveBeenCalledExactlyOnceWith(true, false, true)
+    // A notification that leaves the same Session on screen reports nothing.
+    panelInfo.set({ activePanelId: null })
+    expect(openRightbar).toHaveBeenCalledOnce()
+    // A global panel leaves no Session on screen.
+    panelInfo.set({ activePanelId: 'plugins' as MainPanelId })
+    expect(closeRightbar).toHaveBeenCalledExactlyOnceWith(true)
+    instance.actions.setMode(SESSION, 'fullscreen')
+    panelInfo.set({ activePanelId: null })
+    expect(openRightbar).toHaveBeenLastCalledWith(true, true, true)
+    // A Session with no recorded layout shows no panel.
+    current.set({ key: 's-blank' as SessionId })
+    expect(closeRightbar).toHaveBeenCalledTimes(2)
+    // Returning to the expanded Session reports it before any seat mounts.
+    current.set({ key: SESSION })
+    expect(openRightbar).toHaveBeenLastCalledWith(true, true, true)
+    // Below the automatic fullscreen width, which the column reports with or without a seat, an expanded panel takes no track.
+    openRightbar.mockClear()
+    ;(injectedOf(seat('rightbar')) as RightbarRootInjected).reportAutoFullscreen(true)
+    expect(openRightbar).toHaveBeenCalledExactlyOnceWith(false, true, false)
+    // The width rule remains in force for the next arriving Session.
+    openRightbar.mockClear()
+    current.set({ key: 's-blank' as SessionId })
+    current.set({ key: SESSION })
+    expect(openRightbar).toHaveBeenCalledExactlyOnceWith(false, true, true)
+    // An unchanged width rule is idempotent.
+    openRightbar.mockClear()
+    ;(injectedOf(seat('rightbar')) as RightbarRootInjected).reportAutoFullscreen(true)
+    expect(openRightbar).not.toHaveBeenCalled()
+    ;(injectedOf(seat('rightbar')) as RightbarRootInjected).reportAutoFullscreen(false)
+    expect(openRightbar).toHaveBeenCalledExactlyOnceWith(true, true, false)
+    // A crashed seat retires its registration for every Session: nothing would draw the recorded panel.
+    panelInfo.set({ activePanelId: 'plugins' as MainPanelId })
+    slots.entriesOfSlot.mockImplementation((name: string) => name === 'rightbar.session' ? [] : registered.filter(entry => entry.name === name))
+    openRightbar.mockClear()
+    closeRightbar.mockClear()
+    panelInfo.set({ activePanelId: null })
+    expect(openRightbar).not.toHaveBeenCalled()
+    expect(closeRightbar.mock.calls).toEqual([[true]])
+    // Unloading leaves no Session on screen.
+    await fiber.dispose()
+    expect(closeRightbar.mock.calls).toEqual([[true], [true]])
+  })
+
+  it('installs the on-screen Session panel in the frame store, also from that store notification', async () => {
+    vi.stubGlobal('window', { innerWidth: 1440 })
+    try {
+      const store = createLayoutStore().create()
+      const frame = new LayoutController(store.actions, () => true, {
+        getSnapshot: () => store.getSnapshot().panelInfo,
+        subscribe: listener => store.subscribe(listener),
+      })
+      const { current, seat, injectedOf } = await boot(frame)
+      const handle = seat('rightbar.session').store as ReturnType<typeof createSidebarRightStore>
+      handle.create(SESSION).actions.setExpanded(SESSION, true)
+      current.set({ key: SESSION })
+      expect(store.getSnapshot().layoutInfo).toMatchObject({ rightbarShown: true, rightbarTrack: true, rightbarInstant: true })
+      // Selecting a global panel notifies the plugin from the frame store, and the plugin writes to it in that notification.
+      frame.selectPanel('plugins' as MainPanelId)
+      expect(store.getSnapshot()).toMatchObject({
+        panelInfo: { activePanelId: 'plugins' }, layoutInfo: { rightbarShown: false, rightbarTrack: false, rightbarInstant: true },
+      })
+      frame.selectPanel(null)
+      expect(store.getSnapshot().layoutInfo).toMatchObject({ rightbarShown: true, rightbarTrack: true, rightbarInstant: true })
+      // The arriving seat repeats the report, which changes nothing; a collapse it reports afterwards eases.
+      const installed = store.getSnapshot()
+      const injected = injectedOf(seat('rightbar.session')) as SidebarRightInjected
+      injected.syncPresentation(SESSION, { shown: true, track: true, fullscreen: false })
+      expect(store.getSnapshot()).toBe(installed)
+      injected.syncPresentation(SESSION, { shown: false, track: false, fullscreen: false })
+      expect(store.getSnapshot().layoutInfo).toMatchObject({ rightbarShown: false, rightbarInstant: false })
+      // A switch that lands during that easing drops it, although the arriving Session shows no panel either.
+      current.set({ key: 's-blank' as SessionId })
+      expect(store.getSnapshot().layoutInfo).toMatchObject({ rightbarShown: false, rightbarInstant: true })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('hands the panel seat the frame report, the service binding, the opens, the observable registry, and the Tab domain', async () => {
-    const { ctx, layout, resources, seat, injectedOf } = await boot()
+    const { ctx, openRightbar, closeRightbar, current, resources, seat, injectedOf } = await boot()
     const injected = injectedOf(seat('rightbar.session')) as SidebarRightInjected
-    // The frame learns the composition of expanded and presentation, nothing else.
-    injected.syncPresentation({ shown: true, track: true, fullscreen: false })
-    expect(layout.openRightbar).toHaveBeenLastCalledWith(true, false)
-    injected.syncPresentation({ shown: true, track: true, fullscreen: true })
-    expect(layout.openRightbar).toHaveBeenLastCalledWith(true, true)
-    injected.syncPresentation({ shown: true, track: false, fullscreen: true })
-    expect(layout.openRightbar).toHaveBeenLastCalledWith(false, true)
-    injected.syncPresentation({ shown: false, track: false, fullscreen: false })
-    expect(layout.closeRightbar).toHaveBeenCalledOnce()
+    // The frame learns the composition of expanded and presentation, nothing else,
+    // and only from the seat of the Session on screen.
+    injected.syncPresentation(SESSION, { shown: true, track: true, fullscreen: false })
+    expect(openRightbar).not.toHaveBeenCalled()
+    current.set({ key: SESSION })
+    closeRightbar.mockClear()
+    injected.syncPresentation(SESSION, { shown: true, track: true, fullscreen: false })
+    expect(openRightbar).toHaveBeenLastCalledWith(true, false)
+    injected.syncPresentation(SESSION, { shown: true, track: true, fullscreen: true })
+    expect(openRightbar).toHaveBeenLastCalledWith(true, true)
+    injected.syncPresentation(SESSION, { shown: true, track: false, fullscreen: true })
+    expect(openRightbar).toHaveBeenLastCalledWith(false, true)
+    injected.syncPresentation('s-other' as SessionId, { shown: true, track: true, fullscreen: false })
+    expect(openRightbar).toHaveBeenCalledTimes(3)
+    injected.syncPresentation(SESSION, { shown: false, track: false, fullscreen: false })
+    expect(closeRightbar.mock.calls).toEqual([[]])
+    // The seat of a Session that left the screen reports after the registration; its report is dropped.
+    current.set({})
+    expect(closeRightbar.mock.calls).toEqual([[], [true]])
+    injected.syncPresentation(SESSION, { shown: false, track: false, fullscreen: false })
+    expect(closeRightbar).toHaveBeenCalledTimes(2)
+    expect(openRightbar).toHaveBeenCalledTimes(3)
+    // Every Session binding shares one callback, so a rebound seat neither leaves nor arrives.
+    expect((injectedOf(seat('rightbar.session')) as SidebarRightInjected).syncPresentation).toBe(injected.syncPresentation)
     // The registry, observable: what the seat dispatches a kind to.
     expect(injected.hooks.tabTypes.getSnapshot().find(type => type.kind === 'guide')?.id).toBe(GUIDE_ID)
     const seen = vi.fn()

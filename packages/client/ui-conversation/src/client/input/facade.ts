@@ -24,7 +24,7 @@ import type {
 } from '../contract/draft-editor.ts'
 import type { InputSubmitMode } from '../contract/composer-submission.ts'
 import { SubmitMachine } from './machine.ts'
-import { DraftEditorRuntime } from './editor/runtime.ts'
+import { DraftEditorRuntime, sanitizeDraftText } from './editor/runtime.ts'
 import type { EditorProjection } from './editor/projection.ts'
 
 /** Popup face the shell needs (dismissal only; typed structurally to avoid a value import). */
@@ -217,6 +217,20 @@ export class SessionInputShell implements SessionInput {
    */
   setDraft(text: string): void {
     this.draftEditor.setDraft(text)
+  }
+
+  /**
+   * Append plain text after the current draft as new paragraphs, preserving
+   * references. Busy admission phases and a released Session refuse the text.
+   * @param text - plain text to append.
+   * @returns false when the composer refuses the text.
+   */
+  appendDraft(text: string): boolean {
+    if (this.disposed) return false
+    const phase = this.core.state.phase
+    if (phase === 'adjudicating' || phase === 'submitting') return false
+    if (sanitizeDraftText(text) !== '') this.draftEditor.appendDraft(text)
+    return true
   }
 
   /** Append ordered attachment ids unless an admission transaction is locked. */

@@ -76,6 +76,16 @@ function harness(options: HarnessOptions = {}): SessionHarness {
   }
   const fake = {
     logger: { warn: vi.fn() },
+    llm: {
+      resolveModelInfo: async (provider: string, model: string) => ({
+        provider,
+        id: model,
+        name: model,
+        reasoning: {
+          efforts: [{ id: ReasoningEffortId('high'), name: 'High' }],
+        },
+      }),
+    },
     permissionPresets: {
       resolve(name: string) {
         calls.push(`permission-resolve:${name}`)

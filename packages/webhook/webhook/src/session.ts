@@ -7,7 +7,10 @@ import { brandString } from '@mutantcat/dsh-brand'
 import type { ModelSelection } from '@mutantcat/dsh-agent'
 import type {} from '@mutantcat/dsh-agent-default-model'
 import type {} from '@mutantcat/dsh-agent-presets'
-import { boundContextSummary, createUserMessage, errorChain, type LlmCallConfig } from '@mutantcat/dsh-llm'
+import {
+  boundContextSummary, createUserMessage, errorChain, sanitizeModelSelection, type LlmCallConfig,
+  type LlmRuntime,
+} from '@mutantcat/dsh-llm'
 import type {} from '@mutantcat/dsh-permission-presets'
 import type { SessionId } from '@mutantcat/dsh-session'
 import type {} from '@mutantcat/dsh-session-title'
@@ -40,7 +43,11 @@ function requiredString(record: Record<string, unknown>, field: string): string 
 }
 
 /** Snapshot and validate a same-process rule result before crossing awaits. */
-function resolveRequest(ctx: Context, input: WebhookSessionRequest): ResolvedWebhookSessionRequest {
+async function resolveRequest(
+  ctx: Context,
+  llm: Pick<LlmRuntime, 'resolveModelInfo'>,
+  input: WebhookSessionRequest,
+): Promise<ResolvedWebhookSessionRequest> {
   const candidate: unknown = input
   if (candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) {
     throw new TypeError('webhook rule result must be null or a Session request object')
@@ -67,8 +74,15 @@ function resolveRequest(ctx: Context, input: WebhookSessionRequest): ResolvedWeb
         'webhook Session request names no model and no default model is configured; add one to settings or name a provider and model on the rule result',
       )
     }
-    agentOptions = { provider: selected.provider, model: selected.model }
-    modelSelection = { ...selected }
+    const sanitized = await sanitizeModelSelection(llm, selected)
+    agentOptions = { provider: sanitized.provider, model: sanitized.model }
+    modelSelection = {
+      provider: sanitized.provider,
+      model: sanitized.model,
+      ...(sanitized.reasoningEffort === undefined
+        ? {}
+        : { reasoningEffort: sanitized.reasoningEffort }),
+    }
   } else {
     const modelRecord = model as Record<string, unknown>
     const provider = requiredString(modelRecord, 'provider')
@@ -126,7 +140,7 @@ export async function createWebhookSession(
   request: WebhookSessionRequest,
   signal: AbortSignal,
 ): Promise<void> {
-  const resolved = resolveRequest(ctx, request)
+  const resolved = await resolveRequest(ctx, ctx.llm, request)
   ctx.permissionPresets.resolve(resolved.permissionPreset)
   const preset = await ctx.agentPresets.resolve(resolved.agentPreset)
   await ctx.agentPresets.standingKeyFor(preset.id)

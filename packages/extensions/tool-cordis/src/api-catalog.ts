@@ -2298,9 +2298,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'get(session: Session): SessionTitleSnapshot | undefined',
-        description: 'Read the latest folded title from one live or replayed session.',
+        description: 'Read the latest folded title from one live or replayed session through the host-only snapshot projection.',
         parameters: [{ name: 'session', description: 'session whose log is the title source of truth.' }],
-        returns: 'latest title snapshot, or `undefined` before eligible input.',
+        returns: 'latest immutable title snapshot, or `undefined` before the first accepted title.',
       },
       {
         signature: 'rename(session: Session, title: string): SessionTitleSnapshot',
@@ -6296,7 +6296,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionObservation',
-    declaration: 'export interface SessionObservation extends Disposable {\n    readonly source: \'live\' | \'prepared\';\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffsetType;\n    readonly events: readonly SessionEvent[];\n    readonly eventState: SessionSeedEventState;\n    readonly cursor: SessionSeqCursor;\n    readonly revision?: SessionPersistenceRevision;\n    readonly projections?: ProjectionSnapshot;\n    retain(): SessionObservation;\n}',
+    declaration: 'export interface SessionObservation extends Disposable {\n    readonly source: \'live\' | \'prepared\';\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffsetType;\n    readonly persistedEventCount?: SessionLogOffsetType;\n    readonly events: readonly SessionEvent[];\n    readonly eventState: SessionSeedEventState;\n    readonly cursor: SessionSeqCursor;\n    readonly revision?: SessionPersistenceRevision;\n    readonly projections?: ProjectionSnapshot;\n    retain(): SessionObservation;\n}',
   },
   {
     name: 'SessionObservationOptions',

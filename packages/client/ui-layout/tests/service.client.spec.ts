@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import { LayoutController } from '../src/client/service.ts'
 import type { MainPanelId, PanelActions } from '../src/client/service.ts'
 
@@ -15,27 +16,39 @@ function fakePanels(): PanelActions {
   }
 }
 
+const panelInfo = () => createSnapshotStore<{ activePanelId: null }>({ activePanelId: null })
+
 describe('LayoutController', () => {
   it('forwards right column transitions to the constructor-supplied actions', () => {
     const panels = fakePanels()
-    const service = new LayoutController(panels, () => true)
+    const service = new LayoutController(panels, () => true, panelInfo())
 
     service.openRightbar(true, false)
     service.openRightbar(true, true)
     service.openRightbar(false, true)
+    service.openRightbar(true, false, true)
     service.closeRightbar()
+    service.closeRightbar(true)
 
     expect(panels.openRightbar).toHaveBeenNthCalledWith(1, true, false)
     expect(panels.openRightbar).toHaveBeenNthCalledWith(2, true, true)
     expect(panels.openRightbar).toHaveBeenNthCalledWith(3, false, true)
-    expect(panels.closeRightbar).toHaveBeenCalledTimes(1)
+    expect(panels.openRightbar).toHaveBeenNthCalledWith(4, true, false, true)
+    expect(panels.closeRightbar).toHaveBeenNthCalledWith(1)
+    expect(panels.closeRightbar).toHaveBeenNthCalledWith(2, true)
     // The drag width stays the frame's own business, never the caller's.
     expect(panels.setRightbar).not.toHaveBeenCalled()
   })
 
+  it('exposes the constructor-supplied panel selection observable', () => {
+    const source = panelInfo()
+    const service = new LayoutController(fakePanels(), () => true, source)
+    expect(service.panelInfo).toBe(source)
+  })
+
   it('can toggle the sidebar immediately after construction', () => {
     const panels = fakePanels()
-    const service = new LayoutController(panels, () => true)
+    const service = new LayoutController(panels, () => true, panelInfo())
 
     service.toggleSidebar()
 
@@ -45,7 +58,7 @@ describe('LayoutController', () => {
 
   it('forwards panel selection and returning to the Conversation without changing geometry', () => {
     const panels = fakePanels()
-    const service = new LayoutController(panels, () => true)
+    const service = new LayoutController(panels, () => true, panelInfo())
     const panelId = 'panel-a' as MainPanelId
     service.selectPanel(panelId)
     service.selectPanel(panelId)
@@ -61,8 +74,8 @@ describe('LayoutController', () => {
   it('keeps separately constructed controllers bound to their own instances', () => {
     const first = fakePanels()
     const second = fakePanels()
-    const firstService = new LayoutController(first, () => true)
-    const secondService = new LayoutController(second, () => true)
+    const firstService = new LayoutController(first, () => true, panelInfo())
+    const secondService = new LayoutController(second, () => true, panelInfo())
     firstService.toggleSidebar()
     expect(first.toggleSidebar).toHaveBeenCalledTimes(1)
     expect(second.toggleSidebar).not.toHaveBeenCalled()
@@ -74,7 +87,7 @@ describe('LayoutController', () => {
   it('rejects an absent main entry without changing selection or cancelling pending navigation', () => {
     const panels = fakePanels()
     const present = new Set(['panel-a'])
-    const service = new LayoutController(panels, id => present.has(id))
+    const service = new LayoutController(panels, id => present.has(id), panelInfo())
     service.selectPanel('panel-a' as MainPanelId)
     const navigation = service.beginNavigation()
     present.delete('panel-a')
@@ -86,7 +99,7 @@ describe('LayoutController', () => {
   })
 
   it('supersedes asynchronous navigation on another request, any valid selection, and disposal', () => {
-    const service = new LayoutController(fakePanels(), () => true)
+    const service = new LayoutController(fakePanels(), () => true, panelInfo())
     const first = service.beginNavigation()
     const second = service.beginNavigation()
     expect(first.aborted).toBe(true)

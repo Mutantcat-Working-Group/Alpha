@@ -7,7 +7,7 @@
 import type { Context } from '@mutantcat/cordis'
 import { defineTool } from '@mutantcat/dsh-tools'
 import {
-  LlmError, ReasoningEffortId, type ContentBlock, type LlmCallConfig,
+  LlmError, ReasoningEffortId, sanitizeModelSelection, type ContentBlock, type LlmCallConfig,
 } from '@mutantcat/dsh-llm'
 import type { SubagentResult, SubagentRun } from '@mutantcat/dsh-subagent'
 import type { Agent } from '@mutantcat/dsh-agent'
@@ -38,17 +38,29 @@ async function advisorOptions(
   signal: AbortSignal,
 ) {
   const llm = ctx.get('llm')
-  const requested: LlmCallConfig = {
+  let requested: LlmCallConfig = {
     provider,
     model,
     ...(effort === undefined ? {} : { reasoningEffort: ReasoningEffortId(effort) }),
   }
   let prepared: Awaited<ReturnType<NonNullable<typeof llm>['prepareCall']>> | undefined
   if (llm !== undefined) {
+    const sanitized = await sanitizeModelSelection(llm, {
+      provider,
+      model,
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+    }, signal)
+    requested = {
+      ...sanitized,
+    }
     try {
       prepared = await llm.prepareCall(requested, signal)
     } catch (error) {
-      if (!(error instanceof LlmError) || error.code !== 'UNSUPPORTED_REASONING_EFFORT') throw error
+      if (
+        !(error instanceof LlmError)
+        || error.code !== 'UNSUPPORTED_REASONING_EFFORT'
+        || requested.reasoningEffort === undefined
+      ) throw error
       prepared = await llm.prepareCall({ provider, model }, signal)
     }
   }

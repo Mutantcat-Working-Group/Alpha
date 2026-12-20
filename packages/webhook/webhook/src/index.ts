@@ -60,6 +60,7 @@ export class WebhookRuntime extends Service {
     'agents',
     'agentDefaultModel',
     'agentPresets',
+    'llm',
     'permissionPresets',
     'sessionTitle',
     'workspaceRegistry',

@@ -1092,6 +1092,36 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('drops a stale default reasoning effort from the browser catalog while retaining exact metadata failures', async () => {
+    const { ctx } = await harness()
+    const reasoningWithoutHigh: LlmModelReasoningInfo = {
+      efforts: [{ id: ReasoningEffortId('medium'), name: 'Medium' }],
+    }
+    ctx.llm.registerAdapter(['stale-catalog'], new CatalogAdapter(
+      'Stale Catalog',
+      [{ provider: 'stale-catalog', id: 'model', name: 'Model' }],
+      reasoningWithoutHigh,
+    ))
+    ctx.llm.registerAdapter(['metadata-offline'], new CatalogAdapter(
+      'Metadata Offline',
+      [{ provider: 'metadata-offline', id: 'model', name: 'Model' }],
+      undefined,
+      new Error('metadata offline'),
+    ))
+    const sanitized = await buildModelCatalog(ctx, {
+      provider: 'stale-catalog', model: 'model', reasoningEffort: 'high',
+    })
+    expect(sanitized.default).toEqual({ provider: 'stale-catalog', model: 'model' })
+
+    const retained = await buildModelCatalog(ctx, {
+      provider: 'metadata-offline', model: 'model', reasoningEffort: 'high',
+    })
+    expect(retained.default).toEqual({
+      provider: 'metadata-offline', model: 'model', reasoningEffort: 'high',
+    })
+    await ctx.fiber.dispose()
+  })
+
   it('rejects an image prompt whose model disappears between admission scheduling and admission', async () => {
     const { ctx, agent, sessionId } = await harness()
     let defaultSelection: { provider: string; model: string } | null = {

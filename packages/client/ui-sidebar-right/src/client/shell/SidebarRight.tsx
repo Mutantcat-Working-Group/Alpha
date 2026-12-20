@@ -56,6 +56,15 @@ type Store = PropsStore<ReturnType<typeof createSidebarRightStore>>
 /** The child seats this component renders. */
 type Children = PropsRenderSlots<'sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title' | 'sidebar.right.tab.menu.item'>
 
+/**
+ * Whether a frame of this width presents an expanded panel fullscreen automatically.
+ * @param viewportWidth - the frame's measured width in px.
+ * @returns `true` below 768px.
+ */
+export function isAutoFullscreen(viewportWidth: number): boolean {
+  return viewportWidth < 768
+}
+
 /** What the panel reports to the frame: drawn or not, and whether it wants a track. */
 export interface SidebarRightPresentation {
   /** Whether the panel is drawn at all. */
@@ -73,9 +82,11 @@ export interface SidebarRightInjected {
    *
    * The frame sizes the track and places the resize handle; this only tells it
    * the composition of the facts this package owns, and is called whenever that
-   * composition changes.
+   * composition changes and when the seat leaves the screen.
+   * @param sessionId - the reporting seat's Session; the report reaches the frame only while that Session is the one on screen.
+   * @param presentation - what the seat draws.
    */
-  readonly syncPresentation: (presentation: SidebarRightPresentation) => void
+  readonly syncPresentation: (sessionId: SessionId, presentation: SidebarRightPresentation) => void
   /**
    * Publish this seat's session, actions, and the store's surfaces to `ctx.sidebarRight`.
    *
@@ -364,7 +375,7 @@ export function RightbarSeat({
   const surfaces = useStore(state => state.bySession)
   const surface = surfaces[sessionId]
   const shown = surface !== undefined && surface.layout.expanded
-  const autoFullscreen = viewportWidth < 768
+  const autoFullscreen = isAutoFullscreen(viewportWidth)
   const fullscreen = autoFullscreen || surface?.layout.mode === 'fullscreen'
   const panelRef = useRef<HTMLDivElement | null>(null)
   // The kit's room-rule readings, kept in a ref: the service reads them at
@@ -394,7 +405,7 @@ export function RightbarSeat({
           && animation.playState !== 'finished' && animation.playState !== 'idle')
         : []
       if (entering.length === 0) {
-        syncPresentation({ shown, track, fullscreen })
+        syncPresentation(sessionId, { shown, track, fullscreen })
         return
       }
       // Cancellation can replace the transition or remove it for reduced motion.
@@ -403,9 +414,13 @@ export function RightbarSeat({
     reportWhenCovered()
     return () => { disposed = true }
   }, [sessionId, shown, track, fullscreen, syncPresentation])
-  // Leaving is part of that report: a seat that unmounts with its session must
-  // hand the track back rather than leave one sized for a surface nobody draws.
-  useLayoutEffect(() => () => { syncPresentation({ shown: false, track: false, fullscreen: false }) }, [syncPresentation])
+  // A seat that unmounts while its Session stays on screen, as when it crashes,
+  // hands the track back rather than leave one sized for a surface nobody draws.
+  // When it leaves with its Session, the registration has already reported the
+  // next presentation and drops this report.
+  useLayoutEffect(() => () => {
+    syncPresentation(sessionId, { shown: false, track: false, fullscreen: false })
+  }, [syncPresentation, sessionId])
 
   // Republished on every committed change: the service's readers answer from the
   // last commit, and its commands act on the session actually on screen.

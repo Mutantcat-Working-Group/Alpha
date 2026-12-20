@@ -230,6 +230,7 @@ describe('SessionObservationReader cold path', () => {
     expect(observed.header).toMatchObject({ id: meta.id, cwd: '/workspace' })
     expect(observed.revision).toBe(SessionPersistenceRevision('r1'))
     expect(observed.events.map(event => event.type)).toEqual(['turn/start', 'user/message', 'turn/end'])
+    expect(observed.persistedEventCount).toBe(2)
     expect(observed.events[0]).toBe(restoredSource?.[0])
     expect(Object.isFrozen(restoredSource?.[0]?.data)).toBe(false)
     expect(observed.cursor).toBe(2)
@@ -249,6 +250,7 @@ describe('SessionObservationReader cold path', () => {
     using observed = await new SessionObservationReader(ctx).read(meta.id, { projectionMode: 'none' })
 
     expect(observed.events).toEqual([])
+    expect(observed.persistedEventCount).toBe(0)
     expect(observed.cursor).toBe(-1)
     await ctx.fiber.dispose()
   })
@@ -282,6 +284,7 @@ describe('SessionObservationReader cold path', () => {
     using second = await reader.read(meta.id, { projectionMode: 'none' })
 
     expect(counters).toEqual({ stat: 2, open: 1, read: 1 })
+    expect(second.persistedEventCount).toBe(1)
     expect(second.events).toBe(first.events)
     await ctx.fiber.dispose()
   })

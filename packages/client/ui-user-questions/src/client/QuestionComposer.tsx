@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconCheckOutline14, IconChevronDownOutline14, IconChevronLeftOutline14,
@@ -121,15 +121,64 @@ export function QuestionComposer(props: QuestionComposerProps) {
         t={props.t}
         useStore={props.useStore}
         actions={props.actions}
+        scheduleWithdrawn={props.scheduleWithdrawn}
       />
     )
     : <PlanReviewPanel key={question.key} pending={question} review={review} t={props.t} renderSlot={props.renderSlot} />
 }
 
 type QuestionFlowProps =
-  { pending: PendingQuestion } & Pick<QuestionComposerProps, 't' | 'useStore' | 'actions'>
+  { pending: PendingQuestion }
+  & Pick<QuestionComposerProps, 't' | 'useStore' | 'actions' | 'scheduleWithdrawn'>
 
-function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
+/**
+ * The answer item a submission sends for one question: a multi-select custom
+ * answer keeps the selection, a single-select one replaces it.
+ * @param question - the asked question.
+ * @param draft - its draft.
+ * @returns the item; a skipped question selects nothing.
+ */
+function submittedAnswer(
+  question: PendingQuestion['questions'][number],
+  draft: QuestionDraftAnswer,
+): { id: string; selected: string[]; custom?: string } {
+  if (draft.skipped) return { id: question.id, selected: [] }
+  const custom = draft.custom.trim()
+  return {
+    id: question.id,
+    selected: custom === '' || question.multiSelect === true ? [...draft.selected] : [],
+    ...(custom === '' ? {} : { custom }),
+  }
+}
+
+/**
+ * Answers to keep from a request that ended before it was submitted: each
+ * question whose draft the user changed and that carries an answer, written
+ * with the same answer label as the question composer. Questions without an
+ * answer, skipped ones included, are left out.
+ * @param questions - the request's questions.
+ * @param progress - the current question index and one draft per question.
+ * @param t - question-namespace translator owning the answer label.
+ * @returns the kept answers separated by blank lines; empty when there are none.
+ */
+function keptAnswersText(
+  questions: PendingQuestion['questions'],
+  progress: Pick<QuestionDraftProgress, 'index' | 'drafts'>,
+  t: QuestionFlowProps['t'],
+): string {
+  return questions.flatMap((question, questionIndex) => {
+    const draft = progress.drafts[questionIndex] ?? { selected: [], custom: '', skipped: false }
+    const answer = submittedAnswer(question, draft)
+    const values = answer.custom === undefined ? answer.selected : [...answer.selected, answer.custom]
+    if (values.length === 0) return []
+    const heading = question.header !== undefined && question.header !== question.question
+      ? `${question.header} — ${question.question}`
+      : question.question
+    return [`${heading}\n${t('reply.answerLabel')}${values.join(', ')}`]
+  }).join('\n\n')
+}
+
+function QuestionFlow({ pending, t, useStore, actions, scheduleWithdrawn }: QuestionFlowProps) {
   const questions = pending.questions
   const markdownLabels = useMemo(() => ({
     code: { copyLabel: t('copy'), copiedLabel: t('copied') },
@@ -160,6 +209,33 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const draft = drafts[index]!
   const hasOptions = (question.options?.length ?? 0) > 0
+  const latest = useRef({ actions, scheduleWithdrawn, pending, questions, t, index, drafts })
+  latest.current = { actions, scheduleWithdrawn, pending, questions, t, index, drafts }
+  const lifecycle = useRef(0)
+  // A request can end before this Client answers it, as a stopped turn does.
+  // The draft then outlives the closed card until it unmounts, and its answers
+  // move to the Session composer once, also when the card is shown in more than one place.
+  useEffect(() => {
+    const generation = ++lifecycle.current
+    return () => {
+      // Defer past React's StrictMode setup/cleanup probe, which reinstalls this
+      // effect synchronously before the queued task can run.
+      queueMicrotask(() => {
+        if (lifecycle.current !== generation) return
+        const current = latest.current
+        if (!current.pending.withdrawn() || current.pending.answersMoved()) return
+        const text = keptAnswersText(current.questions, { index: current.index, drafts: current.drafts }, current.t)
+        if (text === '') {
+          current.pending.moveAnswers(() => true)
+          current.actions.clear(current.pending.key)
+          return
+        }
+        if (current.pending.answersMoved() || current.scheduleWithdrawn(text, current.pending)) {
+          current.actions.clear(current.pending.key)
+        }
+      })
+    }
+  }, [])
 
   const replaceProgress = (nextIndex: number, nextDrafts: QuestionDraftAnswer[]): void => {
     actions.replace(pending.key, { index: nextIndex, drafts: nextDrafts })
@@ -210,16 +286,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
       return
     }
     const answer: QuestionAnswer = {
-      answers: questions.map((item, itemIndex) => {
-        const value = values[itemIndex] as QuestionDraftAnswer
-        if (value.skipped) return { id: item.id, selected: [] }
-        const custom = value.custom.trim()
-        return {
-          id: item.id,
-          selected: custom === '' || item.multiSelect === true ? value.selected : [],
-          ...(custom === '' ? {} : { custom }),
-        }
-      }),
+      answers: questions.map((item, itemIndex) => submittedAnswer(item, values[itemIndex] as QuestionDraftAnswer)),
     }
     setBusy('answer')
     setError(null)

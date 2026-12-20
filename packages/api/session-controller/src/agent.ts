@@ -8,7 +8,7 @@ import type {
 } from '@mutantcat/dsh-agent'
 import type {} from '@mutantcat/dsh-agent-default-model'
 import type {} from '@mutantcat/dsh-agent-presets'
-import { ReasoningEffortId } from '@mutantcat/dsh-llm'
+import { ReasoningEffortId, sanitizeModelSelection } from '@mutantcat/dsh-llm'
 import type { LlmCallConfig } from '@mutantcat/dsh-llm'
 import type { Session, SessionId } from '@mutantcat/dsh-session'
 import type { SessionInspection } from '@mutantcat/dsh-session-persistence'
@@ -322,25 +322,26 @@ export class ApiSessionAgentController {
         return true
       },
       async normalize(config: LlmCallConfig): Promise<LlmCallConfig> {
-        const effort = config.reasoningEffort
-        if (effort === undefined) return config
-        let reasoning
-        try {
-          reasoning = (await ctx.llm.resolveModelInfo(config.provider, config.model)).reasoning
-        } catch {
-          return config
-        }
-        if (reasoning?.efforts.some(level => level.id === effort) === true) return config
-        const { reasoningEffort: _staleEffort, ...withoutStaleEffort } = config
+        const sanitized = await sanitizeModelSelection(ctx.llm, {
+          provider: config.provider,
+          model: config.model,
+          ...(config.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: config.reasoningEffort }),
+        })
+        if (sanitized.reasoningEffort === config.reasoningEffort) return config
         if (installedSelection.current?.provider === config.provider
           && installedSelection.current.model === config.model
-          && installedSelection.current.reasoningEffort === effort) {
+          && installedSelection.current.reasoningEffort === config.reasoningEffort) {
           installedSelection.current = {
             provider: config.provider,
             model: config.model,
           }
         }
-        return withoutStaleEffort
+        const { reasoningEffort: _staleEffort, ...withoutStaleEffort } = config
+        return sanitized.reasoningEffort === undefined
+          ? withoutStaleEffort
+          : { ...withoutStaleEffort, reasoningEffort: sanitized.reasoningEffort }
       },
       assembled: undefined,
     }

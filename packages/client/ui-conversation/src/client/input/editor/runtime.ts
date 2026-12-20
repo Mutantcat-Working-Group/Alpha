@@ -40,6 +40,30 @@ const REFERENCE_PLACEHOLDER_RE = /[\uE100-\uE11D\uFFFC]/gu
 /** Undo merge window for contiguous typing, in ms (the old machine's mergeWindowMs). */
 const HISTORY_MERGE_DELAY_MS = 1000
 
+/**
+ * Strip characters reserved for reference placeholders from plain text.
+ * @param text - plain text destined for the editor.
+ * @returns the text without placeholder code points.
+ */
+export function sanitizeDraftText(text: string): string {
+  return text.replace(REFERENCE_PLACEHOLDER_RE, '')
+}
+
+/**
+ * Append one paragraph per line of `text` to the editor root and move the caret
+ * to the end. Must run inside an editor update.
+ * @param text - sanitized plain text.
+ */
+function $appendParagraphs(text: string): void {
+  const root = $getRoot()
+  for (const line of text.split('\n')) {
+    const paragraph = $createParagraphNode()
+    if (line !== '') paragraph.append($createTextNode(line))
+    root.append(paragraph)
+  }
+  root.selectEnd()
+}
+
 /** One model-owned editor; registration and disposal remain with its model. */
 export class DraftEditorRuntime {
   /** The editor bound by the Composer's contenteditable host. */
@@ -146,18 +170,29 @@ export class DraftEditorRuntime {
    * @param text - the full next draft.
    */
   setDraft(text: string): void {
-    const clean = text.replace(REFERENCE_PLACEHOLDER_RE, '')
+    const clean = sanitizeDraftText(text)
     if (clean === this.projection.clipboardText) return
     this.applyEdit(() => {
-      const root = $getRoot()
-      root.clear()
-      for (const line of clean.split('\n')) {
-        const paragraph = $createParagraphNode()
-        if (line !== '') paragraph.append($createTextNode(line))
-        root.append(paragraph)
-      }
-      root.selectEnd()
+      $getRoot().clear()
+      $appendParagraphs(clean)
     }, HISTORY_MERGE_TAG)
+  }
+
+  /**
+   * Add plain text after the current draft as new paragraphs, keeping its text
+   * and references; an empty draft takes the text as its whole content.
+   * Placeholder-sanitized; the caret lands at the end and the edit merges into
+   * history like {@link setDraft}.
+   * @param text - plain text to append.
+   */
+  appendDraft(text: string): void {
+    const clean = sanitizeDraftText(text)
+    if (clean === '') return
+    if (this.projection.clipboardText === '' && this.projection.occurrences.length === 0) {
+      this.setDraft(clean)
+      return
+    }
+    this.applyEdit(() => { $appendParagraphs(clean) }, HISTORY_MERGE_TAG)
   }
 
   /**
@@ -168,7 +203,7 @@ export class DraftEditorRuntime {
    * @param text - pasted plain text.
    */
   paste(text: string): void {
-    const clean = text.replace(REFERENCE_PLACEHOLDER_RE, '')
+    const clean = sanitizeDraftText(text)
     if (clean === '') return
     this.applyEdit(() => {
       const selection = $getSelection()

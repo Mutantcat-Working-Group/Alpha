@@ -973,6 +973,37 @@ describe('mapStopReason / mapUsage', () => {
     })
   })
 
+  it('treats a short length stop under a nearly full context as recoverable overflow', () => {
+    const short = assistant({
+      stopReason: 'length',
+      content: [{ type: 'text', text: 'The' }],
+      usage: usage(86, 1),
+    })
+    expect(mapStopReason(short, 100, 4096)).toMatchObject({
+      kind: 'error',
+      failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+    })
+
+    // Non-near-full context, excessive output, a reached cap, a tool call, and
+    // a missing desired cap all stay ordinary output-cap truncations.
+    expect(mapStopReason(assistant({
+      stopReason: 'length', content: [{ type: 'text', text: 'The' }], usage: usage(40, 1),
+    }), 100, 4096)).toEqual({ kind: 'max-tokens' })
+    expect(mapStopReason(assistant({
+      stopReason: 'length', content: [{ type: 'text', text: 'The' }], usage: usage(86, 17),
+    }), 100, 4096)).toEqual({ kind: 'max-tokens' })
+    expect(mapStopReason(assistant({
+      stopReason: 'length', content: [{ type: 'text', text: 'The' }], usage: usage(86, 4096),
+    }), 100, 4096)).toEqual({ kind: 'max-tokens' })
+    expect(mapStopReason(assistant({
+      stopReason: 'length',
+      content: [{ type: 'toolCall', id: 'call-1', name: 'f', arguments: {} }],
+      usage: usage(86, 1),
+    }), 100, 4096)).toEqual({ kind: 'max-tokens' })
+    expect(mapStopReason(short, 100)).toEqual({ kind: 'max-tokens' })
+    expect(mapStopReason(short, undefined, 4096)).toEqual({ kind: 'max-tokens' })
+  })
+
   it('maps cache fields only when nonzero', () => {
     expect(mapUsage(usage(10, 5, 8, 2))).toEqual({
       inputTokens: 10,

@@ -279,6 +279,131 @@ describe('sessions.fork', () => {
     await ctx.fiber.dispose()
   })
 
+  it('forks a cold crashed source at its last stored turn without inheriting the read-time closer', async () => {
+    const ctx = await composed()
+    const sourceId = sid('session-cold-crashed-prefix')
+    const header: SessionHeader = {
+      version: SESSION_FORMAT_VERSION,
+      id: sourceId,
+      createdAt: 1,
+      cwd: '/proj',
+      isSeeded: false,
+    }
+    const events = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(1),
+        time: 2,
+        data: createUserMessage({ content: [{ type: 'text', text: 'done' }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      },
+      { type: 'turn/end', seq: SessionSeq(2), time: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', seq: SessionSeq(3), time: 4, data: { turn: 2 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(4),
+        time: 5,
+        data: createUserMessage({ content: [{ type: 'text', text: 'crashed' }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      },
+    ] satisfies SessionEvent[]
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+      list: () => Promise.resolve([header]),
+      inspect: () => Promise.resolve({ meta: header, events }),
+    }) as never)
+    const create = vi.spyOn(ctx.agents, 'create')
+
+    const response = await remote(ctx).fork(request({ sessionId: sourceId }))
+
+    expect(response.ok).toBe(true)
+    if (!response.ok) return
+    const child = ctx.sessions.get(response.value.sessionId)!
+    expect(child.inheritedEventCount).toBe(3)
+    expect(child.snapshotEvents().map(event => event.type)).toEqual([
+      'turn/start', 'user/message', 'turn/end', 'session/end-seed',
+    ])
+    expect(child.snapshotEvents().some(event =>
+      event.type === 'turn/end' && event.data.reason.kind === 'interrupted')).toBe(false)
+    expect(create).toHaveBeenCalledTimes(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects a cold fork whose only turn crashed and rejects a synthetic closer anchor', async () => {
+    const ctx = await composed()
+    const sourceId = sid('session-cold-crashed-only')
+    const header: SessionHeader = {
+      version: SESSION_FORMAT_VERSION,
+      id: sourceId,
+      createdAt: 1,
+      cwd: '/proj',
+      isSeeded: false,
+    }
+    const events = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(1),
+        time: 2,
+        data: createUserMessage({ content: [{ type: 'text', text: 'crashed' }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      },
+    ] satisfies SessionEvent[]
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+      list: () => Promise.resolve([header]),
+      inspect: () => Promise.resolve({ meta: header, events }),
+    }) as never)
+    const create = vi.spyOn(ctx.agents, 'create')
+    const proxy = remote(ctx)
+
+    const omitted = await proxy.fork(request({ sessionId: sourceId }))
+    expect(omitted).toMatchObject({
+      ok: false,
+      error: { code: 'session/fork-unavailable' },
+    })
+    // Seq 2 is the interrupted closer added by the cold read; storage ends at seq 1.
+    const explicit = await proxy.fork(request({ sessionId: sourceId, atSeq: 2 }))
+    expect(explicit).toMatchObject({
+      ok: false,
+      error: { code: 'session/fork-unavailable' },
+    })
+    const insideCrashedTurn = await proxy.fork(request({ sessionId: sourceId, atSeq: 1 }))
+    expect(insideCrashedTurn).toMatchObject({
+      ok: false,
+      error: { code: 'session/fork-unavailable' },
+    })
+    expect(create).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('applies past-end fork fallback only to stored completed turns', async () => {
+    const ctx = await composed()
+    const sourceId = sid('session-cold-past-end')
+    const header: SessionHeader = {
+      version: SESSION_FORMAT_VERSION,
+      id: sourceId,
+      createdAt: 1,
+      cwd: '/proj',
+      isSeeded: false,
+    }
+    const events = [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      { type: 'turn/end', seq: SessionSeq(1), time: 2, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', seq: SessionSeq(2), time: 3, data: { turn: 2 } },
+    ] satisfies SessionEvent[]
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+      list: () => Promise.resolve([header]),
+      inspect: () => Promise.resolve({ meta: header, events }),
+    }) as never)
+
+    const response = await remote(ctx).fork(request({ sessionId: sourceId, atSeq: 999 }))
+
+    expect(response.ok).toBe(true)
+    if (!response.ok) return
+    expect(ctx.sessions.get(response.value.sessionId)?.inheritedEventCount).toBe(2)
+    await ctx.fiber.dispose()
+  })
+
   it('uses the last completed turn only for omitted and past-end anchors', async () => {
     const ctx = await composed()
     const source = await liveAgent(ctx, 'session-tail', 2, 'open')

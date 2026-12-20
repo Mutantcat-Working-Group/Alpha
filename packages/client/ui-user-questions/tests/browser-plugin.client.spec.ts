@@ -1,9 +1,11 @@
 /** Scoped Remote Event wiring for the browser question consumer. */
 import { Context } from '@mutantcat/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import { SlotRegistry } from '@mutantcat/dsh-client-ui-renderer/client'
 import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import type { SessionId } from '@mutantcat/dsh-session/types'
+import { createScope } from '@mutantcat/dsh-api-session-controller/client'
 import { QuestionComposer } from '../src/client/QuestionComposer.tsx'
 import { PendingQuestion } from '../src/client/contract/slots.ts'
 import { createQuestionDraftStore } from '../src/client/draft-store.ts'
@@ -49,7 +51,21 @@ async function bench(declare = true) {
   const scopeOf = vi.fn((candidate: Context) => (
     candidate as Context & { [SESSION_SCOPE]?: SessionId }
   )[SESSION_SCOPE])
-  ctx.provide('sessions', { scopeOf } as never)
+  const appendDraft = vi.fn(() => true)
+  const inputState = createSnapshotStore<{
+    phase: 'plain' | 'adjudicating' | 'claimed' | 'submitting'
+  }>({ phase: 'plain' })
+  const input = { appendDraft, state: inputState }
+  const conversation = { input: { for: vi.fn(() => input) } }
+  const sessionScope = createScope(ctx, SESSION_ID)
+  Object.defineProperty(sessionScope.ctx, 'get', {
+    configurable: true,
+    value: (name: string) => name === 'conversation' ? conversation : undefined,
+  })
+  const binding = { ctx: sessionScope.ctx }
+  const scope = vi.fn((sessionId: SessionId) => sessionId === SESSION_ID ? binding.ctx : undefined)
+  const bindingFor = vi.fn((sessionId: SessionId) => sessionId === SESSION_ID ? binding : undefined)
+  ctx.provide('sessions', { scopeOf, binding: bindingFor, scope } as never)
   const pending = new Map<PendingQuestion, () => Promise<void>>()
   const registerPendingInteraction = vi.fn((_precedence: (value: PendingQuestion) => number) => (
     value: PendingQuestion,
@@ -83,6 +99,11 @@ async function bench(declare = true) {
     locale,
     agent,
     scopeOf,
+    appendDraft,
+    bindingFor,
+    scope,
+    inputState,
+    conversation,
     pending: { getSnapshot: () => [...pending.keys()] },
     registerPendingInteraction,
     on,
@@ -121,21 +142,51 @@ describe('apply', () => {
 
     const entry = b.slots.entries('conversation.composer')[0]!
     expect(entry.component).toBe(QuestionComposer)
-    expect(entry.inject).toBeUndefined()
+    const injected = (entry.inject as (sessionId: SessionId) => {
+      scheduleWithdrawn: (text: string, pending: PendingQuestion) => boolean
+    })(SESSION_ID)
+    expect(Object.keys(injected)).toEqual(['scheduleWithdrawn'])
+    const pending = b.pending.getSnapshot()[0]!
+    expect(injected.scheduleWithdrawn('keep this answer', pending)).toBe(true)
+    expect(b.appendDraft).toHaveBeenCalledExactlyOnceWith('keep this answer')
+    const releasedPending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void releasedPending.result.catch(() => {})
+    b.bindingFor.mockReturnValueOnce(undefined)
+    expect(injected.scheduleWithdrawn('released session', releasedPending)).toBe(false)
+    expect(b.appendDraft).toHaveBeenCalledTimes(1)
+    const busyPending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void busyPending.result.catch(() => {})
+    b.inputState.set({ phase: 'submitting' })
+    expect(injected.scheduleWithdrawn('busy composer', busyPending)).toBe(true)
+    expect(b.appendDraft).toHaveBeenCalledTimes(1)
+    expect(busyPending.answersMoved()).toBe(false)
+    b.inputState.set({ phase: 'plain' })
+    await Promise.resolve()
+    expect(b.appendDraft).toHaveBeenCalledTimes(2)
+    expect(b.appendDraft).toHaveBeenLastCalledWith('busy composer')
+    expect(busyPending.answersMoved()).toBe(true)
+    b.inputState.set({ phase: 'claimed' })
+    expect(b.appendDraft).toHaveBeenCalledTimes(2)
+    b.appendDraft.mockReturnValueOnce(false)
+    const refusedPending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void refusedPending.result.catch(() => {})
+    expect(injected.scheduleWithdrawn('refused composer', refusedPending)).toBe(false)
+    expect(b.appendDraft).toHaveBeenCalledTimes(3)
+    expect(refusedPending.answersMoved()).toBe(false)
     expect(entry.locale).toBe('question')
     const store = entry.store as ReturnType<typeof createQuestionDraftStore>
     expect(store.create(SESSION_ID).getSnapshot()).toEqual({
       progress: { index: 0, drafts: [] },
     })
-    const pending = b.pending.getSnapshot()[0]!
+    const activePending = b.pending.getSnapshot()[0]!
     const select = entry.select as (
       owner: { pendingInteraction: PendingQuestion | undefined },
     ) => PendingQuestion | null
     expect(select({ pendingInteraction: undefined })).toBeNull()
-    expect(select({ pendingInteraction: pending })).toBe(pending)
-    expect(pending).toMatchObject({ kind: 'question', sessionId: SESSION_ID, questions: QUESTIONS })
+    expect(select({ pendingInteraction: activePending })).toBe(activePending)
+    expect(activePending).toMatchObject({ kind: 'question', sessionId: SESSION_ID, questions: QUESTIONS })
 
-    await pending.answer(ANSWER)
+    await activePending.answer(ANSWER)
     await expect(result).resolves.toBe(ANSWER)
     expect(next).not.toHaveBeenCalled()
     expect(b.pending.getSnapshot()).toEqual([])
@@ -206,6 +257,53 @@ describe('apply', () => {
     await b.fiber.dispose()
 
     expect(b.slots.entries('conversation.composer')).toHaveLength(0)
+  })
+
+  it('cancels pending withdrawn answer moves with the plugin lifetime', async () => {
+    const b = await bench()
+    const entry = b.slots.entries('conversation.composer')[0]!
+    const injected = (entry.inject as (sessionId: SessionId) => {
+      scheduleWithdrawn: (text: string, pending: PendingQuestion) => boolean
+    })(SESSION_ID)
+    const pending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void pending.result.catch(() => {})
+    b.inputState.set({ phase: 'submitting' })
+    expect(injected.scheduleWithdrawn('late answer', pending)).toBe(true)
+
+    await b.fiber.dispose()
+    b.inputState.set({ phase: 'plain' })
+
+    expect(b.appendDraft).not.toHaveBeenCalled()
+    expect(pending.answersMoved()).toBe(false)
+  })
+
+  it('does not re-enter a withdrawn move when appendDraft publishes input state', async () => {
+    const b = await bench()
+    const entry = b.slots.entries('conversation.composer')[0]!
+    const injected = (entry.inject as (sessionId: SessionId) => {
+      scheduleWithdrawn: (text: string, pending: PendingQuestion) => boolean
+    })(SESSION_ID)
+    const pending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void pending.result.catch(() => {})
+    b.inputState.set({ phase: 'submitting' })
+    expect(injected.scheduleWithdrawn('preserved answer', pending)).toBe(true)
+
+    let depth = 0
+    let maxDepth = 0
+    b.appendDraft.mockImplementation(() => {
+      depth += 1
+      maxDepth = Math.max(maxDepth, depth)
+      b.inputState.set({ phase: 'plain' })
+      depth -= 1
+      return true
+    })
+    b.inputState.set({ phase: 'plain' })
+    expect(b.appendDraft).not.toHaveBeenCalled()
+    await Promise.resolve()
+
+    expect(b.appendDraft).toHaveBeenCalledExactlyOnceWith('preserved answer')
+    expect(maxDepth).toBe(1)
+    expect(pending.answersMoved()).toBe(true)
   })
 })
 
@@ -296,5 +394,20 @@ describe('PendingQuestion', () => {
     })
     completion.resolve(ANSWER)
     await expect(pending.result).resolves.toBe(ANSWER)
+  })
+
+  it('rejects a recursive answer move while the first move is in flight', () => {
+    const pending = new PendingQuestion(SESSION_ID, QUESTIONS)
+    void pending.result.catch(() => {})
+    let nested: boolean | undefined
+
+    const moved = pending.moveAnswers(() => {
+      nested = pending.moveAnswers(() => true)
+      return true
+    })
+
+    expect(nested).toBe(false)
+    expect(moved).toBe(true)
+    expect(pending.answersMoved()).toBe(true)
   })
 })

@@ -12,7 +12,7 @@ import type { FileUploadReceiptId } from '@mutantcat/dsh-client-file-upload/type
 import type {} from '@mutantcat/dsh-client-file-upload'
 import type { JobRegistry } from '@mutantcat/dsh-jobs'
 import {
-  LlmError, ReasoningEffortId, assistantStreamChunks, createUserMessage, freezeMessage,
+  assistantStreamChunks, createUserMessage, freezeMessage, sanitizeModelSelection,
 } from '@mutantcat/dsh-llm'
 import type { LlmCallConfig, MessageSource } from '@mutantcat/dsh-llm'
 import { SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
@@ -134,6 +134,24 @@ export class SessionCommandController {
   }
 
   /**
+   * Resolve one model route, discarding a saved reasoning effort the exact
+   * model no longer advertises. Other resolution failures remain fatal.
+   * @param route - provider and provider-owned model identity.
+   * @param reasoningEffort - optional saved effort from a previous selection.
+   * @returns the route normalized against the current model capabilities.
+   */
+  private async resolveModelRoute(
+    route: { readonly provider: string; readonly model: string },
+    reasoningEffort: string | undefined,
+  ): Promise<LlmCallConfig> {
+    const sanitized = await sanitizeModelSelection(this.ctx.llm, {
+      ...route,
+      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+    })
+    return this.ctx.llm.resolveCallConfig(sanitized)
+  }
+
+  /**
    * Validate and install one Session-local model selection.
    * @param request - Session identity and requested model selection.
    * @returns the normalized selection installed for the Session.
@@ -142,7 +160,7 @@ export class SessionCommandController {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
       try {
-        const resolved = await resolveModelRoute(this.ctx, {
+        const resolved = await this.resolveModelRoute({
           provider: request.provider,
           model: request.model,
         }, request.reasoningEffort)
@@ -213,8 +231,7 @@ export class SessionCommandController {
               provider: input.model.provider,
               model: input.model.model,
             }
-            const resolved = await resolveModelRoute(
-              this.ctx,
+            const resolved = await this.resolveModelRoute(
               route,
               input.model.reasoningEffort,
             )
@@ -319,20 +336,26 @@ export class SessionCommandController {
       )
     }
     using source = observed
+    const stored = source.persistedEventCount === undefined
+      ? source.events
+      : source.events.slice(0, source.persistedEventCount)
     const lastSeq = source.events.at(-1)?.seq ?? -1
+    const lastStoredSeq = stored.at(-1)?.seq ?? -1
     const anchoredBoundary = atSeq === undefined
       ? undefined
-      : source.events.find(event => event.type === 'turn/end' && event.seq >= atSeq)
+      : stored.find(event => event.type === 'turn/end' && event.seq >= atSeq)
     const boundary = anchoredBoundary
       ?? (atSeq === undefined || atSeq > lastSeq
-        ? source.events.findLast(event => event.type === 'turn/end')
+        ? stored.findLast(event => event.type === 'turn/end')
         : undefined)
     if (boundary === undefined) {
       throw new RemoteError(
         'session/fork-unavailable',
-        atSeq !== undefined && atSeq <= lastSeq
-          ? `session "${request.sessionId}" has not completed the turn containing event ${String(atSeq)}`
-          : `session "${request.sessionId}" has no completed turn to fork from`,
+        atSeq !== undefined && atSeq > lastStoredSeq && atSeq <= lastSeq
+          ? `event ${String(atSeq)} does not exist in session "${request.sessionId}" (last stored seq: ${String(lastStoredSeq)})`
+          : atSeq !== undefined && atSeq <= lastSeq
+            ? `session "${request.sessionId}" has not completed the turn containing event ${String(atSeq)}`
+            : `session "${request.sessionId}" has no completed turn to fork from`,
         { sessionId: request.sessionId },
       )
     }
@@ -594,10 +617,33 @@ export class SessionCommandController {
     }
     switch (request.action.kind) {
       case 'edit':
-        agent.inbox.replace(request.itemId, freezeMessage<UserMessage>({
-          ...message,
-          content: [...request.action.content],
-        }))
+        if (!message.content.some(block => block.type === 'text')
+          && request.action.content.every(block => block.type === 'text')) {
+          agent.inbox.replace(request.itemId, freezeMessage<UserMessage>({
+            ...message,
+            content: [...request.action.content, ...message.content],
+          }))
+          break
+        }
+        {
+          const replacement: UserMessage['content'][number][] = []
+          let textInserted = false
+          for (const block of message.content) {
+            if (block.type === 'text') {
+              if (!textInserted) {
+                replacement.push(...request.action.content)
+                textInserted = true
+              }
+            } else {
+              replacement.push(block)
+            }
+          }
+          if (!textInserted) replacement.push(...request.action.content)
+          agent.inbox.replace(request.itemId, freezeMessage<UserMessage>({
+            ...message,
+            content: replacement,
+          }))
+        }
         break
       case 'remove': {
         agent.inbox.remove(request.itemId)
@@ -924,37 +970,4 @@ function referencedImage(
 
 function routeServed(ctx: Context, provider: string): boolean {
   return ctx.llm.listProviders().some(entry => entry.id === provider)
-}
-
-/**
- * Resolve one model route, discarding a saved reasoning effort the exact
- * model no longer advertises. Other resolution failures remain fatal.
- * @param ctx - Host context carrying the LLM service.
- * @param route - provider and provider-owned model identity.
- * @param reasoningEffort - optional saved effort from a previous selection.
- * @returns the route normalized against the current model capabilities.
- */
-async function resolveModelRoute(
-  ctx: Context,
-  route: { readonly provider: string; readonly model: string },
-  reasoningEffort: string | undefined,
-): Promise<LlmCallConfig> {
-  const requested: LlmCallConfig = {
-    ...route,
-    ...(reasoningEffort === undefined
-      ? {}
-      : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
-  }
-  try {
-    return await ctx.llm.resolveCallConfig(requested)
-  } catch (error) {
-    if (
-      reasoningEffort === undefined
-      || !(error instanceof LlmError)
-      || error.code !== 'UNSUPPORTED_REASONING_EFFORT'
-    ) {
-      throw error
-    }
-    return ctx.llm.resolveCallConfig(route)
-  }
 }

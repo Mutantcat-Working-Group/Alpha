@@ -660,6 +660,20 @@ describe('UiSession status', () => {
 
     expect(service.sessionStatus.getSnapshot().get(id)?.paused).toBe(true)
   })
+
+  it('clears the parked bit when the list reports an idle row', () => {
+    const ctx = new Context()
+    const bench = createSessionsBench(ctx)
+    const id = sessionId('s1')
+    bench.binding(id)
+    bench.list.update((draft) => { draft.byId[id]!.paused = true })
+    const service = createUiSession(ctx, bench)
+    expect(service.sessionStatus.getSnapshot().get(id)?.paused).toBe(true)
+
+    bench.list.update((draft) => { draft.byId[id]!.paused = false })
+
+    expect(service.sessionStatus.getSnapshot().get(id)?.paused).toBe(false)
+  })
 })
 
 describe('UiSession pending interactions', () => {

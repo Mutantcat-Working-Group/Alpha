@@ -18,7 +18,7 @@ import { installModelSelection } from '@mutantcat/dsh-agent'
 import type { Agent, ModelSelectionRef } from '@mutantcat/dsh-agent'
 import type {} from '@mutantcat/dsh-agent-default-model'
 import type {} from '@mutantcat/dsh-fs'
-import { createUserMessage } from '@mutantcat/dsh-llm'
+import { createUserMessage, sanitizeModelSelection } from '@mutantcat/dsh-llm'
 import { assertNever } from '@mutantcat/dsh-util-values'
 import { SessionSeq } from '@mutantcat/dsh-session'
 import type { Session, SessionEvent, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
@@ -335,13 +335,21 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
       'headless-runner: no model is configured; add a provider and default model to settings before running a task',
     )
   }
+  const sanitized = await sanitizeModelSelection(ctx.llm, selection)
+  const effectiveSelection = {
+    provider: sanitized.provider,
+    model: sanitized.model,
+    ...(sanitized.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: sanitized.reasoningEffort }),
+  }
   const agentOptions = { provider: selection.provider, model: selection.model }
   // This bundle composes no preset roster, so the model-facing rows sit in the
   // host plane and the agent reads them from the global layer. A deployment
   // that DOES configure one has to join it here first
   // (@mutantcat/dsh-agent-presets README, "Composing a child agent").
   const setup = (agentCtx: Context): void => {
-    const selected: ModelSelectionRef = { current: selection, assembled: undefined }
+    const selected: ModelSelectionRef = { current: effectiveSelection, assembled: undefined }
     installModelSelection(agentCtx, selected)
   }
   const sessionId = brandString<SessionId>(config.sessionId ?? `session-${randomUUID()}`)

@@ -2,7 +2,7 @@
 import type { GlobalStandardProps } from '@mutantcat/dsh-client-ui-slots'
 import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import { PendingQuestion, type QuestionComposerProps } from '../src/client/contract/slots.ts'
 import { createQuestionDraftStore } from '../src/client/draft-store.ts'
@@ -133,12 +133,15 @@ const kitBase: Omit<QuestionComposerProps, 'matched' | 'useStore' | 'actions'> =
   },
   // The seat's key domain is question ∪ common.
   t: seatOver(zh, commonZh),
+  scheduleWithdrawn: vi.fn((_text: string, pending: PendingQuestion) => pending.moveAnswers(() => true)),
 }
 
 let kit: Omit<QuestionComposerProps, 'matched'>
+let kitStore: ReturnType<ReturnType<typeof createQuestionDraftStore>['create']>
 
 beforeEach(() => {
   const instance = createQuestionDraftStore().create(SID)
+  kitStore = instance
   const useStore: QuestionComposerProps['useStore'] = selector => useSyncExternalStore(
     listener => instance.subscribe(listener),
     () => selector(instance.getSnapshot()),
@@ -408,6 +411,217 @@ describe('QuestionComposer', () => {
     fireEvent.click(screen.getByLabelText('上一题'))
     expect(screen.getByRole('radio', { name: /研究潜力型/ }).getAttribute('aria-checked')).toBe('true')
   })
+
+  it('moves typed answers to the composer when the request is withdrawn', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, QUESTIONS, lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    fireEvent.click(screen.getByRole('radio', { name: /工程落地型/ }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: '要能独立排查线上问题' } })
+    act(() => { lifetime.abort() })
+    expect(scheduleWithdrawn).not.toHaveBeenCalled()
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith(
+      '偏好 — 选择候选人类型\n回答：工程落地型 (Recommended)\n\n补充你的要求\n回答：要能独立排查线上问题',
+      carrier,
+    )
+    expect(kitStore.getSnapshot()).toEqual({
+      progress: { index: 0, drafts: [] },
+    })
+  })
+
+  it('keeps selected labels and custom text of a multi-select answer when it moves', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: '代码质量' }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: '沟通能力' } })
+    act(() => { lifetime.abort() })
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith(
+      '选择重要信号（可多选）\n回答：系统设计, 代码质量, 沟通能力',
+      carrier,
+    )
+  })
+
+  it('omits unanswered and skipped questions while keeping the answered ones in order', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, QUESTIONS, lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '跳过' }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: '第二题回答' } })
+    act(() => { lifetime.abort() })
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith('补充你的要求\n回答：第二题回答', carrier)
+  })
+
+  it('uses the English answer label for moved answers', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(
+      <QuestionComposer
+        matched={carrier}
+        {...kit}
+        t={seatOver(en, commonEn)}
+        scheduleWithdrawn={scheduleWithdrawn}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    act(() => { lifetime.abort() })
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith(
+      '选择重要信号（可多选）\nAnswer: 系统设计',
+      carrier,
+    )
+  })
+
+  it('does not move answers after a normal submit, user cancel, or delegation', async () => {
+    const submitted = wait()
+    const submittedSchedule = vi.fn()
+    const submittedView = render(
+      <QuestionComposer matched={submitted.carrier} {...kit} scheduleWithdrawn={submittedSchedule} />,
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /工程落地型/ }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: 'answer' } })
+    fireEvent.keyDown(screen.getByPlaceholderText('输入你的答案'), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交' }))
+    await submitted.answer.mock.results[0]!.value
+    submittedView.unmount()
+    expect(submittedSchedule).not.toHaveBeenCalled()
+
+    const cancelled = wait()
+    const cancelledSchedule = vi.fn()
+    const cancelledView = render(
+      <QuestionComposer matched={cancelled.carrier} {...kit} scheduleWithdrawn={cancelledSchedule} />,
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /研究潜力型/ }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: 'abandoned' } })
+    fireEvent.click(screen.getByRole('button', { name: '放弃整组问题' }))
+    await cancelled.cancel.mock.results[0]!.value
+    cancelledView.unmount()
+    expect(cancelledSchedule).not.toHaveBeenCalled()
+
+    const delegated = wait()
+    const delegatedSchedule = vi.fn()
+    const delegatedView = render(
+      <QuestionComposer matched={delegated.carrier} {...kit} scheduleWithdrawn={delegatedSchedule} />,
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /研究潜力型/ }))
+    fireEvent.change(screen.getByPlaceholderText('输入你的答案'), { target: { value: 'kept local' } })
+    expect(delegated.carrier.withdrawn()).toBe(false)
+    delegated.carrier.delegate()
+    delegatedView.unmount()
+    expect(delegatedSchedule).not.toHaveBeenCalled()
+  })
+
+  it('moves a withdrawn card once when two presentations unmount', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn((_text: string, pending: PendingQuestion) => pending.moveAnswers(() => true))
+    const first = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    const second = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    act(() => { lifetime.abort() })
+    first.unmount()
+    second.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith(
+      '选择重要信号（可多选）\n回答：系统设计',
+      carrier,
+    )
+  })
+
+  it('does not append when a withdrawn card has no answered question', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '跳过' }))
+    act(() => { lifetime.abort() })
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).not.toHaveBeenCalled()
+    expect(kitStore.getSnapshot()).toEqual({ progress: { index: 0, drafts: [] } })
+  })
+
+  it('does not move answers while rerendering after withdrawal', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    act(() => { lifetime.abort() })
+    view.rerender(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} t={seatOver(en, commonEn)} />)
+    await Promise.resolve()
+    expect(scheduleWithdrawn).not.toHaveBeenCalled()
+    expect(kitStore.getSnapshot().progress.drafts[0]?.selected).toEqual(['系统设计'])
+
+    view.unmount()
+    await Promise.resolve()
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith('选择重要信号（可多选）\nAnswer: 系统设计', carrier)
+  })
+
+  it('clears the draft when the plugin accepts answers for a retry', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const view = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+    fireEvent.click(screen.getByRole('checkbox', { name: '系统设计' }))
+    act(() => { lifetime.abort() })
+    view.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).toHaveBeenCalledExactlyOnceWith(
+      '选择重要信号（可多选）\n回答：系统设计',
+      carrier,
+    )
+    expect(kitStore.getSnapshot()).toEqual({ progress: { index: 0, drafts: [] } })
+  })
+
+  it('deletes an empty draft without scheduling a move', async () => {
+    const lifetime = new AbortController()
+    const carrier = new PendingQuestion(SID, [QUESTIONS[2]!], lifetime.signal)
+    void carrier.result.catch(() => {})
+    const scheduleWithdrawn = vi.fn(() => true)
+    const first = render(<QuestionComposer matched={carrier} {...kit} scheduleWithdrawn={scheduleWithdrawn} />)
+    act(() => { lifetime.abort() })
+    first.unmount()
+    await Promise.resolve()
+
+    expect(scheduleWithdrawn).not.toHaveBeenCalled()
+    expect(kitStore.getSnapshot()).toEqual({ progress: { index: 0, drafts: [] } })
+  })
 })
 
 describe('PendingQuestion domain face', () => {
@@ -429,6 +643,33 @@ describe('PendingQuestion domain face', () => {
       message: 'the user cancelled ask_user_question',
     })
     await expect(question.cancel()).rejects.toThrow(/already settled/)
+  })
+
+  it('tracks withdrawal and grants moving answers once', async () => {
+    const answered = new PendingQuestion(SID, QUESTIONS)
+    await answered.answer({ answers: [] })
+    expect(answered.withdrawn()).toBe(false)
+
+    const cancelled = new PendingQuestion(SID, QUESTIONS)
+    const cancelledResult = cancelled.result.catch(() => undefined)
+    await cancelled.cancel()
+    await cancelledResult
+    expect(cancelled.withdrawn()).toBe(false)
+
+    const delegated = new PendingQuestion(SID, QUESTIONS)
+    const delegatedResult = delegated.result.catch(() => undefined)
+    delegated.delegate()
+    await delegatedResult
+    expect(delegated.withdrawn()).toBe(false)
+
+    const aborted = new PendingQuestion(SID, QUESTIONS)
+    const abortedResult = aborted.result.catch(() => undefined)
+    aborted.abort(new Error('withdrawn'))
+    await abortedResult
+    expect(aborted.withdrawn()).toBe(true)
+    expect(aborted.moveAnswers(() => false)).toBe(false)
+    expect(aborted.moveAnswers(() => true)).toBe(true)
+    expect(aborted.moveAnswers(() => true)).toBe(false)
   })
 
   it('exposes its Client render identity and scoped request values', () => {

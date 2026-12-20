@@ -28,12 +28,15 @@
  * callers use the service's navigation methods.
  */
 import { randomUUID } from '@mutantcat/dsh-util-crypto'
+import { createSnapshotStore, type ObservableSnapshot } from '@mutantcat/dsh-client-store'
 import type { FloatRect, PaneId, TabId, TabRecord } from '@mutantcat/dsh-client-ui-dockkit'
 import { activeDockPaneId, canSplit, findContentTab, dockPaneIds, findTabPane, getPane } from '@mutantcat/dsh-client-ui-dockkit'
+import type { LayoutState } from '@mutantcat/dsh-client-ui-dockkit'
 import type { BoundActions } from '@mutantcat/dsh-client-ui-slots'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import type { SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightTabParamsFor } from './contract/params.ts'
 import { pageAddress } from './contract/seed.ts'
+import { readSidebarLayout } from './persistence.ts'
 import type { SidebarRightTabClaim, SidebarRightTabRegistry } from './tab-registry.ts'
 import { canCloseTab, type SidebarRightState, type SurfaceState } from './stores.ts'
 import type { createSidebarRightStore } from './stores.ts'
@@ -59,21 +62,34 @@ interface Adoption {
 /**
  * Create the public controller and the plugin-private store adoption callback.
  * Adoption reconciles restored records before any seat renders, then follows commits.
+ * The same handle names the Session currently on screen and reads the layout its
+ * seat will render, from an adopted store or, while unadopted, from saved storage.
  * @param tabs - registered tab types.
  * @param pin - resource retention for an occurrence's lifetime.
- * @returns the controller and plugin-owned adoption and scope-removal callbacks.
+ * @returns the controller; store adoption and scope removal; naming the on-screen Session, which answers whether the
+ *   name changed; and reading the layout a Session's seat renders.
  */
 export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin: PinResource): {
   controller: SidebarRightController
   adopt: (sessionId: SessionId, store: SidebarRightSurfaceStore) => () => void
   forget: (sessionId: SessionId) => void
+  show: (sessionId: SessionId | undefined) => boolean
+  recorded: (sessionId: SessionId) => LayoutState | undefined
 } {
   const adopted = new Map<SessionId, Adoption>()
   const inventory = new SidebarTabInventory()
-  const controller = new SidebarRightController(tabs, pin, adopted, inventory.source)
+  const onScreen = createSnapshotStore<SessionId | undefined>(undefined)
+  const controller = new SidebarRightController(tabs, pin, adopted, inventory.source, onScreen)
   return {
     controller,
     forget: (sessionId) => { inventory.remove(sessionId) },
+    show: (sessionId) => {
+      if (onScreen.getSnapshot() === sessionId) return false
+      onScreen.set(sessionId)
+      return true
+    },
+    recorded: sessionId =>
+      (adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId] ?? readSidebarLayout(sessionId))?.layout,
     adopt(sessionId, store) {
       adopted.get(sessionId)?.unsubscribe()
       const sync = (): void => {
@@ -216,6 +232,8 @@ export interface ISidebarRight {
 export class SidebarRightController implements ISidebarRight {
   /** Open tab metadata across saved and adopted Sessions, independent of visible seats. */
   readonly openTabs: SidebarTabInventory['source']
+  /** The Session this controller last reported as on screen, or undefined when no Session is shown. */
+  readonly mounted: ObservableSnapshot<SessionId | undefined>
   private binding: SidebarRightBinding | undefined
   private readonly closeHandlers = new Map<string, SidebarRightCloseHandler>()
 
@@ -242,14 +260,17 @@ export class SidebarRightController implements ISidebarRight {
    * @param pin - `ctx.resources.pin`, which the Tab domain holds addresses with.
    * @param adopted - plugin-owned session stores used by occurrence actions.
    * @param openTabs - plugin-owned metadata source across saved and adopted layouts.
+   * @param mounted - plugin-owned on-screen Session name.
    */
   constructor(
     private readonly tabs: SidebarRightTabRegistry,
     pin: PinResource,
     private readonly adopted = new Map<SessionId, Adoption>(),
     openTabs: SidebarTabInventory['source'] = new SidebarTabInventory().source,
+    mounted: ObservableSnapshot<SessionId | undefined> = createSnapshotStore<SessionId | undefined>(undefined),
   ) {
     this.openTabs = openTabs
+    this.mounted = mounted
     this.tabDomain = new TabDomain(this, pin)
   }
 
@@ -276,6 +297,14 @@ export class SidebarRightController implements ISidebarRight {
       // still ours may be cleared.
       if (this.binding === binding) this.binding = undefined
     }
+  }
+
+  /**
+   * The Session whose seat currently publishes a command binding.
+   * @returns the bound Session id, or `undefined` while no seat is mounted.
+   */
+  bound(): SessionId | undefined {
+    return this.binding?.sessionId
   }
 
   /**
@@ -426,7 +455,7 @@ export class SidebarRightController implements ISidebarRight {
    * @returns the record, or `undefined` with no mounted surface.
    */
   active(): TabRecord | undefined {
-    const layout = this.mounted()?.layout
+    const layout = this.mountedSurface()?.layout
     if (layout === undefined) return undefined
     const { activeTabId } = getPane(layout, layout.activePaneId)
     return Object.values(layout.tabs).find(tab => tab.id === activeTabId)
@@ -437,7 +466,7 @@ export class SidebarRightController implements ISidebarRight {
    * @returns `true` while expanded; `false` while collapsed or with no mounted surface.
    */
   isExpanded(): boolean {
-    return this.mounted()?.layout.expanded ?? false
+    return this.mountedSurface()?.layout.expanded ?? false
   }
 
   /** Collapse an expanded column, or expand a collapsed one. */
@@ -452,7 +481,7 @@ export class SidebarRightController implements ISidebarRight {
    */
   focus(tabId: TabId): void {
     const { sessionId, actions } = this.require()
-    if (this.mounted()?.layout.tabs[tabId] === undefined) return
+    if (this.mountedSurface()?.layout.tabs[tabId] === undefined) return
     actions.focusTab(sessionId, tabId)
   }
 
@@ -463,7 +492,7 @@ export class SidebarRightController implements ISidebarRight {
    */
   split(paneId?: PaneId): PaneId | undefined {
     const { sessionId, actions, canSplitPane } = this.require()
-    const layout = this.mounted()?.layout
+    const layout = this.mountedSurface()?.layout
     if (layout === undefined) return undefined
     const target = paneId ?? activeDockPaneId(layout)
     const node = layout.nodes[target]
@@ -481,7 +510,7 @@ export class SidebarRightController implements ISidebarRight {
    */
   float(tabId: TabId, rect?: FloatRect): void {
     const { sessionId, actions } = this.require()
-    const layout = this.mounted()?.layout
+    const layout = this.mountedSurface()?.layout
     if (layout === undefined || layout.tabs[tabId] === undefined) return
     if (findTabPane(layout, tabId).host !== 'dock') return
     actions.floatTab(sessionId, tabId, rect)
@@ -493,7 +522,7 @@ export class SidebarRightController implements ISidebarRight {
    */
   dock(paneId: PaneId): void {
     const { sessionId, actions } = this.require()
-    const node = this.mounted()?.layout.nodes[paneId]
+    const node = this.mountedSurface()?.layout.nodes[paneId]
     if (node === undefined || node.kind !== 'pane' || node.host !== 'float') return
     actions.unfloatPane(sessionId, paneId)
   }
@@ -520,7 +549,7 @@ export class SidebarRightController implements ISidebarRight {
   }
 
   /** The mounted session's surface; `undefined` without a seat or before its first open. */
-  private mounted(): SurfaceState | undefined {
+  private mountedSurface(): SurfaceState | undefined {
     const { binding } = this
     return binding === undefined ? undefined : binding.surfaces[binding.sessionId]
   }

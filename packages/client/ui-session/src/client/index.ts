@@ -522,9 +522,8 @@ export class UiSession extends Service {
       const previous = this.running.get(id)
       if (previous === undefined) this.running.set(id, row.running)
       else if (previous !== row.running) this.observeRunning(id, row.running)
-      // A park is event-established; the baseline can only introduce one, so a
-      // resume keeps clearing it through its own status event.
       if (row.paused) this.paused.add(id)
+      else this.paused.delete(id)
       if ((row.retainedBy.mainView ?? 0) > 0) this.completionUnread.delete(id)
     }
     if (list.phase === 'ready') {

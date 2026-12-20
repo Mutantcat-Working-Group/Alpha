@@ -46,6 +46,8 @@ kind: "package-reference"
 
 `SessionObservation.eventState` 说明事件值是独立拥有的还是已深度冻结的。fork 可以直接采用 `shared-frozen` 事件而无需复制；`detached` 值仍由调用方独立拥有。
 
+冷路径 `SessionObservation` 还携带 `persistedEventCount`：只读补齐在内存中追加中断轮次闭合事件之前的持久事件数量。实时观察省略该字段。创建持久化派生会话的调用方通过它区分持久事件与读取时修复事件。
+
 ### 过滤器
 
 `SessionResultFilter` 按 id、可空 cwd、创建时间范围、可空父级或来源可用性缩小会话范围；`SessionEventResultFilter` 按 seq/时间范围、事件类型、表层或字面文本缩小事件范围。过滤器数组使用 AND 连接，同一子句内的列表值使用 OR；空列表值不匹配任何内容，范围包含端点，格式错误的范围或未知的封闭联合值以 `SESSION_QUERY_INVALID_FILTER` 失败。
@@ -111,7 +113,7 @@ kind: "package-reference"
 
 ### 观察缓存
 
-`observeSession` 不经过列表预检直接构建定点观察。实时观察以当前日志长度固定 cut，并在首次读取时才物化 `events`，因此只需要 header、cursor 或 projection 的消费者永远不会复制日志；日志只会追加，所以延后的首次读取得到的仍然正好是该前缀。冷路径先对存储会话执行 `stat`，再查询自有的有界缓存，缓存键为持久化实例加 `stat` 修订：修订未变则复用已恢复的未发布 Session，不再重读日志；修订变化或持久化实例被替换则经句柄 seam 重新加载并替换条目。缓存最多保留 `preparedSessionCacheSize` 个条目，且总存储字节不超过 `preparedSessionCacheMaxBytes`，并按最久未用淘汰；被活跃观察租约钉住的条目从不被淘汰，单条超过字节预算的条目只服务当前活跃租约而不进入持久缓存。`stat` 未提供 `sizeBytes` 的后端按零字节计算；读取中途转为实时的会话会重试实时路径。
+`observeSession` 不经过列表预检直接构建定点观察。实时观察以当前日志长度固定 cut，并在首次读取时才物化 `events`，因此只需要 header、cursor 或 projection 的消费者永远不会复制日志；日志只会追加，所以延后的首次读取得到的仍然正好是该前缀。冷路径先对存储会话执行 `stat`，再查询自有的有界缓存，缓存键为持久化实例加 `stat` 修订：修订未变则复用已恢复的未发布 Session（包括其 `persistedEventCount`），不再重读日志；修订变化或持久化实例被替换则经句柄 seam 重新加载并替换条目。缓存最多保留 `preparedSessionCacheSize` 个条目，且总存储字节不超过 `preparedSessionCacheMaxBytes`，并按最久未用淘汰；被活跃观察租约钉住的条目从不被淘汰，单条超过字节预算的条目只服务当前活跃租约而不进入持久缓存。`stat` 未提供 `sizeBytes` 的后端按零字节计算；读取中途转为实时的会话会重试实时路径。
 
 ### 读取与追踪
 

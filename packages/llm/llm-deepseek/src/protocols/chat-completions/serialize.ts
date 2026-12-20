@@ -212,7 +212,9 @@ function serializeAssistant(message: Message): WireMessage {
     .map(block => ({
       id: block.id,
       type: 'function' as const,
-      function: { name: block.name, arguments: block.arguments },
+      // Older journals recorded no-argument calls with an empty string; Chat
+      // Completions gateways expect a JSON object string such as "{}".
+      function: { name: block.name, arguments: block.arguments === '' ? '{}' : block.arguments },
     }))
 
   return {

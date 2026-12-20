@@ -3,7 +3,9 @@
 import type { Context } from '@mutantcat/cordis'
 import type { SessionConfigOption, SessionConfigValueId } from '@agentclientprotocol/sdk'
 import { installModelSelection, type ModelSelection, type ModelSelectionRef } from '@mutantcat/dsh-agent'
-import { ReasoningEffortId, type LlmCallConfig, type LlmRuntime } from '@mutantcat/dsh-llm'
+import {
+  ReasoningEffortId, sanitizeModelSelection, type LlmCallConfig, type LlmRuntime,
+} from '@mutantcat/dsh-llm'
 
 const MODEL_CONFIG_ID = 'model'
 const REASONING_CONFIG_ID = 'reasoning_effort'
@@ -147,7 +149,7 @@ export class AcpModelControl {
     let resolved: ModelSelection
     let routeAvailable = true
     try {
-      resolved = await this.resolveSelection(selected, signal)
+      resolved = await this.resolveSelection(selected, signal, true)
       this.hasResolvedState = true
     } catch (error: unknown) {
       if (!this.hasResolvedState) throw error
@@ -221,8 +223,21 @@ export class AcpModelControl {
   }
 
   /** Validate an exact route and retain only Agent-owned selection fields. */
-  private async resolveSelection(selection: ModelSelection, signal?: AbortSignal): Promise<ModelSelection> {
-    const resolved: LlmCallConfig = await this.llm.resolveCallConfig(selection, signal)
+  private async resolveSelection(
+    selection: ModelSelection,
+    signal?: AbortSignal,
+    sanitizeStoredEffort = false,
+  ): Promise<ModelSelection> {
+    const requested: LlmCallConfig = sanitizeStoredEffort
+      ? await sanitizeModelSelection(this.llm, selection, signal)
+      : {
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: selection.reasoningEffort }),
+      }
+    const resolved: LlmCallConfig = await this.llm.resolveCallConfig(requested, signal)
     return {
       provider: resolved.provider,
       model: resolved.model,

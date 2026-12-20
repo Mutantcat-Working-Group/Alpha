@@ -7,8 +7,9 @@
 import { describe, expect, it } from 'vitest'
 import { deepFreeze } from '@mutantcat/dsh-util-values'
 import { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from '../src/call-config.ts'
+import { sanitizeModelSelection } from '../src/model-selection.ts'
 import { ReasoningEffortId } from '../src/brand.ts'
-import type { GenerateOptions } from '../src/types.ts'
+import type { GenerateOptions, LlmResolvedModelInfo } from '../src/types.ts'
 
 describe('callConfigEquals', () => {
   it('compares every field, including the stop list element-wise', () => {
@@ -98,5 +99,96 @@ describe('agent-loop request identity', () => {
     expect(markAgentLoopRequest(request)).toBe(request)
     expect(isAgentLoopRequest(request)).toBe(true)
     expect(isAgentLoopRequest(copy)).toBe(false)
+  })
+})
+
+describe('sanitizeModelSelection', () => {
+  function runtime(reasoning: LlmResolvedModelInfo['reasoning'] | Error) {
+    return {
+      resolveModelInfo: () => reasoning instanceof Error
+        ? Promise.reject(reasoning)
+        : Promise.resolve({
+          provider: 'route',
+          id: 'model',
+          name: 'Model',
+          ...(reasoning === undefined ? {} : { reasoning }),
+        }),
+    }
+  }
+
+  it('keeps an advertised reasoning effort unchanged', async () => {
+    const llm = runtime({ efforts: [{ id: ReasoningEffortId('high'), name: 'High' }] })
+    await expect(sanitizeModelSelection(llm, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    })).resolves.toEqual({
+      provider: 'route', model: 'model', reasoningEffort: ReasoningEffortId('high'),
+    })
+  })
+
+  it('drops a saved effort when the model does not advertise it', async () => {
+    const withoutReasoning = runtime(undefined)
+    await expect(sanitizeModelSelection(withoutReasoning, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    })).resolves.toEqual({ provider: 'route', model: 'model' })
+    const stale = runtime({ efforts: [{ id: ReasoningEffortId('medium'), name: 'Medium' }] })
+    await expect(sanitizeModelSelection(stale, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    })).resolves.toEqual({ provider: 'route', model: 'model' })
+  })
+
+  it('leaves an exact-model metadata failure visible to the real request', async () => {
+    const llm = runtime(new Error('metadata endpoint unavailable'))
+    await expect(sanitizeModelSelection(llm, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    })).resolves.toEqual({
+      provider: 'route', model: 'model', reasoningEffort: ReasoningEffortId('high'),
+    })
+  })
+
+  it('propagates cancellation from the metadata lookup instead of retaining a stale effort', async () => {
+    const controller = new AbortController()
+    const cancelled = new Error('cancelled')
+    const llm = {
+      resolveModelInfo: () => {
+        controller.abort(cancelled)
+        return Promise.reject(new DOMException('aborted', 'AbortError'))
+      },
+    }
+    await expect(sanitizeModelSelection(llm, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    }, controller.signal)).rejects.toBe(cancelled)
+  })
+
+  it('propagates cancellation even when metadata resolution ignores the abort signal', async () => {
+    const controller = new AbortController()
+    const cancelled = new Error('cancelled after metadata resolved')
+    const llm = {
+      resolveModelInfo: () => {
+        controller.abort(cancelled)
+        return Promise.resolve({
+          provider: 'route',
+          id: 'model',
+          name: 'Model',
+          reasoning: { efforts: [{ id: ReasoningEffortId('high'), name: 'High' }] },
+        })
+      },
+    }
+    await expect(sanitizeModelSelection(llm, {
+      provider: 'route', model: 'model', reasoningEffort: 'high',
+    }, controller.signal)).rejects.toBe(cancelled)
+  })
+
+  it('omits an absent effort without resolving metadata', async () => {
+    let calls = 0
+    const llm = {
+      resolveModelInfo: () => {
+        calls += 1
+        return Promise.reject(new Error('must not be called'))
+      },
+    }
+    await expect(sanitizeModelSelection(llm, {
+      provider: 'route', model: 'model',
+    })).resolves.toEqual({ provider: 'route', model: 'model' })
+    expect(calls).toBe(0)
   })
 })

@@ -56,7 +56,9 @@ While the panel is hidden, one button in the conversation header's corner seat (
 
 The panel takes the conversation's ground colour and content font sizes rather than a raised layer of its own: it is a column of the page, not a card over it.
 
-The `rightbar` entry is a root-scoped controller. It reads `usePanelInfo` and mounts the Session-scoped `rightbar.session` subtree only while the Conversation is selected. Switching to a global panel hides the right Sidebar and releases its frame track without deleting the Session's tab state.
+The `rightbar` entry is a root-scoped controller. It reads `usePanelInfo` and mounts the Session-scoped `rightbar.session` subtree only while the Conversation is selected. Switching to a global panel hides the right Sidebar and releases its frame track without deleting the Session's tab state. The controller also reports the frame width's automatic fullscreen rule at root, independent of a mounted Session.
+
+Before React renders a Session change, the same controller names the arriving Session and reports its saved or adopted presentation with an instant frame update. This keeps a Session's restored reading position measured in that Session's columns. A Session seat reports only while that Session is on screen; a late report from a departing Session is ignored. If the on-screen seat unmounts or crashes while its Session remains selected, it releases the frame track, and a slot registration that cannot draw the seat retains no track.
 
 <a id="state"></a>
 ## State

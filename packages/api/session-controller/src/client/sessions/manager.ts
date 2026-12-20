@@ -425,6 +425,7 @@ export class SessionManager {
           for (const s of this.summaries) {
             const session = this.sessions.get(s.sessionId)
             if (session === undefined) continue
+            session.handleRemoved(false)
             session.handleBlank(s.blank)
             session.handleRunning(s.running)
             session.handlePaused(s.paused ?? false)
@@ -642,7 +643,9 @@ export class SessionManager {
    */
   handleSessionAdded(summary: SessionSummary): void {
     this.mergeSummary(summary)
-    this.sessions.get(summary.sessionId)?.handleBlank(summary.blank)
+    const session = this.sessions.get(summary.sessionId)
+    session?.handleRemoved(false)
+    session?.handleBlank(summary.blank)
     const projections = summary.projections
     if (projections !== undefined) {
       const store = this.projectionStore(summary.sessionId)
@@ -673,7 +676,7 @@ export class SessionManager {
     if (durableSubagent) {
       this.sessions.get(sessionId)?.handleRunning(false)
       this.sessions.get(sessionId)?.handlePaused(false)
-    } else this.sessions.get(sessionId)?.handleRemoved()
+    } else this.sessions.get(sessionId)?.handleRemoved(true)
     this.jobsBySession.delete(sessionId)
     if (!durableSubagent) this.projectionStores.delete(sessionId)
     const inflightCatalog = this.catalogInflight.get(sessionId)
@@ -839,6 +842,7 @@ export class SessionManager {
       const prev = this.entryCache.get(entry.sessionId)
       if (
         prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
+        && prev.paused === entry.paused
         && prev.blank === entry.blank
         && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
         && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth

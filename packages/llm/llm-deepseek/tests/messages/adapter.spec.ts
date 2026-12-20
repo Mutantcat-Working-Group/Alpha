@@ -115,7 +115,7 @@ describe('direct Messages HTTP', () => {
     expect(http.requests[0]).toMatchObject({ path: '/anthropic/v1/messages', headers: {
       'x-api-key': 'test-key', 'anthropic-version': '2023-06-01',
       'user-agent': expect.stringContaining('alpha/') as string,
-    }, body: { thinking: { type: 'enabled' }, output_config: { effort: 'high' } } })
+    }, body: { thinking: { type: 'disabled' } } })
     expect(http.requests[0]?.headers).not.toHaveProperty('x-deepseek-harness-user-id')
     expect(http.requests[0]?.headers).not.toHaveProperty('x-deepseek-harness-session-id')
     expect(http.requests[0]?.headers).not.toHaveProperty('x-deepseek-harness-compact')

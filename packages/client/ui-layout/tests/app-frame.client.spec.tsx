@@ -508,6 +508,23 @@ describe('AppFrame pointer resizing', () => {
     expect(tracks(frame)[1]).toBe(300)
   })
 
+  it('keeps a conceded right preference on a press without travel', () => {
+    const { frame, instance, rightOwner } = mountFrame()
+    act(() => { instance.actions.openRightbar(true, false) })
+    resize(1100)
+    const handle = handleFor(frame, 'rightbar')
+    pointer(handle, 'pointerdown', 680)
+    pointer(handle, 'pointermove', 680)
+    act(flushFrames)
+    pointer(handle, 'pointerup', 680)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(864)
+    expect(rightOwner().width).toBe(420)
+    pointer(handle, 'pointerdown', 680)
+    pointer(handle, 'pointermove', 700)
+    pointer(handle, 'pointerup', 680)
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(420)
+  })
+
   it('commits the pointerup coordinate and cancels its pending animation frame', () => {
     const { frame, instance } = mountFrame()
     const handle = handleFor(frame, 'sidebar')

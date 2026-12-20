@@ -1,5 +1,5 @@
 /** Question composer props and one pending Remote waterfall response. */
-import type { PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@mutantcat/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore } from '@mutantcat/dsh-client-ui-slots'
 // The client module declares the conversation.composer SlotMap entry required by PropsRuntime.
 import type { ToolCallId } from '@mutantcat/dsh-llm/brand'
 import type { SessionId } from '@mutantcat/dsh-session/types'
@@ -127,6 +127,9 @@ export class PendingQuestion {
   readonly #onAbort: (() => void) | undefined
   readonly #delegated = Symbol('pending question delegated')
   #settled = false
+  #withdrawn = false
+  #answersMoved = false
+  #movingAnswers = false
 
   /**
    * @param sessionId - Agent/Session identity owning the scoped request.
@@ -199,7 +202,44 @@ export class PendingQuestion {
    */
   abort(reason: unknown): void {
     if (this.#settled) return
+    this.#withdrawn = true
     this.finish(() => { this.#reject(reason) })
+  }
+
+  /**
+   * Whether the request ended before this Client settled it: the Host withdrew
+   * it, as a stopped turn does, or the delivery lifetime ended.
+   * @returns true when the request was withdrawn before an answer, cancel, or delegation.
+   */
+  withdrawn(): boolean {
+    return this.#withdrawn
+  }
+
+  /**
+   * Whether the user already moved any typed answers out of this withdrawn card.
+   * @returns true after the first accepted move.
+   */
+  answersMoved(): boolean {
+    return this.#answersMoved
+  }
+
+  /**
+   * Move this withdrawn card's answers to the Session composer once.
+   * Presentations of the same card ask as they leave; only the first accepted
+   * move consumes the opportunity. A refused move leaves it available.
+   * @param move - writes the formatted answers to the composer.
+   * @returns whether this call moved the answers.
+   */
+  moveAnswers(move: () => boolean): boolean {
+    if (this.#answersMoved || this.#movingAnswers) return false
+    this.#movingAnswers = true
+    try {
+      if (!move()) return false
+      this.#answersMoved = true
+      return true
+    } finally {
+      this.#movingAnswers = false
+    }
   }
 
   private finish(settle: () => void): void {
@@ -226,5 +266,16 @@ export type QuestionComposerProps =
   PropsRuntime<'conversation.composer'>
   & PropsStore<ReturnType<typeof createQuestionDraftStore>>
   & PropsRenderSlots<'conversation.plan-review.actions'>
+  & InjectFace<{
+    /**
+     * Preserve typed answers when a pending request is withdrawn before the
+     * Client answers it. The plugin appends immediately when the composer is
+     * writable and retries after a busy composer returns to plain.
+     * @param text - formatted answers to append to the Session composer.
+     * @param pending - withdrawn request owning the answers.
+     * @returns whether the answers were accepted or scheduled for retry.
+     */
+    scheduleWithdrawn: (text: string, pending: PendingQuestion) => boolean
+  }>
   & { matched: QuestionWait }
   & PropsLocale<'question'>

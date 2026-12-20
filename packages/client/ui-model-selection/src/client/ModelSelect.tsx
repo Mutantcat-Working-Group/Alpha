@@ -219,6 +219,7 @@ export function ModelSelect(
      right edges (x = rect.right - width), so the measure-and-clamp plumbing repeats. */
   useLayoutEffect(() => {
     if (!open) { setMenuPos(null); return }
+    let lastPlaced: { left: number; top: number } | null = null
     const place = (): void => {
       /* v8 ignore next 2 -- the trigger ref is attached whenever the menu is open. */
       const rect = (seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current)?.getBoundingClientRect()
@@ -230,6 +231,8 @@ export function ModelSelect(
       let y = rect.top - 8 - lh
       if (lw > 0) x = Math.min(Math.max(x, MARGIN), window.innerWidth - lw - MARGIN)
       if (lh > 0) y = Math.min(Math.max(y, MARGIN), window.innerHeight - lh - MARGIN)
+      if (lastPlaced?.left === x && lastPlaced.top === y) return
+      lastPlaced = { left: x, top: y }
       setMenuPos({ left: x, top: y })
     }
     // First run measures the hidden pre-render (same commit as `open`), so
@@ -237,7 +240,29 @@ export function ModelSelect(
     place()
     window.addEventListener('scroll', place, true)
     window.addEventListener('resize', place)
+    // A sticky composer can move while the transcript grows without either
+    // event. WebKit's fixed menu then stays behind the trigger; re-measuring
+    // each frame keeps the card with the button while CSS `position-area`
+    // remains unavailable on older desktop WebViews.
+    let frame: number | undefined
+    let lastRect = (seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current)?.getBoundingClientRect()
+    const trackTrigger = (): void => {
+      const trigger = seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current
+      const next = trigger?.getBoundingClientRect()
+      if (next === undefined) return
+      if (lastRect === undefined
+        || next.left !== lastRect.left || next.top !== lastRect.top
+        || next.width !== lastRect.width || next.height !== lastRect.height) {
+        lastRect = next
+        place()
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        frame = requestAnimationFrame(trackTrigger)
+      }
+    }
+    if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(trackTrigger)
     return () => {
+      if (frame !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }

@@ -8,6 +8,7 @@
  * presenter, which projects ctx.theme snapshots onto document.body.
  */
 import type { Context as ClientContext } from '@mutantcat/cordis'
+import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import type {} from '@mutantcat/dsh-client-locale/client'
 import type {} from '@mutantcat/dsh-client-ui-renderer/client'
 import type {} from '@mutantcat/dsh-client-ui-session/client'
@@ -15,7 +16,7 @@ import type {} from '@mutantcat/dsh-client-ui-theme/client'
 import type { HostObservable, SnapshotSelectorHook } from '@mutantcat/dsh-client-ui-slots'
 import type { PanelInfo } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
-import { createLayoutStore } from './stores.ts'
+import { createLayoutStore, LAYOUT_WIDTHS_STORAGE_KEY, saveLayoutWidths } from './stores.ts'
 import { LayoutController } from './service.ts'
 import { ThemePresenter } from './theme-presenter.ts'
 
@@ -129,18 +130,20 @@ export const inject = ['slots', 'theme', 'locale']
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
-    const handle = createLayoutStore()
+    const savedWidths = createSnapshotStore<unknown>(null, { persist: { name: LAYOUT_WIDTHS_STORAGE_KEY } })
+    const handle = createLayoutStore(savedWidths.getSnapshot())
     const instance = handle.create()
     const store: typeof handle = { ...handle, create: () => instance }
-    const layout = new LayoutController(instance.actions, id =>
-      ctx.slots.entries('main').some(entry => entry.options.key === id))
-    const retainMainPanels = (): void => {
-      instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
-        entry.options.key === undefined ? [] : [entry.options.key]))
-    }
+    const disposeWidths = saveLayoutWidths(instance, savedWidths)
     const panelInfo: HostObservable<PanelInfo> = {
       getSnapshot: () => instance.getSnapshot().panelInfo,
       subscribe: listener => instance.subscribe(listener),
+    }
+    const layout = new LayoutController(instance.actions, id =>
+      ctx.slots.entries('main').some(entry => entry.options.key === id), panelInfo)
+    const retainMainPanels = (): void => {
+      instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
+        entry.options.key === undefined ? [] : [entry.options.key]))
     }
     const disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo } })
     const disposeService = ctx.reflect.provide('layout', layout)
@@ -162,6 +165,7 @@ export function apply(ctx: ClientContext): void {
       disposePanels()
       disposeRegistration()
       disposePanelInfo()
+      disposeWidths()
       // provide()'s disposer settles asynchronously; teardown is synchronous fire-and-forget.
       void disposeService()
     }

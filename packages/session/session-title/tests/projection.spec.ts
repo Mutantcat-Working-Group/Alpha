@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
 import { createUserMessage } from '@mutantcat/dsh-llm'
 import SessionStore, { SessionId, SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
 import type { Session, SessionSeq as SessionSeqType } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
-import SessionTitleService from '@mutantcat/dsh-session-title'
+import SessionTitleService, { SessionTitleProviderId } from '@mutantcat/dsh-session-title'
 
 const CONFIG = { fallbackMaxWords: 8, fallbackMaxBytes: 64, maxTitleBytes: 256 }
 
@@ -126,5 +126,123 @@ describe('title projection unit', () => {
         val: { first: { seq: 1, text: 'first' }, count: 1, lastSeq: 1 },
       },
     }, [], SessionLogOffset(0), session.header, session.inheritedEventCount)).not.toThrow()
+  })
+})
+
+describe('host-only title snapshot projection', () => {
+  it('does not read or copy full session history for get() or user-message handling', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Initial prompt' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    ctx.sessionTitle.rename(session, 'Long history title')
+    for (let turn = 2; turn <= 2_000; turn++) session.append('turn/start', { turn })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    const original = session.snapshotEvents.bind(session)
+    const copiedLengths: number[] = []
+    const spy = vi.spyOn(session, 'snapshotEvents').mockImplementation(() => {
+      const events = original()
+      copiedLengths.push(events.length)
+      return events
+    })
+    try {
+      expect(ctx.sessionTitle.get(session)?.title).toBe('Long history title')
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'Later prompt' }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      expect(copiedLengths).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('keeps one snapshot reference across unrelated events and replaces it on a title event', async () => {
+    const { ctx, session } = await harness(true)
+    session.append('turn/start', { turn: 1 })
+    expect(ctx.sessionTitle.get(session)).toBeUndefined()
+    const message = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Title source' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const firstSeq = session.append('session/title', {
+      title: 'First snapshot',
+      messageSeqs: [message.seq],
+      source: { kind: 'fallback' },
+    }).seq
+    const first = ctx.sessionTitle.get(session)
+    expect(first).toMatchObject({
+      title: 'First snapshot',
+      messageSeqs: [message.seq],
+      source: { kind: 'fallback' },
+      eventSeq: firstSeq,
+    })
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(ctx.sessionProjections.snapshot(session).values).not.toHaveProperty('titleSnapshot')
+
+    session.append('turn/start', { turn: 2 })
+    expect(ctx.sessionTitle.get(session)).toBe(first)
+
+    const secondSeq = session.append('session/title', {
+      title: 'Second snapshot',
+      messageSeqs: [message.seq],
+      source: {
+        kind: 'provider',
+        provider: SessionTitleProviderId('title-snapshot-provider'),
+        model: { provider: 'aux', model: 'title-model' },
+      },
+    }).seq
+    const second = ctx.sessionTitle.get(session)
+    expect(second).not.toBe(first)
+    expect(second).toMatchObject({
+      title: 'Second snapshot',
+      eventSeq: secondSeq,
+      source: {
+        kind: 'provider',
+        provider: SessionTitleProviderId('title-snapshot-provider'),
+      },
+    })
+  })
+
+  it('checkpoints, restores, and validates the host-only snapshot', async () => {
+    const { ctx, session } = await harness(true)
+    expect(ctx.sessionTitle.get(session)).toBeUndefined()
+    expect(ctx.sessionProjections.checkpoint(session).titleSnapshot).toEqual({ ver: 1, seq: -1, val: null })
+
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'Logged title source' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const titleEvent = session.append('session/title', {
+      title: 'Log title',
+      messageSeqs: [],
+      source: { kind: 'user' },
+    })
+    const row = ctx.sessionProjections.checkpoint(session).titleSnapshot
+    expect(row?.val).toMatchObject({
+      title: 'Log title',
+      messageSeqs: [],
+      source: { kind: 'user' },
+    })
+
+    const events = session.snapshotEvents()
+    const checkpoint = ctx.sessionProjections.checkpoint(session)
+    const restored = ctx.sessionProjections.restore(
+      checkpoint, events.slice(titleEvent.seq), SessionLogOffset(titleEvent.seq), session.header, session.inheritedEventCount,
+    )
+    expect(restored.checkpoint.titleSnapshot?.val).toEqual(row?.val)
+
+    const cached = ctx.sessionTitle.get(session)!
+    expect(ctx.sessionProjections.restore(
+      checkpoint, events, SessionLogOffset(0), session.header, session.inheritedEventCount,
+    ).checkpoint.titleSnapshot?.val).toEqual(cached)
+
+    expect(() => ctx.sessionProjections.restore({
+      ...checkpoint,
+      titleSnapshot: { ver: 1, seq: titleEvent.seq, val: { ...cached, title: '' } },
+    }, events, SessionLogOffset(0), session.header, session.inheritedEventCount)).toThrow()
   })
 })

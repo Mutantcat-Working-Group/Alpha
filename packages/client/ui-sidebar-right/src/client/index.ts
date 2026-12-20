@@ -33,7 +33,7 @@ import { GuideBody, type GuideInjected } from './tabs/guide/GuideBody.tsx'
 import { GuideTitle } from './tabs/guide/GuideTitle.tsx'
 import { ExpandButton } from './shell/ExpandButton.tsx'
 import { RightbarSeat, type SidebarRightInjected } from './shell/SidebarRight.tsx'
-import { RightbarRoot } from './shell/RightbarRoot.tsx'
+import { RightbarRoot, type RightbarRootInjected } from './shell/RightbarRoot.tsx'
 import { createSidebarRightController, type SidebarRightController } from './service.ts'
 import { SidebarRightTabRegistry } from './tab-registry.ts'
 import { createSidebarRightStore } from './stores.ts'
@@ -44,6 +44,7 @@ import type { TabId } from '@mutantcat/dsh-client-ui-dockkit'
 import { defaultSeed } from './contract/seed.ts'
 
 export type { RightbarSeatProps, SidebarRightInjected, SidebarRightPresentation } from './shell/SidebarRight.tsx'
+export type { RightbarRootInjected } from './shell/RightbarRoot.tsx'
 export type { GuideBodyProps, GuideInjected } from './tabs/guide/GuideBody.tsx'
 export type { ExpandButtonProps } from './shell/ExpandButton.tsx'
 export type { SidebarRightState, SurfaceState } from './stores.ts'
@@ -74,7 +75,7 @@ export type { SidebarRightOpenTab } from './tab-inventory.ts'
 const NS = 'sidebarRight'
 
 /** Required browser services: the slot registry, the frame's panel actions, copy, and the resource model. */
-export const inject = ['slots', 'layout', 'locale', 'resources']
+export const inject = ['slots', 'layout', 'locale', 'resources', 'uiSession']
 
 declare module '@mutantcat/cordis' {
   interface Context {
@@ -102,10 +103,16 @@ export function apply(ctx: ClientContext): void {
   // its own apply top level for the same reason.
   const t = ctx.locale.bind(NS)
   const tabs = new SidebarRightTabRegistry(ctx)
-  const { controller, adopt, forget } = createSidebarRightController(
+  const { controller, adopt, forget, show, recorded } = createSidebarRightController(
     tabs,
     (address, signal) => { ctx.resources.pin(address, signal) },
   )
+  // The automatic fullscreen rule as the right column last rendered it: the
+  // frame hands the column its width as an owner prop at every width, with or
+  // without a Session. It reads false until the column's first render.
+  let autoFullscreen = false
+  let reportAutoFullscreen: (autoFullscreen: boolean) => void = () => {}
+  const layout: ILayout = ctx.layout
   const disposeRegistry = ctx.reflect.provide('sidebarRightTabs', tabs)
   const disposeService = ctx.reflect.provide('sidebarRight', controller)
   // Registered first, so it tears down last: the faces outlive every seat and
@@ -119,6 +126,62 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-sidebar-right: service faces')
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-sidebar-right: dictionaries')
+
+  // The current Session and the frame's selected panel are the two sources that
+  // decide whether `rightbar.session` is on screen. Both notify before React
+  // renders their change, so the service names the arriving Session before any
+  // component of that commit reads it, and its seat mints the Session's store in
+  // the same render. The frame gets that Session's presentation in the same
+  // step, from the layout its seat will render: the commit that shows a Session
+  // also restores its Conversation's reading position, which must be measured in
+  // that Session's columns. A column or seat that crashed has retired its
+  // registration for every Session; no panel is reported while nothing can draw
+  // one.
+  ctx.effect(() => {
+    const current = ctx.uiSession.adapter.current
+    const drawn = (name: 'rightbar' | 'rightbar.session'): boolean =>
+      ctx.slots.entries(name).length === 0 || ctx.slots.entriesOfSlot(name).length > 0
+    const present = (sessionId: SessionId | undefined, instant: boolean, autoFullscreenChanged = false): void => {
+      const changed = show(sessionId)
+      if (!changed && !autoFullscreenChanged) return
+      const arriving = sessionId !== undefined && drawn('rightbar') && drawn('rightbar.session')
+        ? recorded(sessionId)
+        : undefined
+      if (arriving?.expanded === true) {
+        layout.openRightbar(!autoFullscreen, autoFullscreen || arriving.mode === 'fullscreen', instant)
+      } else {
+        layout.closeRightbar(instant)
+      }
+    }
+    const visibleSession = (): SessionId | undefined => (
+      layout.panelInfo.getSnapshot().activePanelId === null
+        ? current.getSnapshot().key as SessionId | undefined
+        : undefined
+    )
+    const sync = (): void => {
+      present(visibleSession(), true)
+    }
+    const report = (value: boolean): void => {
+      if (autoFullscreen === value) return
+      autoFullscreen = value
+      // The column can report a narrower width before the arriving Session
+      // seat's layout effect publishes its own presentation. Reconcile the
+      // already-selected Session immediately so a narrow first paint never
+      // flashes a wide track; a mounted seat owns subsequent width reports.
+      const sessionId = visibleSession()
+      if (sessionId !== undefined && controller.bound() !== sessionId) present(sessionId, false, true)
+    }
+    reportAutoFullscreen = report
+    const unsubscribeCurrent = current.subscribe(sync)
+    const unsubscribePanel = layout.panelInfo.subscribe(sync)
+    sync()
+    return () => {
+      if (reportAutoFullscreen === report) reportAutoFullscreen = () => {}
+      unsubscribeCurrent()
+      unsubscribePanel()
+      present(undefined, true)
+    }
+  }, 'ui-sidebar-right: on-screen Session')
 
   ctx.effect(() => {
     const handle = createSidebarRightStore(() => defaultSeed(tabs))
@@ -138,12 +201,15 @@ export function apply(ctx: ClientContext): void {
         } }
       },
     }
-    const layout: ILayout = ctx.layout
-    const injected: Omit<SidebarRightInjected, 'keyedHooks' | 'occurrence' | 'closeTab'> = {
-      syncPresentation({ shown, track, fullscreen }) {
-        if (shown) layout.openRightbar(track, fullscreen)
-        else layout.closeRightbar()
-      },
+    // Only the on-screen Session's seat reports to the frame. A seat that
+    // leaves with its Session reports after the registration has presented
+    // the next one, and that report is dropped.
+    const syncPresentation: SidebarRightInjected['syncPresentation'] = (sessionId, { shown, track, fullscreen }) => {
+      if (controller.mounted.getSnapshot() !== sessionId) return
+      if (shown) layout.openRightbar(track, fullscreen)
+      else layout.closeRightbar()
+    }
+    const injected: Omit<SidebarRightInjected, 'keyedHooks' | 'occurrence' | 'closeTab' | 'syncPresentation'> = {
       bindService: binding => controller.bind(binding),
       openTab: (kind, options) => { controller.openTab(kind, options) },
       hooks: { tabTypes: { subscribe: listener => tabs.subscribe(listener), getSnapshot: () => tabs.entries() } },
@@ -154,6 +220,9 @@ export function apply(ctx: ClientContext): void {
       yield ctx.slots.register({
         name: 'rightbar',
         children: { 'rightbar.session': { kind: 'single', scope: 'session' } },
+        inject: (): RightbarRootInjected => ({
+          reportAutoFullscreen,
+        }),
       }, RightbarRoot)
       yield ctx.slots.register({
         name: 'rightbar.session',
@@ -166,6 +235,7 @@ export function apply(ctx: ClientContext): void {
         store,
         inject: (sessionId): SidebarRightInjected => ({
           ...injected,
+          syncPresentation,
           closeTab: (tabId) => {
             try { controller.closeIn(sessionId, tabId) }
             catch (error) { console.error('Sidebar tab close failed:', error) }

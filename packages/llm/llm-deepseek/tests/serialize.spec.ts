@@ -198,6 +198,25 @@ describe('serializeMessages', () => {
     expect(assistant.tool_calls.map(call => call.id)).toEqual(['a', 'b'])
   })
 
+  it('restores legacy no-argument tool calls as an empty JSON object', () => {
+    const wire = serializeMessages([
+      createMessage({
+        role: 'assistant',
+        content: [{ type: 'tool-call', id: ToolCallId('no-arg'), name: 'ExitPlanMode', arguments: '' }],
+        source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      }),
+    ])
+    expect(wire).toEqual([{
+      role: 'assistant',
+      content: '',
+      tool_calls: [{
+        id: 'no-arg',
+        type: 'function',
+        function: { name: 'ExitPlanMode', arguments: '{}' },
+      }],
+    }])
+  })
+
   it('turns tool messages into role:tool wire messages', () => {
     const wire = serializeMessages([
       createToolResultMessage({

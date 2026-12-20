@@ -1,6 +1,7 @@
 /** Shared projection of the live LLM registry into the browser model catalog. */
 
 import type { Context } from '@mutantcat/cordis'
+import { sanitizeModelSelection } from '@mutantcat/dsh-llm'
 import type {
   ModelCatalog,
   ModelCatalogFailure,
@@ -82,7 +83,9 @@ export async function buildModelCatalog(
     }
   }))
   return {
-    default: defaultSelection === null ? null : { ...defaultSelection },
+    default: defaultSelection === null
+      ? null
+      : await sanitizeModelSelection(ctx.llm, defaultSelection),
     routableProviders: providers.map(provider => provider.id),
     groups: catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
       .filter(group => group.models.length > 0),

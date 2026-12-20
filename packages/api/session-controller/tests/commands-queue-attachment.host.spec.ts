@@ -220,6 +220,117 @@ describe('Session queue commands', () => {
       content: [{ type: 'file', attachment: { name: 'queued.txt', bytes: 6 } }],
     })
 
+    const mixed = createUserMessage({
+      content: [
+        { type: 'text', text: 'old text' },
+        {
+          type: 'image',
+          attachment: {
+            attachmentId: AttachmentId('image-mixed'),
+            mediaType: 'image/png',
+            bytes: 1,
+            width: 1,
+            height: 1,
+          },
+        },
+        {
+          type: 'file',
+          attachment: { attachmentId: AttachmentId('file-mixed'), name: 'mixed.txt', bytes: 9 },
+        },
+      ],
+      source: { kind: 'user', rpcId: 'mixed-rpc' as never },
+    })
+    const onlyAttachments = createUserMessage({
+      content: [
+        {
+          type: 'file',
+          attachment: { attachmentId: AttachmentId('file-only'), name: 'only.txt', bytes: 4 },
+        },
+        {
+          type: 'image',
+          attachment: {
+            attachmentId: AttachmentId('image-only'),
+            mediaType: 'image/png',
+            bytes: 1,
+            width: 1,
+            height: 1,
+          },
+        },
+      ],
+      source: { kind: 'user', rpcId: 'only-rpc' as never },
+    })
+    inbox.append('next-turn', mixed)
+    inbox.append('next-turn', onlyAttachments)
+
+    expect(await controller.updateQueue({
+      sessionId: agent.id,
+      itemId: mixed.id,
+      action: { kind: 'edit', content: [{ type: 'text', text: 'new text' }] },
+    })).toEqual({ accepted: true })
+    const editedMixed = inbox.nextTurn.find(message => message.id === mixed.id)
+    expect(editedMixed).toMatchObject({
+      id: mixed.id,
+      source: mixed.source,
+      content: [
+        { type: 'text', text: 'new text' },
+        { type: 'image', attachment: { attachmentId: 'image-mixed' } },
+        { type: 'file', attachment: { attachmentId: 'file-mixed', name: 'mixed.txt', bytes: 9 } },
+      ],
+    })
+
+    expect(await controller.updateQueue({
+      sessionId: agent.id,
+      itemId: onlyAttachments.id,
+      action: { kind: 'edit', content: [{ type: 'text', text: 'caption' }] },
+    })).toEqual({ accepted: true })
+    const editedOnly = inbox.nextTurn.find(message => message.id === onlyAttachments.id)
+    expect(editedOnly).toMatchObject({
+      id: onlyAttachments.id,
+      source: onlyAttachments.source,
+      content: [
+        { type: 'text', text: 'caption' },
+        { type: 'file', attachment: { attachmentId: 'file-only', name: 'only.txt', bytes: 4 } },
+        { type: 'image', attachment: { attachmentId: 'image-only' } },
+      ],
+    })
+
+    const surrounding = createUserMessage({
+      content: [
+        {
+          type: 'file',
+          attachment: { attachmentId: AttachmentId('file-before'), name: 'before.txt', bytes: 4 },
+        },
+        { type: 'text', text: 'old middle' },
+        {
+          type: 'image',
+          attachment: {
+            attachmentId: AttachmentId('image-after'),
+            mediaType: 'image/png',
+            bytes: 1,
+            width: 1,
+            height: 1,
+          },
+        },
+      ],
+      source: { kind: 'user', rpcId: 'surrounding-rpc' as never },
+    })
+    inbox.append('next-turn', surrounding)
+    expect(await controller.updateQueue({
+      sessionId: agent.id,
+      itemId: surrounding.id,
+      action: { kind: 'edit', content: [{ type: 'text', text: 'new middle' }] },
+    })).toEqual({ accepted: true })
+    const editedSurrounding = inbox.nextTurn.find(message => message.id === surrounding.id)
+    expect(editedSurrounding).toMatchObject({
+      id: surrounding.id,
+      source: surrounding.source,
+      content: [
+        { type: 'file', attachment: { attachmentId: 'file-before' } },
+        { type: 'text', text: 'new middle' },
+        { type: 'image', attachment: { attachmentId: 'image-after' } },
+      ],
+    })
+
     await expectFailure(controller.cancel({
       sessionId: SessionId('missing'),
     }), 'session/not-found')

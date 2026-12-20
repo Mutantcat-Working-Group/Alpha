@@ -47,7 +47,7 @@ function harness() {
     title: address => address.slice(address.lastIndexOf('/') + 1),
   })
   const pin = vi.fn<(address: string, signal: AbortSignal) => void>()
-  const { controller, adopt } = createSidebarRightController(tabs, pin)
+  const { controller, adopt, show, recorded } = createSidebarRightController(tabs, pin)
   const instance = createSidebarRightStore(() => ({ kind: 'guide', title: 'seed' })).create()
   const layout = (): LayoutState => {
     const surface = instance.getSnapshot().bySession[SESSION]
@@ -76,8 +76,29 @@ function harness() {
   const entries = (): number => instance.getSnapshot().bySession[SESSION]?.history.entries.length ?? 0
   // A surface starts empty; expanding seeds the default guide ('seed').
   const expand = (): void => { instance.actions.setExpanded(SESSION, true) }
-  return { controller, adopt, tabs, instance, pin, publish, titles, tabOf, layout, entries, room, expand }
+  return { controller, adopt, show, recorded, tabs, instance, pin, publish, titles, tabOf, layout, entries, room, expand }
 }
+
+describe('createSidebarRightController — on-screen Session', () => {
+  it('names the on-screen Session only when it changes and reads the adopted or saved layout', () => {
+    const h = harness()
+    expect(h.controller.mounted.getSnapshot()).toBeUndefined()
+    expect(h.show(SESSION)).toBe(true)
+    expect(h.show(SESSION)).toBe(false)
+    expect(h.controller.mounted.getSnapshot()).toBe(SESSION)
+    expect(h.recorded(SESSION)).toBeUndefined()
+    const release = h.adopt(SESSION, h.instance)
+    h.expand()
+    expect(h.recorded(SESSION)).toEqual(h.layout())
+    h.instance.actions.setMode(SESSION, 'fullscreen')
+    expect(h.recorded(SESSION)?.mode).toBe('fullscreen')
+    release()
+    expect(h.show(undefined)).toBe(true)
+    expect(h.show(undefined)).toBe(false)
+    expect(h.controller.mounted.getSnapshot()).toBeUndefined()
+    expect(h.show('s-other' as SessionId)).toBe(true)
+  })
+})
 
 describe('SidebarRightController — opening', () => {
   it('keeps independently opened instances distinct when they return to the same pane', () => {
