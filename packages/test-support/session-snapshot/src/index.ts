@@ -117,3 +117,8 @@ export {
   type WorkspaceSymlinkSnapshot,
   type WorkspaceTextFileSnapshot,
 } from './workspace.ts'
+export {
+  fixtureFilePublishesSkillCatalog,
+  fixturePublishesSkillCatalog,
+  seedSnapshotSkill,
+} from './skills.ts'

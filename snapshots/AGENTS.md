@@ -14,4 +14,6 @@ An adapter-local symlink may expose a cross-profile prompt or schema sidecar onl
 
 Workspace seeds stay scenario-local. A scenario that mutates the workspace sets `workspace.final: true` and commits the complete result under `workspace.expected/`; use only the ignored `.empty` marker for an empty result. Record and refresh do not rewrite this independent oracle. Model prose and tool-result text do not prove the external effect.
 
+Replay must seed the Skill catalog presence recorded by its Session fixture and isolate bundled Skill roots from the host. Catalog entries themselves remain normalized; scenarios recorded without a catalog do not receive one.
+
 `pnpm run test:snapshot` replays without writes. Recording and refresh use the explicit snapshot scripts, and every resulting JSONL, prompt, schema, protocol, UI, and workspace diff is reviewed before commit.

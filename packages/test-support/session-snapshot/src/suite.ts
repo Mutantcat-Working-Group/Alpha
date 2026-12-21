@@ -32,6 +32,7 @@ import {
 } from './manifest.ts'
 import { redactSessionSnapshotIds } from './identity.ts'
 import { captureExpectedWorkspaceSnapshot } from './workspace.ts'
+import { fixtureFilePublishesSkillCatalog, seedSnapshotSkill } from './skills.ts'
 import {
   assertSessionFixtureVersion,
   sessionFixtureName,
@@ -1314,6 +1315,9 @@ export function defineAcpSnapshotSuite(options: SnapshotSuiteOptions): void {
         let fixtureFiles = RECORDING ? [] : await sessionFixtures(dir)
         const childFixtureFiles = fixtureFiles.slice(1)
         const primaryFixtureFile = fixtureFiles[0] ?? sessionFixtureName(0, 0)
+        const seedSkillCatalog = !RECORDING && (await Promise.all(fixtureFiles.map(
+          file => fixtureFilePublishesSkillCatalog(join(dir, file)),
+        ))).some(Boolean)
         // A retained historical generation is an immutable replay input: record
         // and refresh never write or compare a current-writer session for it.
         const comparesLog = scenario.comparesLog ?? (scenario.hasModelTurn
@@ -1322,13 +1326,20 @@ export function defineAcpSnapshotSuite(options: SnapshotSuiteOptions): void {
           agent,
           mode: childMode,
           fixtureFile: join(dir, primaryFixtureFile),
-          ...scenario.env !== undefined ? { env: scenario.env } : {},
+          ...seedSkillCatalog || scenario.env !== undefined
+            ? { env: { ...scenario.env, ...seedSkillCatalog ? { DSH_BUNDLED_SKILL_DIR: '.bundled-skills' } : {} } }
+            : {},
           ...existsSync(overrideFile) ? { overrideFile } : {},
           // In REPLAY, forward the recorded child fixtures so each subagent session
           // replays from its own script. In RECORD they are harvested, not read.
           ...!RECORDING && childFixtureFiles.length > 0 ? { childFiles: childFixtureFiles.map(file => join(dir, file)) } : {},
           ...existsSync(workspaceDir) ? { workspaceDir } : {},
-          ...scenario.prepareWorkspace !== undefined ? { prepareWorkspace: scenario.prepareWorkspace } : {},
+          ...seedSkillCatalog || scenario.prepareWorkspace !== undefined
+            ? { prepareWorkspace: async (cwd: string): Promise<void> => {
+              await scenario.prepareWorkspace?.(cwd)
+              if (seedSkillCatalog) await seedSnapshotSkill(cwd)
+            } }
+            : {},
           ...scenario.workspaceParent !== undefined ? { workspaceParent: scenario.workspaceParent } : {},
           // A scenario passes its live profile patch; the launcher derives
           // the sibling `*cordis.snapshot.yml` for replay.

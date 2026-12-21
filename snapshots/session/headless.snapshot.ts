@@ -38,6 +38,8 @@ import {
   sessionFixtureName,
   systemPromptPrecedesRequests,
   sessionFixtureNames,
+  fixturePublishesSkillCatalog,
+  seedSnapshotSkill,
   sessionHeaderVersion,
   writerSnapshotName,
   snapshotSpillRoot,
@@ -1008,6 +1010,7 @@ describe('headless recorded-session snapshots', () => {
       let fixtures = await fixtureSessions(scenario)
       const primaryFixture = fixtures[0]
       if (primaryFixture === undefined) throw new Error(`${scenario.name}: missing primary session fixture`)
+      const seedSkillCatalog = replaying && fixtures.some(fixturePublishesSkillCatalog)
       const task = taskFromSession(primaryFixture) ?? scenario.manifest.input?.task
       if (task === undefined) throw new Error(`${scenario.name}: no accepted or exceptional task input`)
       const pin = pinOf(scenario)
@@ -1079,10 +1082,14 @@ describe('headless recorded-session snapshots', () => {
             } : {}),
             NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
             DSH_TELEMETRY_DISABLED: '1',
+            DSH_BUNDLED_SKILL_DIR: '.bundled-skills',
+            CODEX_HOME: '.codex',
+            CLAUDE_CONFIG_DIR: '.claude',
             ...(mcpDemo === undefined ? {} : { DSH_MCP_DEMO_URL: mcpDemo.url }),
           },
           prepare: async (cwd) => {
             if (scenario.manifest.workspace?.parent === 'outside-temp') assertWorkspaceOutsideTemp(cwd)
+            if (seedSkillCatalog) await seedSnapshotSkill(cwd)
             await mkdir(join(cwd, patchRoot), { recursive: true })
             patchSources.forEach((source, index) => {
               if (source.endsWith('.snapshot.yml')) {

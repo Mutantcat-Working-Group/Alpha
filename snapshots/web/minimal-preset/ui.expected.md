@@ -17,6 +17,8 @@
 - text: "Use the bash tool to run exactly: printf 'MINIMAL_BASH_CARD_OK\\n'. Then reply exactly MINIMAL_PRESET_REQUEST_OK and stop. {{clock}}"
 - button "Copy":
   - img
+- button "Retract":
+  - img
 - button "1 tool call" [expanded]:
   - text: 1 tool call
   - img
@@ -28,15 +30,9 @@
 - paragraph: MINIMAL_PRESET_REQUEST_OK
 - button "Copy":
   - img
-- button "Good response":
-  - img
-- button "Bad response":
-  - img
 - button "Branch into a new conversation":
   - img
-- button "Ran for {{duration}}":
-  - img
-  - text: Ran for {{duration}}
+- button "Ran for {{duration}}"
 - text: {{clock}}
 - textbox "Message or run a task, / commands, @ files or sessions"
 - button "Add files or run commands":

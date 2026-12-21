@@ -40,6 +40,8 @@ import {
   sessionFixtureName,
   systemPromptPrecedesRequests,
   sessionFixtureNames,
+  fixturePublishesSkillCatalog,
+  seedSnapshotSkill,
   sessionHeaderVersion,
   writerSnapshotName,
   stabilizeFixtureMessageIds,
@@ -571,6 +573,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   const fixtureContents = await Promise.all((await fixtureFiles(scenario)).map(file => readFile(file, 'utf8')))
   const primaryFixture = fixtureContents[0]
   if (primaryFixture === undefined) throw new Error(`${scenario.name}: no primary session fixture`)
+  if (!recording && fixtureContents.some(fixturePublishesSkillCatalog)) await seedSnapshotSkill(cwd)
   const route = modelFromSession(primaryFixture)
   const patchRoot = join(cwd, '.snapshot-patches')
   await mkdir(patchRoot, { recursive: true })
@@ -606,6 +609,9 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     DSH_SNAPSHOT_MODEL: route.model,
     DSH_TELEMETRY_DISABLED: '1',
     DSH_AGENTS_HOME: join(cwd, '.agents'),
+    DSH_BUNDLED_SKILL_DIR: '.bundled-skills',
+    CODEX_HOME: join(cwd, '.codex'),
+    CLAUDE_CONFIG_DIR: join(cwd, '.claude'),
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
     ...parentFixture === undefined ? {} : {
       DSH_SNAPSHOT_FILE: parentFixture,
