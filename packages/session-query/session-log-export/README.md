@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Use this package when the Web bundle should let users export a session log. It requires Connection, the command registry, Session query and persistence, and attachments. Mount the plugin, then choose `Download session log` from the Session Header's more-actions menu or type `/export`; the browser downloads `dsh-session-<id>.zip`. Choose `Export to Markdown` from the same menu to save the session's messages as `<title>.md`; the desktop shell shows a native save dialog, and a plain browser download happens otherwise.
+Use this package when the Web bundle should let users export a session log. It requires Connection, the command registry, Session query and persistence, and attachments. Mount the plugin, then choose `Download session log` from the Session Header's more-actions menu or type `/export`; the browser downloads `alpha-session-<id>.zip`. Choose `Export to Markdown` from the same menu to save the session's messages as `<title>.md`; the desktop shell shows a native save dialog, and a plain browser download happens otherwise.
 
 ### When to choose it
 

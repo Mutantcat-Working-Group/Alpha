@@ -339,6 +339,21 @@ export type SummaryResult = {
 )
 
 /**
+ * A default summarization request reached its output cap before completing
+ * the checkpoint. Region transactions may retry it with a smaller balanced
+ * prefix; custom summarizer failures with the same public code do not qualify.
+ */
+export class SummaryTokenCapError extends Error {
+  /** Stable public failure code shared with other output-cap failures. */
+  readonly code = 'MAX_TOKENS'
+
+  constructor() {
+    super('summarization truncated at the token cap (incomplete checkpoint)')
+    this.name = 'SummaryTokenCapError'
+  }
+}
+
+/**
  * Run the default cache-reusing `ctx.llm.stream()` summarization call: replay
  * the conversation prefix, then append the compaction instruction as the final
  * user message so the provider's warm prefix cache is reused.
@@ -432,9 +447,7 @@ function finishError(
           CONTEXT_WINDOW_EXCEEDED_CODE,
         )
       }
-      const error = new Error('summarization truncated at the token cap (incomplete checkpoint)') as Error & { code?: string }
-      error.code = 'MAX_TOKENS'
-      return error
+      return new SummaryTokenCapError()
     }
     default:
       return undefined

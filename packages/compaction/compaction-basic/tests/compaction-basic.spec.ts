@@ -28,6 +28,7 @@ import type {
   LlmFailure,
   LlmResolvedModelInfo,
   Message,
+  RequestMessage,
   StreamChunk,
   TokenUsage,
 } from '@mutantcat/dsh-llm'
@@ -1829,6 +1830,53 @@ describe('default one-shot summarizer', () => {
     )
     await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))
       .rejects.toMatchObject({ code: 'MAX_TOKENS' })
+  })
+
+  it('recovers a real region summary after the default summarizer reaches max-tokens', async () => {
+    const ctx = new Context()
+    const calls: Array<{ messages: RequestMessage[]; maxTokens?: number }> = []
+    const adapter = new class extends LlmAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider, id: model, name: model,
+          context: { contextWindow: 100_000 },
+          maxOutputTokens: 8_192,
+        })
+      }
+      override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        calls.push({
+          messages: [...options.messages],
+          ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+        })
+        if (calls.length === 1) {
+          yield { type: 'usage', usage: { inputTokens: 90_000, outputTokens: 8_192 } }
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+          return
+        }
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'smaller checkpoint' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SessionProjectionRegistry)
+      void new TokenMeter(ctx)
+      ctx.llm.registerAdapter([MODEL], adapter)
+      const compact = new BasicCompactionEngine(ctx, { auto: false, maxTokens: 8_192 })
+      const session = conversation(8)
+      const nodes = [...session.surface.nodes]
+      const result = await compact.compactRegion(nodes[0]!, nodes.at(-1)!, {
+        session, options: { provider: MODEL, model: MODEL },
+      } as Agent, SIGNAL)
+      expect(calls).toHaveLength(2)
+      expect(calls[0]?.maxTokens).toBe(8_192)
+      expect(calls[1]?.messages.length).toBeLessThan(calls[0]!.messages.length)
+      expect(result.shadowedSeqs).toEqual(nodes.slice(0, 8))
+      expect(session.surface.nodes.slice(1)).toEqual([...nodes.slice(8)])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects empty or reasoning-only successful output', async () => {

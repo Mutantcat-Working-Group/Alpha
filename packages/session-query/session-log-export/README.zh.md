@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当 Web bundle 需要让用户导出会话日志时使用本包。它需要 Connection、命令注册表、Session 查询与持久化以及附件服务。挂载插件，然后在 Session Header 的更多操作菜单中选择 `下载 Session 日志` 或输入 `/export`；浏览器会下载 `dsh-session-<id>.zip`。在同一菜单中选择 `导出到 MD 文档`，即可把会话消息保存为 `<标题>.md`；桌面外壳会弹出原生保存对话框，其他情况下则是普通的浏览器下载。
+当 Web bundle 需要让用户导出会话日志时使用本包。它需要 Connection、命令注册表、Session 查询与持久化以及附件服务。挂载插件，然后在 Session Header 的更多操作菜单中选择 `下载 Session 日志` 或输入 `/export`；浏览器会下载 `alpha-session-<id>.zip`。在同一菜单中选择 `导出到 MD 文档`，即可把会话消息保存为 `<标题>.md`；桌面外壳会弹出原生保存对话框，其他情况下则是普通的浏览器下载。
 
 ### 何时选择
 

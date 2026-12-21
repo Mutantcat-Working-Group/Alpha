@@ -21,7 +21,7 @@ import type { Message, UserMessage } from '@mutantcat/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@mutantcat/dsh-token-meter'
 import { SessionSeq, type EpochHeader, type Session, type SessionEvent } from '@mutantcat/dsh-session'
 import type { Agent } from '@mutantcat/dsh-agent'
-import { estimateSummarizationInputWith, frameSummary } from './summarizer.ts'
+import { estimateSummarizationInputWith, frameSummary, SummaryTokenCapError } from './summarizer.ts'
 import type { SummarizationInput, SummaryPlan, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
@@ -443,7 +443,9 @@ async function summarizeCompaction(
       if (dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) {
         selection = validateSurfaceRegion(agent.session, prepared.start, prepared.end)
       } else {
-        if (!(error instanceof LlmError) || error.code !== CONTEXT_WINDOW_EXCEEDED_CODE) throw error
+        const retryable = error instanceof SummaryTokenCapError
+          || (error instanceof LlmError && error.code === CONTEXT_WINDOW_EXCEEDED_CODE)
+        if (!retryable) throw error
         const smaller = smallerBalancedPrefix(agent.session, prepared)
         if (smaller === null) throw error
         selection = smaller

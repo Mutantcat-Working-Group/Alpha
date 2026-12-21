@@ -9,7 +9,7 @@ import LlmRuntime, { LlmAdapter } from '@mutantcat/dsh-llm'
 import type { LlmResolvedModelInfo, RequestMessage, StreamChunk } from '@mutantcat/dsh-llm'
 import { BasicCompactionEngine } from '../src/index.ts'
 import { compactSurfaceRegion } from '../src/region.ts'
-import { estimateSummarizationInput, type SummarizationInput, type SummaryResult } from '../src/summarizer.ts'
+import { estimateSummarizationInput, SummaryTokenCapError, type SummarizationInput, type SummaryResult } from '../src/summarizer.ts'
 
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) })
@@ -22,6 +22,10 @@ function overflow(): LlmError {
 
 function summary(text = 'The older task details are summarized.'): SummaryResult {
   return { summary: [{ type: 'text', text }], provider: 'test', model: 'summary' }
+}
+
+function summaryCap(): SummaryTokenCapError {
+  return new SummaryTokenCapError()
 }
 
 /** Each tool unit contains two calls and both results; user units contain one message. */
@@ -286,6 +290,60 @@ describe('summary context overflow', () => {
     expect(calls[1]).toBeLessThan(calls[0]!)
     expect(result.shadowedSeqs).toEqual(h.selected.slice(0, 4))
     expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/summary', 'compaction/end'])
+  })
+
+  it('halves complete prefixes when a default summary reaches its output cap', async () => {
+    const h = harness(Array.from({ length: 8 }, () => 'user'))
+    h.summarize.mockImplementation(async (input) => {
+      if (sourceCount(input) > 2) throw summaryCap()
+      return summary()
+    })
+    const result = await h.run()
+    expect(h.requests.map(sourceCount)).toEqual([8, 4, 2])
+    expect(result.shadowedSeqs).toEqual(h.selected.slice(0, 2))
+    expect(h.session.surface.nodes.slice(2)).toEqual([...h.selected.slice(2), h.tail.seq])
+    expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/summary', 'compaction/end'])
+  })
+
+  it('retries a missing-usage max-tokens summary through the default summarizer', async () => {
+    const h = harness(Array.from({ length: 8 }, () => 'user'))
+    const ctx = new Context()
+    contexts.push(ctx)
+    new SessionProjectionRegistry(ctx)
+    await ctx.plugin(LlmRuntime)
+    new TokenMeter(ctx)
+    const calls: number[] = []
+    ctx.llm.registerAdapter(['test'], new class extends LlmAdapter {
+      override async * stream(options: { messages: readonly RequestMessage[] }): AsyncIterable<StreamChunk> {
+        calls.push(options.messages.length)
+        if (calls.length === 1) {
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+          return
+        }
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'smaller checkpoint' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const engine = new BasicCompactionEngine(ctx, { auto: false, maxTokens: 64_000 })
+    const result = await engine.compactRegion(h.selected[0]!, h.selected.at(-1)!, {
+      session: h.session, options: { provider: 'test', model: 'test' },
+    } as Agent)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toBeLessThan(calls[0]!)
+    expect(result.shadowedSeqs).toEqual(h.selected.slice(0, 4))
+    expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/summary', 'compaction/end'])
+  })
+
+  it('retains the output-cap error after exhausting complete prefixes', async () => {
+    const h = harness(Array.from({ length: 8 }, () => 'user'))
+    const error = summaryCap()
+    h.summarize.mockRejectedValue(error)
+    const original = [...h.session.surface.nodes]
+    await expect(h.run()).rejects.toBe(error)
+    expect(h.requests.map(sourceCount)).toEqual([8, 4, 2, 1])
+    expect(h.session.surface.nodes).toEqual(original)
+    expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/end'])
   })
 
   it('does not retry when a tiny max-tokens summary leaves one indivisible unit', async () => {
