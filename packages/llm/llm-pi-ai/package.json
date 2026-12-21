@@ -40,7 +40,7 @@
     "@mutantcat/dsh-brand": "workspace:^",
     "@mutantcat/dsh-util-values": "workspace:^",
     "@mutantcat/schemastery": "workspace:^",
-    "@earendil-works/pi-ai": "^0.85.1"
+    "@earendil-works/pi-ai": "^1.10.0"
   },
   "devDependencies": {
     "@mutantcat/cordis": "workspace:^",

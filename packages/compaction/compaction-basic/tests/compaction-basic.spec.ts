@@ -4,7 +4,10 @@ import { AttachmentId } from '@mutantcat/dsh-attachment'
 import BasicCompactionEngine from '@mutantcat/dsh-compaction-basic'
 import type { BasicCompactionConfig } from '@mutantcat/dsh-compaction-basic'
 import { selectCompactableRange } from '@mutantcat/dsh-compaction-basic/src/region.ts'
-import { frameSummary } from '@mutantcat/dsh-compaction-basic/src/summarizer.ts'
+import {
+  estimateSummarizationInputWith,
+  frameSummary,
+} from '@mutantcat/dsh-compaction-basic/src/summarizer.ts'
 import type { SummarizationInput, SummaryResult } from '@mutantcat/dsh-compaction-basic/src/summarizer.ts'
 import { CompactionId, toolPairingBalancedAfter, toolPairingBalancedBefore } from '@mutantcat/dsh-compaction'
 import {
@@ -12,8 +15,12 @@ import {
   resolveConfig,
   resolveTargetPolicy,
 } from '@mutantcat/dsh-compaction-basic/src/config.ts'
+import {
+  resolveReservedCompletionTokens,
+  resolveSummaryCompletionBudget,
+} from '@mutantcat/dsh-compaction-basic/src/index.ts'
 import type { CompactionResult } from '@mutantcat/dsh-compaction'
-import LlmRuntime, { createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@mutantcat/dsh-llm'
+import LlmRuntime, { requestImageHandleText, createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@mutantcat/dsh-llm'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
 import type {
   ContentBlock,
@@ -356,6 +363,7 @@ describe('compact configuration and defaults', () => {
   it('merges exact provider/model policy overrides and scales ratios per model', () => {
     const config = resolveConfig({
       thresholdRatio: 0.8,
+      headroomTokens: 0,
       retainRatio: 0.1,
       modelPolicies: [{
         provider: 'small-provider',
@@ -373,11 +381,11 @@ describe('compact configuration and defaults', () => {
       model: 'shared-id',
     })
 
-    expect(resolveCompactSpec(small, 1_000)).toMatchObject({
+    expect(resolveCompactSpec(small, 1_000, 0)).toMatchObject({
       thresholdTokens: 500,
       retainTokens: 120,
     })
-    expect(resolveCompactSpec(otherProvider, 2_000)).toMatchObject({
+    expect(resolveCompactSpec(otherProvider, 2_000, 0)).toMatchObject({
       thresholdTokens: 1_600,
       retainTokens: 200,
     })
@@ -396,7 +404,7 @@ describe('compact configuration and defaults', () => {
         maxOverflowRetries: 3,
       }],
     }), { provider: 'ratio-provider', model: 'ratio-model' })
-    expect(resolveCompactSpec(ratioOverride, 2_000)).toMatchObject({
+    expect(resolveCompactSpec(ratioOverride, 2_000, 0)).toMatchObject({
       thresholdTokens: 1_200,
       retainTokens: 400,
       summarizationProvider: 'summary-provider',
@@ -405,6 +413,82 @@ describe('compact configuration and defaults', () => {
       compactionRetries: 2,
       maxOverflowRetries: 3,
     })
+  })
+
+  it('computes pressure below both the ratio threshold and the message-budget headroom limit', () => {
+    const config = resolveConfig({})
+    const policy = resolveTargetPolicy(config, { provider: MODEL, model: MODEL })
+
+    expect(() => resolveCompactSpec(policy, 1_000, 8_192)).toThrow(/leaving no message budget/)
+    const adaptive = resolveTargetPolicy(resolveConfig({ thresholdRatio: 1 }), {
+      provider: MODEL,
+      model: MODEL,
+    })
+    expect(resolveCompactSpec(adaptive, 1_000_000, 8_192)).toMatchObject({
+      contextWindow: 1_000_000,
+      reservedCompletionTokens: 8_192,
+      effectiveHeadroomTokens: 65_536,
+      thresholdTokens: 926_272,
+      retainTokens: 158_689,
+    })
+    expect(resolveCompactSpec(adaptive, 32_768, 8_192)).toMatchObject({
+      effectiveHeadroomTokens: 8_192,
+      thresholdTokens: 16_384,
+      retainTokens: 3_932,
+    })
+    const defaultPolicy = resolveTargetPolicy(resolveConfig({}), { provider: MODEL, model: MODEL })
+    expect(resolveCompactSpec(defaultPolicy, 1_000_000, 8_192)).toMatchObject({
+      contextWindow: 1_000_000,
+      reservedCompletionTokens: 8_192,
+      effectiveHeadroomTokens: 65_536,
+      thresholdTokens: 800_000,
+      retainTokens: 158_689,
+    })
+    expect(resolveCompactSpec(defaultPolicy, 32_768, 8_192)).toMatchObject({
+      effectiveHeadroomTokens: 8_192,
+      thresholdTokens: 16_384,
+      retainTokens: 3_932,
+    })
+    const capped = resolveTargetPolicy(resolveConfig({
+      headroomTokens: 0,
+      thresholdRatio: 1,
+      retainRatio: 0.1,
+    }), { provider: MODEL, model: MODEL })
+    expect(resolveCompactSpec(capped, 100, 40)).toMatchObject({
+      effectiveHeadroomTokens: 0,
+      thresholdTokens: 60,
+      retainTokens: 6,
+    })
+  })
+
+  it('rejects completion reservations and headroom that exhaust the context window', () => {
+    const policy = resolveTargetPolicy(resolveConfig({}), { provider: MODEL, model: MODEL })
+
+    expect(() => resolveCompactSpec(policy, 1_000, -1))
+      .toThrow(/reservedCompletionTokens \(-1\) must be a non-negative integer/)
+    expect(() => resolveCompactSpec(policy, 1_000, 1.5))
+      .toThrow(/reservedCompletionTokens \(1.5\) must be a non-negative integer/)
+    expect(() => resolveCompactSpec(policy, 1_000, 1_000))
+      .toThrow(/leaving no message budget/)
+    expect(() => resolveCompactSpec(policy, 1_000, 1_500))
+      .toThrow(/leaving no message budget/)
+    expect(() => resolveCompactSpec(policy, 1_000, 900))
+      .toThrow(/headroom tokens.*leaving no pressure budget/)
+  })
+
+  it('reserves only explicitly configured completion caps', () => {
+    expect(resolveReservedCompletionTokens(undefined, undefined, 32_768)).toBe(0)
+    expect(resolveReservedCompletionTokens(undefined, undefined, 4_096)).toBe(0)
+    expect(resolveReservedCompletionTokens(2_000, 4_096, 32_768)).toBe(2_000)
+    expect(resolveReservedCompletionTokens(undefined, 4_096, 32_768)).toBe(4_096)
+    expect(resolveReservedCompletionTokens(100_000, undefined, 32_768)).toBe(28_672)
+    expect(resolveReservedCompletionTokens(5_000, undefined, 32_768)).toBe(5_000)
+    expect(resolveReservedCompletionTokens(100, 4_096, 32_768)).toBe(100)
+    expect(resolveSummaryCompletionBudget(100_000, 100_000, 32_768)).toBe(10_000)
+    expect(resolveSummaryCompletionBudget(100_000, 32_768, 32_768)).toBe(3_276)
+    expect(resolveSummaryCompletionBudget(100_000, 10_000, 2_000)).toBe(1_000)
+    expect(resolveSummaryCompletionBudget(100_000, 10_000, 500)).toBe(500)
+    expect(resolveSummaryCompletionBudget(1, undefined, 1)).toBe(1)
   })
 
   it('inherits, clears, and replaces the summarization target as a pair', () => {
@@ -445,6 +529,10 @@ describe('compact configuration and defaults', () => {
   it('validates common values and pressure-policy invariants', () => {
     const bad = [
       [{ maxTokens: 0 }, /maxTokens/],
+      [{ headroomTokens: -1 }, /headroomTokens.*non-negative integer/],
+      [{ headroomTokens: 0.5 }, /headroomTokens.*non-negative integer/],
+      [{ headroomTokens: '65536' }, /headroomTokens.*non-negative integer/],
+      [{ modelPolicies: [{ provider: MODEL, model: MODEL, headroomTokens: -1 }] }, /headroomTokens.*non-negative integer/],
       [{ compactionRetries: -1 }, /compactionRetries/],
       [{ maxOverflowRetries: -1 }, /maxOverflowRetries/],
       [{ auto: 'yes' }, /auto must be a boolean/],
@@ -501,9 +589,9 @@ describe('compact configuration and defaults', () => {
       thresholdRatio: 0.5,
       retainTokens: 500,
     }), { provider: MODEL, model: MODEL })
-    expect(() => resolveCompactSpec(invalidPressure, 1_000)).toThrow(/less than threshold/)
-    expect(() => resolveCompactSpec(invalidPressure, 1.5)).toThrow(/positive integer/)
-    expect(() => resolveCompactSpec(invalidPressure, 0)).toThrow(/positive integer/)
+    expect(() => resolveCompactSpec(invalidPressure, 1_000, 0)).toThrow(/less than threshold/)
+    expect(() => resolveCompactSpec(invalidPressure, 1.5, 0)).toThrow(/positive integer/)
+    expect(() => resolveCompactSpec(invalidPressure, 0, 0)).toThrow(/positive integer/)
   })
 
 })
@@ -689,6 +777,7 @@ describe('pressure measurement and retention', () => {
     const compact = service({
       auto: false,
       thresholdRatio: 0.9,
+      headroomTokens: 0,
       retainTokens: 50,
     })
     const session = conversation(2, 'x'.repeat(600))
@@ -1472,6 +1561,127 @@ describe('default one-shot summarizer', () => {
     expect(adapter.lastOptions?.model).toBe('routed')
   })
 
+  it('prefers the route that last answered over a pending small-context selection', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionProjectionRegistry)
+    void new TokenMeter(ctx)
+    const answeredAdapter = new ScriptedAdapter([{ type: 'text', text: 'answered summary' }])
+    const selectedAdapter = new ScriptedAdapter([{ type: 'text', text: 'selected summary' }])
+    ctx.llm.registerAdapter(['answered-provider'], answeredAdapter)
+    ctx.llm.registerAdapter(['selected-provider'], selectedAdapter)
+    const compact = new ExposedCompactionEngine(ctx, { auto: false })
+    const session = conversation(2, 'history '.repeat(200))
+    session.append('turn/start', { turn: 3 })
+    session.append('step/start', { turn: 3, step: 1 })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 3,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'last answer' }],
+        source: { kind: 'model', provider: 'answered-provider', model: 'large' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 3, step: 1 })
+    session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 4 })
+    session.append('model/selection', { provider: 'selected-provider', model: 'small' })
+    const nodes = session.surface.nodes
+    await compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, 'fallback'))
+
+    expect(answeredAdapter.lastOptions).toMatchObject({
+      provider: 'answered-provider',
+      model: 'large',
+    })
+    expect(selectedAdapter.lastOptions).toBeUndefined()
+  })
+
+  it('uses an explicit summarization target even when another route answered last', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionProjectionRegistry)
+    void new TokenMeter(ctx)
+    const explicitAdapter = new ScriptedAdapter([{ type: 'text', text: 'explicit summary' }])
+    const answeredAdapter = new ScriptedAdapter([{ type: 'text', text: 'must not run' }])
+    ctx.llm.registerAdapter(['explicit-provider'], explicitAdapter)
+    ctx.llm.registerAdapter(['answered-provider'], answeredAdapter)
+    const compact = new ExposedCompactionEngine(ctx, {
+      auto: false,
+      summarizationProvider: 'explicit-provider',
+      summarizationModel: 'explicit-model',
+    })
+    const session = conversation(2, 'history '.repeat(200))
+    session.append('turn/start', { turn: 3 })
+    session.append('step/start', { turn: 3, step: 1 })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 3,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'last answer' }],
+        source: { kind: 'model', provider: 'answered-provider', model: 'large' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 3, step: 1 })
+    session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 4 })
+    const nodes = session.surface.nodes
+    await compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, 'fallback'))
+
+    expect(explicitAdapter.lastOptions).toMatchObject({
+      provider: 'explicit-provider',
+      model: 'explicit-model',
+    })
+    expect(answeredAdapter.lastOptions).toBeUndefined()
+  })
+
+  it('prefers an answered route policy over the answered route itself', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionProjectionRegistry)
+    void new TokenMeter(ctx)
+    const policyAdapter = new ScriptedAdapter([{ type: 'text', text: 'policy summary' }])
+    const answeredAdapter = new ScriptedAdapter([{ type: 'text', text: 'must not run' }])
+    ctx.llm.registerAdapter(['policy-provider'], policyAdapter)
+    ctx.llm.registerAdapter(['answered-provider'], answeredAdapter)
+    const compact = new ExposedCompactionEngine(ctx, {
+      auto: false,
+      modelPolicies: [{
+        provider: 'answered-provider',
+        model: 'large',
+        summarizationProvider: 'policy-provider',
+        summarizationModel: 'policy-model',
+      }],
+    })
+    const session = conversation(2, 'history '.repeat(200))
+    session.append('turn/start', { turn: 3 })
+    session.append('step/start', { turn: 3, step: 1 })
+    session.append('assistant/message', {
+      stream: [],
+      turn: 3,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'last answer' }],
+        source: { kind: 'model', provider: 'answered-provider', model: 'large' },
+      }),
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn: 3, step: 1 })
+    session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 4 })
+    const nodes = session.surface.nodes
+    await compact.compactRegion(nodes[0]!, nodes[3]!, agent(session, 'fallback'))
+
+    expect(policyAdapter.lastOptions).toMatchObject({
+      provider: 'policy-provider',
+      model: 'policy-model',
+    })
+    expect(answeredAdapter.lastOptions).toBeUndefined()
+  })
+
   it('records the model actually dispatched after one-shot stream routing', async () => {
     const { ctx, compact } = await summarizerHarness([{ type: 'text', text: 'unused' }])
     const routedAdapter = new ScriptedAdapter([{ type: 'text', text: 'routed summary' }])
@@ -1514,6 +1724,38 @@ describe('default one-shot summarizer', () => {
       model: MODEL,
     })
     expect(adapter.lastOptions).toMatchObject({ provider: MODEL, model: MODEL })
+  })
+
+  it('prices replayed images with the route response and rejects an incomplete price response', () => {
+    const reference = {
+      attachmentId: AttachmentId(`sha256:${'c'.repeat(64)}`),
+      mediaType: 'image/png' as const,
+      bytes: 2048,
+      width: 1600,
+      height: 800,
+      name: 'diagram.png',
+    }
+    const imageBlock = { type: 'image', attachment: reference } as const
+    const input: SummarizationInput = {
+      messages: [createUserMessage({
+        content: [imageBlock],
+        source: { kind: 'test' },
+      })],
+    }
+    const priced = estimateSummarizationInputWith(input, {
+      imageRequestPricing: {
+        priceImages: images => images.map(({ attachment }) => ({
+          visualTokens: 1372,
+          text: requestImageHandleText(attachment, { width: 1600, height: 800 }),
+        })),
+      },
+    })
+    const unpriced = estimateSummarizationInputWith(input, undefined)
+    expect(priced).toBeLessThan(unpriced)
+    expect(priced).toBeGreaterThan(1372)
+    expect(() => estimateSummarizationInputWith(input, {
+      imageRequestPricing: { priceImages: () => [] },
+    })).toThrow(/answered 0 prices for 1 occurrences/)
   })
 
   it.each([
@@ -2161,6 +2403,7 @@ describe('route-priced image pressure', () => {
     const compact = new TestCompactionEngine(ctx, {
       auto: false,
       thresholdRatio: 0.8,
+      headroomTokens: 0,
       retainTokens: 350,
     })
 
@@ -2168,6 +2411,7 @@ describe('route-priced image pressure', () => {
     const neutralResult = await compactIfNeeded(service({
       auto: false,
       thresholdRatio: 0.8,
+      headroomTokens: 0,
       retainTokens: 350,
     }), session)
     expect(neutralResult).toBeNull()

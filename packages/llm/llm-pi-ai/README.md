@@ -84,11 +84,14 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 | `defaultContextWindow` | `262,144` | Capacity fallback for undescribed models |
 | `defaultMaxTokens` | `32,768` | Output-cap fallback for undescribed models |
 | `requestImagePixelBudget` | `4,194,304` | Total-pixel budget for each deterministic request image |
+| `requestImageMaxDimension` | catalog resize, then `2000` | Per-dimension cap for each projected request image |
 | `requestImageMaxBytes` | `1 MiB` | Encoded-byte target for each request image before base64 expansion |
 | `maxRequestImageBytes` | `20 MiB` | Aggregate base64 image-payload bound; a request whose retained images exceed it fails with `IMAGE_OFFLOAD_REQUIRED` |
 | `retryPolicy` | normal, 5 retries | Provider-owned retry policy executed by `dsh-llm-retry` |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#mutantcatdsh-llm-pi-ai) is the exhaustive source for every accepted field and its JSDoc.
+
+For each model, the adapter resolves one shared request-image policy. Profile `requestImageMaxDimension`, `requestImagePixelBudget`, and `requestImageMaxBytes` override catalog model limits; unspecified dimensions inherit the catalog model's `inputLimits.images.resize.maxWidth` / `maxHeight` and then default to `2000`. Profile byte limits are raw encoded bytes. Catalog `resize.maxBytes` is a base64 byte limit, so the adapter converts it to raw bytes with `max(1, floor(maxBytes / 4) × 3)`. Request dispatch and image pricing use the same resolved policy.
 
 ### Resolve the model catalog
 
@@ -222,7 +225,7 @@ These limits define where the adapter stops and future work begins. They are cur
 - **An unauthenticated route depends on its protocol** — a route naming no credential resolves as configured-but-keyless, but pi-ai's OpenAI-compatible implementation still requires an API key or an `Authorization` header, so a keyless local server needs a placeholder credential referenced by `apiKeyEnv` or an `Authorization` entry in `headers`.
 - **`GenerateOptions.stop` is unsupported** — pi-ai's common stream options cannot guarantee stop-sequence behavior across providers.
 - **Only a leading in-history `system` message becomes pi-ai's `systemPrompt`** — pi-ai has one system slot, so a later `system` message, or a leading one when `GenerateOptions.system` is also set, folds into a `user` message at its position; provider-specific placement of the prompt follows pi-ai rather than a harness-owned wire override. Images in system or assistant history, including the leading system message, fail with `UNSUPPORTED_CONTENT` on both conversion paths.
-- **Provider HTTP status is unavailable** — pi-ai error events do not expose a stable HTTP status across providers.
+- **Provider HTTP status is best-effort** — the adapter records the last HTTP response pi-ai reports for a failed call, while older or unusual event paths without a response still classify from rendered error text.
 - **Retry policy is provider-owned, not an SDK retry** — pi-ai SDK retries stay disabled so durable agent steps and `llm/retry` events own every visible attempt, and direct `ctx.llm.stream()` calls remain single-attempt.
 
 <a id="dev-note"></a>

@@ -26,6 +26,21 @@ describe('request image dimensions', () => {
   it('rounds a portrait inward when integer aspect rounding crosses the pixel cap', () => {
     expect(requestImageDimensions(2, 4, 5)).toEqual({ width: 1, height: 2 })
   })
+
+  it.each([
+    [430, 8192, 105, 2000],
+    [8192, 430, 2000, 105],
+  ])('honours both edge limits for %sx%s', (width, height, expectedWidth, expectedHeight) => {
+    const projected = requestImageDimensions(width, height, 4_000_000, 2000, 2000)
+    expect(projected).toEqual({ width: expectedWidth, height: expectedHeight })
+  })
+
+  it('never enlarges an image to fill an edge budget', () => {
+    expect(requestImageDimensions(2000, 430, 4_000_000, 2000, 2000))
+      .toEqual({ width: 2000, height: 430 })
+    expect(requestImageDimensions(320, 240, 640_000, 2000, 2000))
+      .toEqual({ width: 320, height: 240 })
+  })
 })
 
 describe('long-edge dimensions', () => {

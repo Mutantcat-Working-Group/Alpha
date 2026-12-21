@@ -10,6 +10,7 @@ import * as LlmPiAi from '@mutantcat/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@mutantcat/dsh-llm-pi-ai'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
+import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript'
 import { AssistantMessageEventStream } from '@earendil-works/pi-ai/utils/event-stream'
 import type { Api, Model, OpenAICompletionsCompat, Provider } from '@earendil-works/pi-ai'
 import { resolveProfiles } from '../src/config.ts'
@@ -377,7 +378,7 @@ describe('hand-declared providers', () => {
       auth: { apiKey: { name: 'Local', resolve: () => Promise.resolve({ auth: {}, source: 'Local' }) } },
       api: { stream, streamSimple },
     })
-    const context = { messages: [] }
+    const context = normalizeContext({ messages: [] })
 
     expect(provider.stream(model, context)).toBe(direct)
     expect(provider.streamSimple(model, context)).toBe(simple)
@@ -560,7 +561,7 @@ describe('catalog routes with per-model configuration', () => {
     if (built === undefined) throw new Error('the deepseek route built no provider')
     const [model] = built.getModels()
     if (model === undefined) throw new Error('the deepseek route resolved no models')
-    const context = { messages: [{ role: 'user' as const, content: 'hi', timestamp: 0 }] }
+    const context = normalizeContext({ messages: [{ role: 'user' as const, content: 'hi', timestamp: 0 }] })
 
     // `stream` is interface-required and unused by the harness adapter, which
     // only calls `streamSimple`; both must still reach the catalog provider.
@@ -774,6 +775,47 @@ describe('modelOverrides', () => {
     // A sibling the overrides do not name is byte-identical to the catalog.
     const sibling = models.find(model => model.id !== target.id)
     expect(sibling?.maxTokens).toBe(getBuiltinModels('deepseek').find(model => model.id === sibling?.id)?.maxTokens)
+  })
+
+  it('materializes a retained alias override beside the canonical catalog model', () => {
+    const canonical = deepseekModel()
+    const resolved = resolveProfiles({
+      deepseek: {
+        modelOverrides: {
+          'deepseek-v4-flash': {
+            name: 'Legacy Flash',
+            maxTokens: 2048,
+          },
+        },
+      },
+    })
+    const route = resolved.get('deepseek')
+    const models = route?.piProvider?.getModels() ?? []
+    const legacy = models.find(model => model.id === 'deepseek-v4-flash')
+    const current = models.find(model => model.id === canonical.id)
+
+    expect(legacy?.name).toBe('Legacy Flash')
+    expect(legacy?.maxTokens).toBe(2048)
+    expect(legacy?.api).toBe(canonical.api)
+    expect(current).toEqual(canonical)
+    expect(route?.configuredMaxTokens.get('deepseek-v4-flash')).toBe(2048)
+  })
+
+  it('resolves a canonical model override through its retained alias', async () => {
+    const server = await mockServer([])
+    const ctx = await harness({
+      providers: {
+        deepseek: {
+          baseURL: server.url,
+          modelOverrides: {
+            'deepseek-flash': { maxTokens: 3000 },
+          },
+        },
+      },
+    })
+
+    const info = await ctx.llm.resolveModelInfo('deepseek', 'deepseek-v4-flash')
+    expect(info.defaultMaxTokens).toBe(3000)
   })
 
   it('refuses every override that lands nowhere instead of skipping it', () => {
@@ -1092,9 +1134,9 @@ describe('compat switches', () => {
   })
 
   it('serves the Responses compat type on every protocol pi-ai gives it to', () => {
-    // pi-ai types azure-openai-responses and openai-codex-responses with the
-    // same OpenAIResponsesCompat, so a switch settable on one is settable on all.
-    for (const route of ['azure-openai-responses', 'openai-codex']) {
+    // pi-ai types the Azure Responses and Codex Responses routes with the same
+    // OpenAIResponsesCompat, so a switch settable on one is settable on both.
+    for (const route of ['azure', 'openai-codex']) {
       const models = modelsOf({ [route]: { compat: { supportsDeveloperRole: false } } }, route)
       const [first] = [...models.values()]
       expect((first?.compat as { supportsDeveloperRole?: boolean }).supportsDeveloperRole).toBe(false)
@@ -1254,6 +1296,26 @@ describe('configurable-provider directory', () => {
     expect(offered).toContain('openai-codex')
     expect(offered).toContain('anthropic')
     expect(offered).toContain('openai')
+    expect(offered).toContain('azure')
+    expect(offered).not.toContain('azure-openai-responses')
+    expect(offered).not.toContain('google-ai-ultra')
+  })
+
+  it('keeps a legacy Azure provider profile selectable under its stored route', async () => {
+    const ctx = await harness({
+      providers: { 'azure-openai-responses': { apiKeyEnv: KEY_ENV } },
+    })
+    const entries = ctx.llm.listConfigurableProviders()
+    expect(entries).toContainEqual({
+      provider: 'azure-openai-responses',
+      displayName: 'azure-openai-responses',
+      settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'azure-openai-responses'],
+      declared: false,
+    })
+    expect(entries.some(entry => entry.provider === 'azure')).toBe(true)
+    const models = await ctx.llm.listModels('azure-openai-responses')
+    expect(models.length).toBeGreaterThan(0)
   })
 
   it('lists a route a stored profile names as a catalog route, not a declared one', async () => {

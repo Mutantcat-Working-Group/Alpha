@@ -34,6 +34,7 @@
     "@mutantcat/dsh-compaction-tool-result-pruner": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
+    "@mutantcat/dsh-session-projection": "workspace:^",
     "@mutantcat/dsh-token-meter": "workspace:^"
   },
   "peerDependenciesMeta": {
@@ -43,7 +44,8 @@
   },
   "dependencies": {
     "@mutantcat/dsh-util-values": "workspace:^",
-    "@mutantcat/schemastery": "workspace:^"
+    "@mutantcat/schemastery": "workspace:^",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@mutantcat/cordis": "workspace:^",

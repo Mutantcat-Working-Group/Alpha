@@ -498,7 +498,7 @@ export interface Config {
 
 ## `@mutantcat/dsh-compaction-basic`
 
-需要：`llm` · `tokenMeter` · `sessions`
+需要：`llm` · `tokenMeter` · `sessions` · `sessionProjections`
 
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
@@ -513,7 +513,9 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
 export interface CompactionPolicyConfig {
   /** Compact at this fraction of the model's context window. Defaults to `0.8`. */
   thresholdRatio?: number
-  /** Recent context retained as a fraction of the model's window. Defaults to `0.16`. */
+  /** Token margin reserved below the completion-adjusted window. Defaults to `min(65536, floor(contextWindow * 0.25))`. */
+  headroomTokens?: number
+  /** Recent context retained as a fraction of the message budget after completion reservation. Defaults to `0.16`. */
   retainRatio?: number
   /** Absolute recent-context budget; mutually exclusive with `retainRatio`. */
   retainTokens?: number
@@ -521,7 +523,10 @@ export interface CompactionPolicyConfig {
   summarizationProvider?: string
   /** Summary model; set together with `summarizationProvider`, or inherit the conversation target. */
   summarizationModel?: string
-  /** Provider generation cap for summarization. Defaults to `8192`. */
+  /**
+   * Provider generation cap for summarization. Defaults to `8192`; a known
+   * context window and model output capability may lower the effective cap.
+   */
   maxTokens?: number
   /** Extra attempts after the first compaction when pressure remains above threshold. Defaults to `1`. */
   compactionRetries?: number
@@ -538,7 +543,7 @@ export interface ModelCompactPolicyConfig extends CompactionPolicyConfig {
 }
 ```
 
-来源：[`packages/compaction/compaction-basic/src/types.ts:38`](../packages/compaction/compaction-basic/src/types.ts)
+来源：[`packages/compaction/compaction-basic/src/types.ts:43`](../packages/compaction/compaction-basic/src/types.ts)
 
 <a id="mutantcatdsh-compaction-tool-result-pruner"></a>
 
@@ -1377,6 +1382,11 @@ export interface PiAiProviderProfile {
    * the smallest quality-ladder output is used when no quality fits.
    */
   requestImageMaxBytes?: number
+  /**
+   * Maximum projected width and height for each deterministic inline request
+   * version. Omission inherits the catalog model's resize profile, then 2000.
+   */
+  requestImageMaxDimension?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
 }
@@ -1458,6 +1468,14 @@ export interface PiAiCompatProfile {
   supportsDeveloperRole?: boolean
   /** Whether the endpoint accepts `reasoning_effort`; `openai-completions`. */
   supportsReasoningEffort?: boolean
+  /** Whether the endpoint accepts system messages in the middle of a conversation. */
+  supportsMidConvoSystemMessages?: boolean
+  /** Whether mid-conversation system messages may change tools; `anthropic-messages`. */
+  supportsMidConvoToolChanges?: boolean
+  /** Whether Anthropic message threads are accepted; `anthropic-messages`. */
+  supportsMessageThreads?: boolean
+  /** Prompt-cache key mode; `openai-completions` and the three Responses protocols. */
+  promptCacheKeyMode?: PiAiPromptCacheKeyMode
   /** Whether the endpoint accepts `stream_options: {include_usage: true}`; `openai-completions`. */
   supportsUsageInStreaming?: boolean
   /**
@@ -1471,6 +1489,10 @@ export interface PiAiCompatProfile {
   requiresToolResultName?: boolean
   /** Whether a user message after tool results needs an assistant message between; `openai-completions`. */
   requiresAssistantAfterToolResult?: boolean
+  /** Whether an assistant message between tool results must carry content; `openai-completions`. */
+  requiresNonNullAssistantContent?: boolean
+  /** Whether tool declarations stay present when history includes tool calls; `openai-completions`. */
+  requiresToolsWithToolHistory?: boolean
   /** Whether thinking blocks must travel as text in `<thinking>` delimiters; `openai-completions`. */
   requiresThinkingAsText?: boolean
   /** Whether replayed assistant messages need an empty `reasoning_content` while reasoning is on; `openai-completions`. */
@@ -1484,9 +1506,9 @@ export interface PiAiCompatProfile {
    * entry or from pi-ai's own baseURL detection, neither of which resolution
    * can read, so kwargs set beside another format are sent nowhere.
    */
-  chatTemplateKwargs?: NonNullable<OpenAICompletionsCompat['chatTemplateKwargs']>
+  chatTemplateKwargs?: Record<string, PiAiChatTemplateKwarg>
   /** Arguments sent as `chat_template_args` under the `baseten` thinking format; `openai-completions`. */
-  chatTemplateArgs?: NonNullable<OpenAICompletionsCompat['chatTemplateArgs']>
+  chatTemplateArgs?: Record<string, PiAiChatTemplateKwarg>
   /** Alias for `thinkingTokenBudgetField: "thinking_token_budget"`; an explicit field wins. `openai-completions`. */
   supportsThinkingTokenBudget?: boolean
   /** Request field carrying the reasoning budget from `thinkingBudgets`; omitted unless configured. `openai-completions`. */
@@ -1497,7 +1519,8 @@ export interface PiAiCompatProfile {
   supportsMaxOutputTokens?: boolean
   /**
    * Whether the endpoint accepts `strict` in tool definitions;
-   * `openai-completions`, the three Responses protocols, `bedrock-converse-stream`.
+   * `openai-completions`, the three Responses protocols, `bedrock-converse-stream`,
+   * `mistral-conversations`, and the two Google protocols.
    */
   supportsStrictMode?: boolean
   /** Prompt-cache marker convention; `openai-completions`. */
@@ -1534,16 +1557,38 @@ export type PiAiModality = Model<Api>['input'][number]
  */
 export type PiAiReasoningEfforts = Partial<Record<ModelThinkingLevel, string | null>>
 
+/** The prompt-cache key modes pi-ai accepts. */
+export type PiAiPromptCacheKeyMode = NonNullable<OpenAICompletionsCompat['promptCacheKeyMode']>
+
 /** One reasoning-dispatch wire format a profile may name. */
 export type PiAiThinkingFormat = NonNullable<OpenAICompletionsCompat['thinkingFormat']>
 
+/** One `chat_template_kwargs` or `chat_template_args` value. */
+export type PiAiChatTemplateKwarg =
+  | string
+  | number
+  | boolean
+  | null
+  | PiAiChatTemplatePlaceholder
+
 /** The reasoning-budget field spellings pi-ai accepts. */
 export type PiAiThinkingTokenBudgetField = NonNullable<OpenAICompletionsCompat['thinkingTokenBudgetField']>
+
+/** One request-state placeholder in a chat-template argument. */
+export interface PiAiChatTemplatePlaceholder {
+  /** Request-state variable substituted when pi-ai renders the template argument. */
+  $var: PiAiChatTemplateVar
+  /** Whether the argument is omitted when its referenced request state is disabled. */
+  omitWhenOff?: boolean
+}
+
+/** The request-state placeholders a `chat_template_kwargs` value may name. */
+export type PiAiChatTemplateVar = keyof typeof CHAT_TEMPLATE_VAR_GATE
 ```
 
 Depends on: `Api` (`@earendil-works/pi-ai`) · `CacheRetention` (`@earendil-works/pi-ai`) · `Model` (`@earendil-works/pi-ai`) · `ModelThinkingLevel` (`@earendil-works/pi-ai`) · `OpenAICompletionsCompat` (`@earendil-works/pi-ai`) · [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts) · `ThinkingBudgets` (`@earendil-works/pi-ai`) · `Transport` (`@earendil-works/pi-ai`)
 
-来源：[`packages/llm/llm-pi-ai/src/config.ts:221`](../packages/llm/llm-pi-ai/src/config.ts)
+来源：[`packages/llm/llm-pi-ai/src/config.ts:230`](../packages/llm/llm-pi-ai/src/config.ts)
 
 <a id="mutantcatdsh-llm-replay"></a>
 

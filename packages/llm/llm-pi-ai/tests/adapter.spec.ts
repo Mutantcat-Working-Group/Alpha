@@ -9,7 +9,7 @@ import type {
   SaveImageAttachment,
   StoredImageAttachment,
 } from '@mutantcat/dsh-attachment'
-import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, ReasoningEffortId, userAgent } from '@mutantcat/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage, CONTEXT_WINDOW_EXCEEDED_CODE, LlmError, offloadedImageText, ReasoningEffortId, requestImageHandleText, textOnlyImageText, userAgent } from '@mutantcat/dsh-llm'
 import * as LlmPiAi from '@mutantcat/dsh-llm-pi-ai'
 import { PiAiAdapter } from '@mutantcat/dsh-llm-pi-ai'
 import { MAX_TIMER_DELAY_MS } from '@mutantcat/dsh-timeout'
@@ -327,7 +327,7 @@ describe('PiAiAdapter provider routing', () => {
     expect(readImageRequest).toHaveBeenCalledWith(ref, {
       width: 1,
       height: 1,
-      maxBytes: 1024 * 1024,
+      maxBytes: Math.floor(4718592 / 4) * 3,
     }, expect.any(AbortSignal))
     expect(JSON.stringify(server.requests[0])).toContain(MODEL_IMAGE_PATH)
     expect(server.paths).toEqual(['/v1/responses'])
@@ -353,6 +353,39 @@ describe('PiAiAdapter provider routing', () => {
 
     expect(result.finish).toMatchObject({ kind: 'error' })
     expect(server.paths).toEqual(['/v1/responses'])
+  })
+
+  it.each([
+    ['openai-completions', (body: string) => `500: ${body}`],
+    ['openai-responses', (body: string) => `gateway API error (500): ${body}`],
+  ] as const)('classifies a gateway 500 that relays an upstream 401 as SERVER on %s', async (api, rendered) => {
+    const body = JSON.stringify({ message: 'upstream returned an error response: status 401', upstream: { status: 401 } })
+    const server = await mockServer([{ status: 500, body: JSON.stringify({ error: JSON.parse(body) as unknown }) }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: { gateway: { apiKeyEnv: 'PI_TEST_KEY', api, baseURL: server.url, models: [{ id: 'gateway-model' }] } },
+    })
+    const result = await assemble(ctx, {
+      provider: 'gateway', model: 'gateway-model',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })
+    expect(result.finish).toEqual({ kind: 'error', failure: { message: rendered(body), code: 'SERVER', status: 500 } })
+  })
+
+  it('reports the retry delay and request identifier of a rate-limited response', async () => {
+    const server = await mockServer([{
+      status: 429,
+      headers: { 'retry-after': '7', 'x-request-id': 'req_limited' },
+      body: JSON.stringify({ error: { message: 'slow down' } }),
+    }])
+    const ctx = await harness(server.url)
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toMatchObject({
+      kind: 'error',
+      failure: { code: 'RATE_LIMIT', status: 429, providerRetryAfterMs: 7000, requestId: 'req_limited' },
+    })
+    expect(server.paths).toEqual(['/chat/completions'])
   })
 
   it('uses OpenAI Responses against an Azure project v1 path with its API key header', async () => {
@@ -389,8 +422,8 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('uses the resolved catalog context window for usage-based overflow detection', async () => {
-    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
-    if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')
+    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-flash')
+    if (model === undefined) throw new Error('deepseek-flash missing from pi-ai test catalog')
     const events = [
       '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
       JSON.stringify({
@@ -414,9 +447,9 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('recovers a one-token length stop as context overflow near the catalog window', async () => {
-    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
-    if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')
-    const promptTokens = Math.floor(model.contextWindow * 0.86)
+    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-flash')
+    if (model === undefined) throw new Error('deepseek-flash missing from pi-ai test catalog')
+    const promptTokens = model.contextWindow - 8
     const events = [
       '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
       '{"choices":[{"delta":{"content":"The"},"index":0,"finish_reason":null}]}',
@@ -446,8 +479,8 @@ describe('PiAiAdapter provider routing', () => {
   })
 
   it('honors caller cancellation while a truncated response is still streaming', async () => {
-    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-v4-flash')
-    if (model === undefined) throw new Error('deepseek-v4-flash missing from pi-ai test catalog')
+    const model = getBuiltinModels('deepseek').find(candidate => candidate.id === 'deepseek-flash')
+    if (model === undefined) throw new Error('deepseek-flash missing from pi-ai test catalog')
     const events = [
       '{"choices":[{"delta":{"role":"assistant","content":""},"index":0,"finish_reason":null}]}',
       '{"choices":[{"delta":{"content":"The"},"index":0,"finish_reason":null}]}',
@@ -499,6 +532,107 @@ describe('PiAiAdapter provider routing', () => {
 })
 
 describe('provider profile lifecycle', () => {
+  it('keeps the retired deepseek-v4-flash id selectable through the renamed catalog model', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, { providers: { deepseek: {} } })
+    const canonical = await ctx.llm.resolveModelInfo('deepseek', 'deepseek-flash')
+    await expect(ctx.llm.resolveModelInfo('deepseek', 'deepseek-v4-flash')).resolves.toEqual({
+      ...canonical, id: 'deepseek-v4-flash',
+    })
+  })
+
+  it('sends the canonical wire id for a retained alias and prices its images', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = await harness(server.url)
+
+    await assemble(ctx, { model: 'deepseek-v4-flash', messages: [] })
+
+    expect(server.requests[0]).toMatchObject({ model: 'deepseek-flash' })
+    expect(ctx.llm.imageRequestPricing('deepseek', 'deepseek-v4-flash')).toBeDefined()
+  })
+
+  it('sends the canonical configured output cap for a retained alias', async () => {
+    const server = await mockServer([{ events: textEvents }])
+    const ctx = await harness(server.url, {
+      modelOverrides: { 'deepseek-flash': { maxTokens: 3210 } },
+    })
+
+    await assemble(ctx, { model: 'deepseek-v4-flash', messages: [] })
+
+    expect(server.requests[0]).toMatchObject({ model: 'deepseek-flash', max_tokens: 3210 })
+  })
+
+  it('prices each image occurrence for the selected model without reading image bytes', () => {
+    const adapter = adapterOf({ gateway: {
+      api: 'openai-completions', baseURL: 'https://gateway.invalid',
+      models: [{ id: 'vision', input: ['text', 'image'] }, { id: 'text', input: ['text'] }],
+    } })
+    const image = { type: 'image', attachment: IMAGE_REF } as const
+    const images = [image, { ...image, offloaded: true }, image] as const
+    const handle = requestImageHandleText(IMAGE_REF, { width: 1, height: 1 })
+    const visualTokens = adapter.imageRequestPricing('gateway', 'vision')?.priceImages([image])[0]?.visualTokens
+    expect(visualTokens).toBe(1372)
+    expect(adapter.imageRequestPricing('gateway', 'vision')?.priceImages(images)).toEqual([
+      { visualTokens, text: handle },
+      { visualTokens: 0, text: offloadedImageText(IMAGE_REF) },
+      { visualTokens, text: handle },
+    ])
+    expect(adapter.imageRequestPricing('gateway', 'text')?.priceImages(images)).toEqual(
+      images.map(() => ({ visualTokens: 0, text: textOnlyImageText(IMAGE_REF) })),
+    )
+    expect(adapter.imageRequestPricing('gateway', 'missing')).toBeUndefined()
+  })
+
+  it('keeps image pricing aligned with the request handle text', async () => {
+    const largerImage: ImageAttachmentRef = { ...IMAGE_REF, width: 4000, height: 2000, name: 'wide.png' }
+    const attachments = {} as AttachmentStore
+    const access = { readonlyPath: '/tmp/dsh/objects/aa/object' }
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ gateway: {
+        api: 'openai-completions', baseURL: 'https://gateway.invalid',
+        models: [{ id: 'vision', input: ['text', 'image'] }],
+        requestImageMaxDimension: 1000,
+      } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      resolveAttachments: () => attachments,
+      resolveImageAccess: () => access,
+    })
+    const price = adapter.imageRequestPricing('gateway', 'vision')?.priceImages([
+      { type: 'image', attachment: largerImage },
+    ])[0]
+    expect(price).toEqual({
+      visualTokens: 1372,
+      text: requestImageHandleText(largerImage, { width: 1000, height: 500 }, access),
+    })
+  })
+
+  it('uses durable image access for visual pricing when attachments are available', () => {
+    const attachments = {} as AttachmentStore
+    const access = { readonlyPath: '/tmp/dsh/objects/aa/object' }
+    const adapter = new PiAiAdapter({
+      profiles: () => resolveProfiles({ gateway: {
+        api: 'openai-completions', baseURL: 'https://gateway.invalid',
+        models: [{ id: 'vision', input: ['text', 'image'] }],
+      } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      resolveAttachments: () => attachments,
+      resolveImageAccess: (store, ref) => {
+        expect(store).toBe(attachments)
+        expect(ref).toBe(IMAGE_REF)
+        return access
+      },
+    })
+    const image = { type: 'image', attachment: IMAGE_REF } as const
+
+    expect(adapter.imageRequestPricing('gateway', 'vision')?.priceImages([image])).toEqual([{
+      visualTokens: expect.any(Number) as number,
+      text: requestImageHandleText(IMAGE_REF, { width: 1, height: 1 }, access),
+    }])
+  })
+
   it('keeps adapter helpers off the package root', () => {
     for (const helper of [
       'resolveProfiles',
@@ -780,7 +914,8 @@ describe('provider profile lifecycle', () => {
     expect(await roles('acme-think')).toEqual(['system'])
     // The switch is the only thing that changes it: the same route, same
     // endpoint, same reasoning declaration still gets pi-ai's guess.
-    expect(await roles('acme-guess')).toEqual(['developer'])
+    // pi-ai 1.10 infers the developer role only for a recognized OpenAI host.
+    expect(await roles('acme-guess')).toEqual(['system'])
   })
 
   it('sends a declared off value as the effort parameter instead of omitting it', async () => {
@@ -979,6 +1114,14 @@ describe('provider profile lifecycle', () => {
     await expect(drain({
       provider: 'deepseek',
       model: 'deepseek-v4-flash',
+      messages: [createUserMessage({
+        content: [{ type: 'image', attachment: IMAGE_REF }],
+        source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+      })],
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_CONTENT' })
+    await expect(drain({
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
       messages: [createUserMessage({
         content: [{ type: 'image', attachment: IMAGE_REF }],
         source: { kind: 'model', provider: 'deepseek-official', model: 'deepseek-v4-flash' },

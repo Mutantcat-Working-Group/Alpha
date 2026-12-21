@@ -49,6 +49,7 @@ const CALLED: [string, Record<string, unknown>, readonly string[]][] = [
   ['@mutantcat/pi-ai', piAi, [
     'createProvider', 'createModels', 'openAICompletionsApi', 'openAIResponsesApi', 'anthropicMessagesApi',
     'isContextOverflow', 'getSupportedThinkingLevels',
+    'isRecoverableLength', 'estimateTextAndImageContentTokens',
   ]],
 ]
 
@@ -100,6 +101,37 @@ describe('not-implemented stubs', () => {
       expect(holder.__esModule).toBe(true)
       expect(holder.default).toBeDefined()
     }
+  })
+
+  it('exposes the pi-ai 1.10 provider catalog without the app-owned Google Ultra route', () => {
+    const providers = piAi.builtinProviders() as Array<{ id: string; name: string; auth: unknown; getModels(): unknown[] }>
+    expect(providers.map(provider => provider.id)).toContain('azure')
+    expect(providers.map(provider => provider.id)).not.toContain('google-ai-ultra')
+    expect(providers.find(provider => provider.id === 'azure')?.getModels()).toEqual([])
+    expect(piAi.getBuiltinProviders()).toContain('google-ai-ultra')
+    expect(piAi.getBuiltinProviders()).toContain('azure')
+  })
+
+  it('keeps the builtin models collection readable while refusing dispatch', () => {
+    quiet()
+    const models = piAi.builtinModels()
+    const provider = piAi.builtinProviders()[0] as {
+      id: string
+      getModels(): readonly unknown[]
+      stream: () => never
+    }
+    if (provider === undefined) throw new Error('pi-ai stub returned no provider')
+    models.setProvider(provider)
+    expect(models.getProviders()).toHaveLength(1)
+    expect(models.getProvider(provider.id)).toBe(provider)
+    expect(models.getModels(provider.id)).toEqual([])
+    expect(models.getModel(provider.id, 'missing')).toBeUndefined()
+    expect(() => provider.stream()).toThrow(/builtinProviders\(\)\..*\.stream is not available/)
+    models.deleteProvider(provider.id)
+    expect(models.getProvider(provider.id)).toBeUndefined()
+    models.setProvider(provider)
+    models.clearProviders()
+    expect(models.getProviders()).toEqual([])
   })
 })
 

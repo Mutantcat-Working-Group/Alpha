@@ -10,7 +10,9 @@ import type { LlmCallConfig } from '@mutantcat/dsh-llm'
 export interface CompactionPolicyConfig {
   /** Compact at this fraction of the model's context window. Defaults to `0.8`. */
   thresholdRatio?: number
-  /** Recent context retained as a fraction of the model's window. Defaults to `0.16`. */
+  /** Token margin reserved below the completion-adjusted window. Defaults to `min(65536, floor(contextWindow * 0.25))`. */
+  headroomTokens?: number
+  /** Recent context retained as a fraction of the message budget after completion reservation. Defaults to `0.16`. */
   retainRatio?: number
   /** Absolute recent-context budget; mutually exclusive with `retainRatio`. */
   retainTokens?: number
@@ -18,7 +20,10 @@ export interface CompactionPolicyConfig {
   summarizationProvider?: string
   /** Summary model; set together with `summarizationProvider`, or inherit the conversation target. */
   summarizationModel?: string
-  /** Provider generation cap for summarization. Defaults to `8192`. */
+  /**
+   * Provider generation cap for summarization. Defaults to `8192`; a known
+   * context window and model output capability may lower the effective cap.
+   */
   maxTokens?: number
   /** Extra attempts after the first compaction when pressure remains above threshold. Defaults to `1`. */
   compactionRetries?: number
@@ -50,6 +55,7 @@ export type ResolvedRetention =
 /** Validated policy fields shared before and after exact-target matching. */
 interface ResolvedPolicyFields {
   readonly thresholdRatio: number
+  readonly headroomTokens?: number
   readonly summarizationProvider: string
   readonly summarizationModel: string
   readonly maxTokens: number
@@ -71,6 +77,10 @@ export type ResolvedTargetPolicy = ResolvedPolicyFields & ResolvedRetention & {
 /** One routed model's concrete pressure and retention budget. */
 export type ResolvedCompactSpec = Omit<ResolvedTargetPolicy, 'retainRatio' | 'retainTokens'> & {
   readonly contextWindow: number
+  /** Output tokens reserved from the routed model's context window. */
+  readonly reservedCompletionTokens: number
+  /** Effective estimator headroom used by this concrete target. */
+  readonly effectiveHeadroomTokens: number
   readonly thresholdTokens: number
   readonly retainTokens: number
 }

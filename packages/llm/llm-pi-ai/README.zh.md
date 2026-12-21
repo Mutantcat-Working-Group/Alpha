@@ -84,11 +84,14 @@ kind: "package-reference"
 | `defaultContextWindow` | `262,144` | 未描述模型的容量回退 |
 | `defaultMaxTokens` | `32,768` | 未描述模型的输出上限回退 |
 | `requestImagePixelBudget` | `4,194,304` | 每张确定性请求图片的总像素预算 |
+| `requestImageMaxDimension` | 目录 resize，然后 `2000` | 每张项目化请求图片的单边上限 |
 | `requestImageMaxBytes` | `1 MiB` | 每张请求图片在 base64 扩展前的编码字节目标 |
 | `maxRequestImageBytes` | `20 MiB` | base64 图片载荷总上限，保留图片超过时请求以 `IMAGE_OFFLOAD_REQUIRED` 失败 |
 | `retryPolicy` | normal，5 次重试 | 由 `dsh-llm-retry` 执行的提供方自有重试策略 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#mutantcatdsh-llm-pi-ai)是每个受支持字段及其 JSDoc 的穷尽式真源。
+
+适配器会为每个模型解析一份共享的请求图片策略。profile 的 `requestImageMaxDimension`、`requestImagePixelBudget` 和 `requestImageMaxBytes` 覆盖目录模型限制；未指定尺寸继承目录模型的 `inputLimits.images.resize.maxWidth` / `maxHeight`，再回退到 `2000`。profile 字节限制是原始编码字节；目录 `resize.maxBytes` 是 base64 字节限制，因此适配器会用 `max(1, floor(maxBytes / 4) × 3)` 转为原始字节。请求派发与图片定价使用同一份已解析策略。
 
 ### 解析模型目录
 
@@ -222,7 +225,7 @@ pi-ai 事件变成 harness 的推理、文本、工具调用、用量与 finish 
 - **未认证路由取决于其协议**——不点名凭据的路由解析为已配置但无密钥，但 pi-ai 的 OpenAI 兼容实现仍要求 API 密钥或 `Authorization` 标头，因此无密钥本地服务器需要由 `apiKeyEnv` 引用或 `headers` 中的 `Authorization` 条目提供的占位凭据。
 - **不支持 `GenerateOptions.stop`**——pi-ai 的通用流式选项无法跨提供方保证停止序列行为。
 - **只有历史中首条 `system` 消息会成为 pi-ai 的 `systemPrompt`**——pi-ai 只有一个系统槽位，因此后续的 `system` 消息，或在同时设置了 `GenerateOptions.system` 时的首条消息，会在原位置折叠为 `user` 消息；系统提示词的提供方专属放置遵循 pi-ai，而非 harness 自有的协议覆盖。system 或 assistant 历史中的图片（包括首条系统消息中的图片）在两条转换路径上都会以 `UNSUPPORTED_CONTENT` 失败。
-- **提供方 HTTP 状态不可用**——pi-ai 错误事件不跨提供方暴露稳定 HTTP 状态。
+- **提供方 HTTP 状态为尽力而为**——适配器会记录调用失败时 pi-ai 最后报告的 HTTP 响应；没有响应的旧路径或特殊事件路径仍按渲染后的错误文本分类。
 - **重试策略由提供方自有，而非 SDK 重试**——pi-ai SDK 重试保持禁用，因此持久 agent（智能体）步骤与 `llm/retry` 事件拥有每个可见尝试，直接 `ctx.llm.stream()` 调用仍是单次尝试。
 
 <a id="dev-note"></a>

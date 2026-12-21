@@ -12,14 +12,16 @@
  * @module dsh-llm-pi-ai/catalog
  */
 
-import { builtinProviders, getBuiltinModels, getBuiltinProviders } from '@earendil-works/pi-ai/providers/all'
+import { builtinProviders, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {
   AnthropicMessagesCompat,
   Api,
   BedrockCompat,
   ChatTemplateKwargValue,
+  GoogleCompat,
   KnownApi,
+  MistralConversationsCompat,
   Model,
   ModelCost,
   ModelThinkingLevel,
@@ -38,6 +40,36 @@ const NO_COST: ModelCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
 
 /** One request modality a pi-ai model may accept. */
 export type PiAiModality = Model<Api>['input'][number]
+
+/** Retired catalog ids whose existing Alpha configurations and Sessions must remain selectable. */
+const CATALOG_MODEL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  deepseek: { 'deepseek-v4-flash': 'deepseek-flash' },
+}
+
+/** Retired provider route ids mapped to their installed catalog ids. */
+const CATALOG_PROVIDER_ALIASES: Readonly<Record<string, string>> = {
+  'azure-openai-responses': 'azure',
+}
+
+/**
+ * Resolve a provider route to its installed catalog id.
+ * @param provider - configured provider route id.
+ * @returns the canonical catalog provider id.
+ */
+export function canonicalCatalogProviderId(provider: string): string {
+  return CATALOG_PROVIDER_ALIASES[provider] ?? provider
+}
+
+/**
+ * Resolve a selectable catalog id to the provider wire id. The selectable id
+ * remains the durable/session identity; only the request sent to pi-ai differs.
+ * @param provider - provider route key.
+ * @param modelId - model id shown in Alpha and stored in Sessions.
+ * @returns the canonical provider id to send on the wire.
+ */
+export function canonicalCatalogModelId(provider: string, modelId: string): string {
+  return CATALOG_MODEL_ALIASES[provider]?.[modelId] ?? modelId
+}
 
 /**
  * Every pi-ai request modality. The `Record` key type is a drift gate: a pi-ai
@@ -149,15 +181,46 @@ const CACHE_CONTROL_FORMAT_GATE: Record<PiAiCacheControlFormat, true> = {
 /** The prompt-cache marker conventions a profile may name. */
 export const CACHE_CONTROL_FORMATS = Object.keys(CACHE_CONTROL_FORMAT_GATE) as readonly PiAiCacheControlFormat[]
 
-/** The request-state placeholders a `chat_template_kwargs` value may name. */
-export type PiAiChatTemplateVar = Extract<ChatTemplateKwargValue, { $var: string }>['$var']
+/** The prompt-cache key modes pi-ai accepts. */
+export type PiAiPromptCacheKeyMode = NonNullable<OpenAICompletionsCompat['promptCacheKeyMode']>
 
-/** Drift gate over {@link PiAiChatTemplateVar}; a new upstream placeholder fails compilation until named. */
-const CHAT_TEMPLATE_VAR_GATE: Record<PiAiChatTemplateVar, true> = {
+/** Drift gate over {@link PiAiPromptCacheKeyMode}; an upstream mode fails compilation until named. */
+const PROMPT_CACHE_KEY_MODE_GATE: Record<PiAiPromptCacheKeyMode, true> = {
+  auto: true,
+  enabled: true,
+  disabled: true,
+}
+
+/** The prompt-cache key modes a profile may name. */
+export const PROMPT_CACHE_KEY_MODES = Object.keys(PROMPT_CACHE_KEY_MODE_GATE) as readonly PiAiPromptCacheKeyMode[]
+
+type UpstreamChatTemplateVar = Extract<ChatTemplateKwargValue, { $var: string }>['$var']
+
+/** One request-state placeholder in a chat-template argument. */
+export interface PiAiChatTemplatePlaceholder {
+  /** Request-state variable substituted when pi-ai renders the template argument. */
+  $var: PiAiChatTemplateVar
+  /** Whether the argument is omitted when its referenced request state is disabled. */
+  omitWhenOff?: boolean
+}
+
+/** One `chat_template_kwargs` or `chat_template_args` value. */
+export type PiAiChatTemplateKwarg =
+  | string
+  | number
+  | boolean
+  | null
+  | PiAiChatTemplatePlaceholder
+
+/** Drift gate over pi-ai's placeholder union; a new upstream placeholder fails compilation until named. */
+const CHAT_TEMPLATE_VAR_GATE: Record<UpstreamChatTemplateVar, true> = {
   'thinking.enabled': true,
   'thinking.effort': true,
   'thinking.budget': true,
 }
+
+/** The request-state placeholders a `chat_template_kwargs` value may name. */
+export type PiAiChatTemplateVar = keyof typeof CHAT_TEMPLATE_VAR_GATE
 
 /** The request-state placeholders a profile may name. */
 export const CHAT_TEMPLATE_VARS = Object.keys(CHAT_TEMPLATE_VAR_GATE) as readonly PiAiChatTemplateVar[]
@@ -181,7 +244,7 @@ function catalogProviders(): Map<string, Provider> {
  * @returns the catalog provider, or `undefined` for a route pi-ai does not ship.
  */
 export function catalogProvider(provider: string): Provider | undefined {
-  return catalogProviders().get(provider)
+  return catalogProviders().get(canonicalCatalogProviderId(provider))
 }
 
 /**
@@ -189,7 +252,17 @@ export function catalogProvider(provider: string): Provider | undefined {
  * @returns the catalog provider ids.
  */
 export function catalogProviderIds(): readonly string[] {
-  return getBuiltinProviders()
+  return [...catalogProviders().keys()]
+}
+
+/**
+ * Whether a route id names an installed catalog provider, including a retained
+ * legacy provider alias.
+ * @param provider - provider route id.
+ * @returns true when the route can resolve catalog defaults.
+ */
+export function isCatalogProviderId(provider: string): boolean {
+  return catalogProviders().has(canonicalCatalogProviderId(provider))
 }
 
 /**
@@ -198,9 +271,20 @@ export function catalogProviderIds(): readonly string[] {
  * @returns catalog models by id; empty for a route pi-ai does not ship.
  */
 export function catalogModels(provider: string): Map<string, Model<Api>> {
-  if (!catalogProviders().has(provider)) return new Map()
-  const models = getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
+  const canonical = canonicalCatalogProviderId(provider)
+  if (!catalogProviders().has(canonical)) return new Map()
+  const models = getBuiltinModels(canonical as BuiltinProvider) as Model<Api>[]
   return new Map(models.map(model => [model.id, model]))
+}
+
+/** Look up a catalog model by its canonical id or a retained legacy alias. */
+function catalogBaseModel(
+  defaults: ReadonlyMap<string, Model<Api>>,
+  provider: string,
+  id: string,
+): Model<Api> | undefined {
+  return defaults.get(id)
+    ?? defaults.get(canonicalCatalogModelId(provider, id))
 }
 
 /**
@@ -237,6 +321,8 @@ const COMPLETIONS_COMPAT_GATE = {
   maxTokensField: 'offer',
   requiresToolResultName: 'offer',
   requiresAssistantAfterToolResult: 'offer',
+  requiresNonNullAssistantContent: 'offer',
+  requiresToolsWithToolHistory: 'offer',
   requiresThinkingAsText: 'offer',
   requiresReasoningContentOnAssistantMessages: 'offer',
   thinkingFormat: 'offer',
@@ -246,14 +332,16 @@ const COMPLETIONS_COMPAT_GATE = {
   thinkingTokenBudgetField: 'offer',
   vllmPriority: 'offer',
   supportsStrictMode: 'offer',
+  supportsMidConvoSystemMessages: 'withhold',
+  supportsMidConvoToolAdditions: 'withhold',
   cacheControlFormat: 'offer',
   supportsLongCacheRetention: 'offer',
+  promptCacheKeyMode: 'offer',
   openRouterRouting: 'withhold',
   vercelGatewayRouting: 'withhold',
   zaiToolStream: 'withhold',
   supportsOpenAIGrammarTools: 'withhold',
   sendSessionAffinityHeaders: 'withhold',
-  deferredToolsMode: 'withhold',
   sessionAffinityFormat: 'withhold',
 } as const satisfies Record<keyof OpenAICompletionsCompat, CompatDisposition>
 
@@ -263,6 +351,9 @@ const RESPONSES_COMPAT_GATE = {
   supportsMaxOutputTokens: 'offer',
   supportsStrictMode: 'offer',
   supportsLongCacheRetention: 'offer',
+  supportsMidConvoSystemMessages: 'withhold',
+  promptCacheKeyMode: 'offer',
+  supportsMidConvoEffort: 'withhold',
   sessionAffinityFormat: 'withhold',
   supportsOpenAIGrammarTools: 'withhold',
   supportsAdditionalTools: 'withhold',
@@ -279,16 +370,31 @@ const ANTHROPIC_COMPAT_GATE = {
   forceAdaptiveThinking: 'offer',
   allowEmptySignature: 'offer',
   supportsStrictTools: 'offer',
+  supportsMidConvoSystemMessages: 'offer',
+  supportsMidConvoToolChanges: 'offer',
+  supportsMessageThreads: 'offer',
   sendSessionAffinityHeaders: 'withhold',
-  supportsToolReferences: 'withhold',
   supportsMidConvoEffort: 'withhold',
   allowedFallbackModels: 'withhold',
+  sessionAffinityFormat: 'withhold',
 } as const satisfies Record<keyof AnthropicMessagesCompat, CompatDisposition>
 
 /** Disposition of every `BedrockCompat` field; a drift gate like the one above. */
 const BEDROCK_COMPAT_GATE = {
   supportsStrictMode: 'offer',
+  supportsReasoningReplay: 'withhold',
 } as const satisfies Record<keyof BedrockCompat, CompatDisposition>
+
+/** Disposition of every `MistralConversationsCompat` field; a drift gate like the one above. */
+const MISTRAL_COMPAT_GATE = {
+  supportsMidConvoSystemMessages: 'withhold',
+  supportsStrictMode: 'offer',
+} as const satisfies Record<keyof MistralConversationsCompat, CompatDisposition>
+
+/** Disposition of every `GoogleCompat` field; a drift gate like the one above. */
+const GOOGLE_COMPAT_GATE = {
+  supportsStrictMode: 'offer',
+} as const satisfies Record<keyof GoogleCompat, CompatDisposition>
 
 /**
  * Every wire protocol pi-ai gives a compat type. Derived from `Model.compat`'s
@@ -315,6 +421,9 @@ const COMPAT_GATES: Readonly<Record<ApiWithCompat, Readonly<Record<string, Compa
   'openai-codex-responses': RESPONSES_COMPAT_GATE,
   'anthropic-messages': ANTHROPIC_COMPAT_GATE,
   'bedrock-converse-stream': BEDROCK_COMPAT_GATE,
+  'mistral-conversations': MISTRAL_COMPAT_GATE,
+  'google-generative-ai': GOOGLE_COMPAT_GATE,
+  'google-vertex': GOOGLE_COMPAT_GATE,
 }
 
 /**
@@ -336,7 +445,6 @@ type OfferedCompatField =
   | OfferedIn<typeof COMPLETIONS_COMPAT_GATE>
   | OfferedIn<typeof RESPONSES_COMPAT_GATE>
   | OfferedIn<typeof ANTHROPIC_COMPAT_GATE>
-  | OfferedIn<typeof BEDROCK_COMPAT_GATE>
 
 /**
  * pi-ai wire-compatibility switches, set on the route (its models' default) or
@@ -367,6 +475,14 @@ export interface PiAiCompatProfile {
   supportsDeveloperRole?: boolean
   /** Whether the endpoint accepts `reasoning_effort`; `openai-completions`. */
   supportsReasoningEffort?: boolean
+  /** Whether the endpoint accepts system messages in the middle of a conversation. */
+  supportsMidConvoSystemMessages?: boolean
+  /** Whether mid-conversation system messages may change tools; `anthropic-messages`. */
+  supportsMidConvoToolChanges?: boolean
+  /** Whether Anthropic message threads are accepted; `anthropic-messages`. */
+  supportsMessageThreads?: boolean
+  /** Prompt-cache key mode; `openai-completions` and the three Responses protocols. */
+  promptCacheKeyMode?: PiAiPromptCacheKeyMode
   /** Whether the endpoint accepts `stream_options: {include_usage: true}`; `openai-completions`. */
   supportsUsageInStreaming?: boolean
   /**
@@ -380,6 +496,10 @@ export interface PiAiCompatProfile {
   requiresToolResultName?: boolean
   /** Whether a user message after tool results needs an assistant message between; `openai-completions`. */
   requiresAssistantAfterToolResult?: boolean
+  /** Whether an assistant message between tool results must carry content; `openai-completions`. */
+  requiresNonNullAssistantContent?: boolean
+  /** Whether tool declarations stay present when history includes tool calls; `openai-completions`. */
+  requiresToolsWithToolHistory?: boolean
   /** Whether thinking blocks must travel as text in `<thinking>` delimiters; `openai-completions`. */
   requiresThinkingAsText?: boolean
   /** Whether replayed assistant messages need an empty `reasoning_content` while reasoning is on; `openai-completions`. */
@@ -393,9 +513,9 @@ export interface PiAiCompatProfile {
    * entry or from pi-ai's own baseURL detection, neither of which resolution
    * can read, so kwargs set beside another format are sent nowhere.
    */
-  chatTemplateKwargs?: NonNullable<OpenAICompletionsCompat['chatTemplateKwargs']>
+  chatTemplateKwargs?: Record<string, PiAiChatTemplateKwarg>
   /** Arguments sent as `chat_template_args` under the `baseten` thinking format; `openai-completions`. */
-  chatTemplateArgs?: NonNullable<OpenAICompletionsCompat['chatTemplateArgs']>
+  chatTemplateArgs?: Record<string, PiAiChatTemplateKwarg>
   /** Alias for `thinkingTokenBudgetField: "thinking_token_budget"`; an explicit field wins. `openai-completions`. */
   supportsThinkingTokenBudget?: boolean
   /** Request field carrying the reasoning budget from `thinkingBudgets`; omitted unless configured. `openai-completions`. */
@@ -406,7 +526,8 @@ export interface PiAiCompatProfile {
   supportsMaxOutputTokens?: boolean
   /**
    * Whether the endpoint accepts `strict` in tool definitions;
-   * `openai-completions`, the three Responses protocols, `bedrock-converse-stream`.
+   * `openai-completions`, the three Responses protocols, `bedrock-converse-stream`,
+   * `mistral-conversations`, and the two Google protocols.
    */
   supportsStrictMode?: boolean
   /** Prompt-cache marker convention; `openai-completions`. */
@@ -450,7 +571,24 @@ export type EveryOfferedFieldIsDocumented = AssertNever<Exclude<OfferedCompatFie
 type AssertTrue<T extends true> = T
 
 /** Every compat type a gate classifies, merged so one `Pick` reaches all offered fields. */
-type UpstreamCompat = OpenAICompletionsCompat & OpenAIResponsesCompat & AnthropicMessagesCompat & BedrockCompat
+type UpstreamCompat =
+  & OpenAICompletionsCompat
+  & OpenAIResponsesCompat
+  & AnthropicMessagesCompat
+  & BedrockCompat
+  & MistralConversationsCompat
+  & GoogleCompat
+
+/** Remove `undefined` from optional upstream properties for exactOptional comparison. */
+type DefinedProperties<T> =
+  T extends readonly (infer Item)[]
+    ? readonly DefinedProperties<Item>[]
+    : T extends object
+      ? { [K in keyof T]: DefinedProperties<Exclude<T[K], undefined>> }
+      : T
+
+/** Upstream compat fields with their exact optional values normalized. */
+type OfferedUpstreamCompat = DefinedProperties<Partial<Pick<UpstreamCompat, OfferedCompatField>>>
 
 /**
  * Proof that each documented field carries its upstream type, not a hand-copied
@@ -462,8 +600,8 @@ type UpstreamCompat = OpenAICompletionsCompat & OpenAIResponsesCompat & Anthropi
  * union would otherwise leave configuration silently behind.
  */
 export type EveryProfileFieldMatchesUpstream = AssertTrue<
-  PiAiCompatProfile extends Partial<Pick<UpstreamCompat, OfferedCompatField>>
-    ? Partial<Pick<UpstreamCompat, OfferedCompatField>> extends PiAiCompatProfile ? true : false
+  PiAiCompatProfile extends OfferedUpstreamCompat
+    ? OfferedUpstreamCompat extends PiAiCompatProfile ? true : false
     : false
 >
 
@@ -744,7 +882,13 @@ function resolveModelReasoning(
 }
 
 /** The compat block a materialized model carries, whichever protocol it speaks. */
-type ModelCompat = OpenAICompletionsCompat | OpenAIResponsesCompat | AnthropicMessagesCompat | BedrockCompat
+type ModelCompat =
+  | OpenAICompletionsCompat
+  | OpenAIResponsesCompat
+  | AnthropicMessagesCompat
+  | BedrockCompat
+  | MistralConversationsCompat
+  | GoogleCompat
 
 /**
  * Resolve one model's compat block from the profile's switches.
@@ -850,7 +994,7 @@ export function resolveRouteModels(
       invalid(provider, `sets modelOverrides for "${id}" beside a models list; models already replaces the served`
         + ' catalog, so declare the fields on its entries')
     }
-    if (!defaults.has(id)) {
+    if (catalogBaseModel(defaults, provider, id) === undefined) {
       const message = `modelOverrides names "${id}", which the installed catalog does not describe`
       if (validation === 'strict') invalid(provider, message)
       modelErrors.set(id, `llm-pi-ai: provider "${provider}" ${message}`)
@@ -867,7 +1011,20 @@ export function resolveRouteModels(
   // the same path with the same diagnostics and request-default semantics.
   const entries: readonly PiAiModelProfile[] = configured.length > 0
     ? configured
-    : [...defaults.values()].map(model => ({ id: model.id, ...overrides[model.id] }))
+    : [
+      ...[...defaults.values()].map(model => ({
+        id: model.id,
+        ...overrides[model.id],
+      })),
+      // A retained alias is still an explicit configuration key. Materialize
+      // it only when overridden, so the default catalog stays identical to
+      // the installed model list.
+      ...Object.entries(overrides).flatMap(([id, override]) => {
+        if (defaults.has(id)) return []
+        if (catalogBaseModel(defaults, provider, id) === undefined) return []
+        return [{ id, ...override }]
+      }),
+    ]
   if (entries.length === 0) {
     invalid(provider, 'resolves no models; the installed catalog does not describe this route, so its models'
       + ' must be listed in configuration')
@@ -884,7 +1041,7 @@ export function resolveRouteModels(
     if (entry.id.length === 0) invalid(provider, 'has a model with an empty id')
     if (seen.has(entry.id)) invalid(provider, `lists model "${entry.id}" more than once`)
     seen.add(entry.id)
-    const base = defaults.get(entry.id)
+    const base = catalogBaseModel(defaults, provider, entry.id)
     const api = request.api ?? base?.api ?? routeApi
     if (api === undefined) {
       invalid(provider, `model "${entry.id}" needs an api; the installed catalog does not describe it, so set the`

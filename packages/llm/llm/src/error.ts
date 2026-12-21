@@ -189,6 +189,7 @@ export const LLM_FAILURE_CODES = [
   'TIMEOUT',
   'TRANSPORT',
   'EMPTY_RESPONSE',
+  'INVALID_TOOL_ARGUMENTS',
   'MALFORMED_RESPONSE',
   'UNKNOWN_MODEL',
   'IMAGE_OFFLOAD_REQUIRED',
@@ -196,6 +197,17 @@ export const LLM_FAILURE_CODES = [
 
 /** One code from {@link LLM_FAILURE_CODES}. */
 export type LlmFailureCode = typeof LLM_FAILURE_CODES[number]
+
+/**
+ * Failure codes the LLM runtime or built-in adapters can raise. In addition to
+ * the user-facing taxonomy, adapters may report an unclassified provider
+ * failure, cancellation, or the provider's HTTP status as a code.
+ */
+export type BuiltinLlmFailureCode =
+  | LlmFailureCode
+  | 'ABORTED'
+  | 'PI_AI_ERROR'
+  | `HTTP_${number}`
 
 /**
  * Narrow a caught failure code to the user-facing taxonomy.

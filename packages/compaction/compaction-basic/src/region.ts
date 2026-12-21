@@ -16,13 +16,13 @@ import {
 } from '@mutantcat/dsh-compaction'
 import type { CompactionResult } from '@mutantcat/dsh-compaction'
 import type { CommandId } from '@mutantcat/dsh-commands/brand'
-import { createUserMessage, errorChain } from '@mutantcat/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage, errorChain, LlmError } from '@mutantcat/dsh-llm'
 import type { Message, UserMessage } from '@mutantcat/dsh-llm'
 import type { TokenMeasurement, TokenMeter } from '@mutantcat/dsh-token-meter'
 import { SessionSeq, type EpochHeader, type Session, type SessionEvent } from '@mutantcat/dsh-session'
 import type { Agent } from '@mutantcat/dsh-agent'
-import { frameSummary } from './summarizer.ts'
-import type { SummarizationInput, SummaryResult } from './summarizer.ts'
+import { estimateSummarizationInputWith, frameSummary } from './summarizer.ts'
+import type { SummarizationInput, SummaryPlan, SummaryResult } from './summarizer.ts'
 interface RegionDependencies {
   readonly meter: TokenMeter
   /** Canonical effective request header; omitted means the latest durable one. */
@@ -32,8 +32,15 @@ interface RegionDependencies {
     agent: Agent,
     signal?: AbortSignal,
     header?: EpochHeader,
+    plan?: SummaryPlan,
   ): Promise<SummaryResult>
   recover(error: unknown, agent: Agent, sourceEventSeqs: readonly SessionSeq[], signal?: AbortSignal): boolean
+  /** Resolve the summarizer route, cap, input budget, and projection once per transaction. */
+  summaryPlan?(
+    agent: Agent,
+    header?: EpochHeader,
+    signal?: AbortSignal,
+  ): Promise<SummaryPlan | undefined>
 }
 
 /** One validated inclusive span of current surface positions. */
@@ -82,6 +89,9 @@ interface CompactionEntryState {
  * caller can report the two causes differently.
  */
 class SurfaceChangedError extends Error {}
+
+/** Local input estimate failure; cannot be repaired by the model-response recovery hook. */
+class SummaryInputBudgetError extends Error {}
 
 /** Whether the summary may still replace the span it was built from. */
 type StabilityCheck = (
@@ -400,23 +410,45 @@ async function summarizeCompaction(
   assertStable: StabilityCheck,
   signal?: AbortSignal,
 ): Promise<SummarizedCompaction> {
+  const plan = await dependencies.summaryPlan?.(agent, dependencies.header, signal)
   let summaryResult: SummaryResult
   for (;;) {
     signal?.throwIfAborted()
     try {
+      if (plan?.inputBudget !== undefined) {
+        while (estimateSummarizationInputWith(prepared.input, plan.estimateContext) > plan.inputBudget) {
+          const smaller = smallerBalancedPrefix(agent.session, prepared)
+          if (smaller === null) {
+            throw new SummaryInputBudgetError(
+              `compaction summary input exceeds the summarizer context budget even at one indivisible unit (${estimateSummarizationInputWith(prepared.input, plan.estimateContext)} > ${plan.inputBudget} tokens)`,
+            )
+          }
+          assertStable(dependencies, agent.session, prepared)
+          prepared = prepareCompaction(dependencies, agent.session, smaller)
+        }
+      }
       summaryResult = await dependencies.summarize(
         prepared.input,
         agent,
         signal,
         dependencies.header,
+        plan,
       )
       break
     } catch (error: unknown) {
       if (signal?.aborted === true) throw error
       assertStable(dependencies, agent.session, prepared)
-      if (!dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) throw error
-      prepared = prepareCompaction(dependencies, agent.session,
-        validateSurfaceRegion(agent.session, prepared.start, prepared.end))
+      if (error instanceof SummaryInputBudgetError) throw error
+      let selection: SurfaceSelection
+      if (dependencies.recover(error, agent, prepared.shadowedSeqs, signal)) {
+        selection = validateSurfaceRegion(agent.session, prepared.start, prepared.end)
+      } else {
+        if (!(error instanceof LlmError) || error.code !== CONTEXT_WINDOW_EXCEEDED_CODE) throw error
+        const smaller = smallerBalancedPrefix(agent.session, prepared)
+        if (smaller === null) throw error
+        selection = smaller
+      }
+      prepared = prepareCompaction(dependencies, agent.session, selection)
     }
   }
   const checkpointMessage = createUserMessage({
@@ -437,6 +469,16 @@ async function summarizeCompaction(
     ...summaryResult,
     checkpointMessage,
   }
+}
+
+/** Halve complete tool-balanced units; one remaining unit cannot be shortened safely. */
+function smallerBalancedPrefix(session: Session, selection: SurfaceSelection): SurfaceSelection | null {
+  const ends = selection.shadowedSeqs.filter(seq => toolPairingBalancedAfter(session, seq))
+  if (ends.length < 2) return null
+  // A validated span ends balanced; two or more units leave a nonempty proper prefix.
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  const end = ends[Math.ceil(ends.length / 2) - 1]!
+  return validateSurfaceRegion(session, selection.start, end)
 }
 
 /** Reject a summary prepared against any earlier surface generation. */

@@ -18,6 +18,7 @@ import type { Context as PiContext, ImageContent, Message as PiMessage, TextCont
 import { toPiAssistant } from './replay.ts'
 import { requestImageDimensions } from '@mutantcat/dsh-attachment'
 import { DEFAULT_REQUEST_IMAGE_MAX_BYTES, DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET } from './config.ts'
+import { DEFAULT_REQUEST_IMAGE_MAX_DIMENSION } from './image-policy.ts'
 
 /** Join the text blocks of a harness message. */
 function flattenText(message: RequestMessage): string {
@@ -243,11 +244,24 @@ export interface PiImageRequestBudget {
   maxPixels: number
   /** Encoded-byte target for one request image. */
   maxBytes: number
+  /** Maximum projected width in pixels. */
+  maxWidth: number
+  /** Maximum projected height in pixels. */
+  maxHeight: number
 }
 
 /** Deterministic request target for one source under the route budgets. */
 function requestImageTarget(ref: ImageAttachmentRef, budget: PiImageRequestBudget): ImageRequestTarget {
-  return { ...requestImageDimensions(ref.width, ref.height, budget.maxPixels), maxBytes: budget.maxBytes }
+  return {
+    ...requestImageDimensions(
+      ref.width,
+      ref.height,
+      budget.maxPixels,
+      budget.maxWidth,
+      budget.maxHeight,
+    ),
+    maxBytes: budget.maxBytes,
+  }
 }
 
 /**
@@ -300,6 +314,8 @@ async function toPiContextWithImages(
   const requestImagePolicy = images.requestImagePolicy ?? {
     maxPixels: DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET,
     maxBytes: DEFAULT_REQUEST_IMAGE_MAX_BYTES,
+    maxWidth: DEFAULT_REQUEST_IMAGE_MAX_DIMENSION,
+    maxHeight: DEFAULT_REQUEST_IMAGE_MAX_DIMENSION,
   }
   assertSupportedHistory(options.messages)
   const split = splitSystemPrompt(options)

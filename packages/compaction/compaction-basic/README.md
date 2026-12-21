@@ -64,11 +64,12 @@ All settings are optional. The defaults start condensing at 80% of the routed mo
 | Field | Default | Meaning |
 |---|---|---|
 | `thresholdRatio` | `0.8` | Start condensing at `floor(routedContextWindow × ratio)`. |
-| `retainRatio` | `0.16` | Recent conversation kept verbatim as a fraction of the routed context window; mutually exclusive with `retainTokens`. |
+| `headroomTokens` | adaptive | Token margin reserved below the completion-adjusted window; defaults to `min(65,536, floor(contextWindow × 0.25))`. |
+| `retainRatio` | `0.16` | Recent conversation kept verbatim as a fraction of the routed message budget after completion reservation; mutually exclusive with `retainTokens`. |
 | `retainTokens` | — | Absolute recent-conversation budget kept verbatim; mutually exclusive with `retainRatio` and must be below the resolved threshold. |
-| `summarizationProvider` | `''` | Set together with `summarizationModel`; an empty pair uses the latest routed request target, then the `AgentOptions` pair. |
-| `summarizationModel` | `''` | Set together with `summarizationProvider`; an empty pair uses the latest routed request target, then the `AgentOptions` pair. |
-| `maxTokens` | `8192` | Output cap for the summarization request; may include reasoning tokens. |
+| `summarizationProvider` | `''` | Set together with `summarizationModel`; an empty pair uses the last answered route's policy, then the latest routed request target, then the `AgentOptions` pair. |
+| `summarizationModel` | `''` | Set together with `summarizationProvider`; an empty pair uses the last answered route's policy, then the latest routed request target, then the `AgentOptions` pair. |
+| `maxTokens` | `8192` | Output cap for the summarization request; a known summary window caps it to `min(maxTokens, floor(contextWindow × 0.1))`, and a known model output capability caps it again. |
 | `compactionRetries` | `1` | Extra condensation attempts after the first when pressure remains above threshold. |
 | `maxOverflowRetries` | `1` | Maximum retries after a confirmed context-window overflow; `0` disables recovery only. |
 | `modelPolicies` | `[]` | Exact `{ provider, model, ...partialPolicy }` overrides for individual model routes. |
@@ -79,6 +80,10 @@ Misconfiguration fails fast: an unknown setting, a duplicate per-model override,
 ### What happens when condensation runs
 
 The oldest balanced span is replaced by one summary message and the recent tail stays verbatim; the conversation continues from the summary. The operation reports how many history items were condensed and the estimated tokens freed. If nothing can be condensed safely — for example the whole conversation is one indivisible unit — nothing changes and nothing is written to the session log. If no model is available to write the summary (no configured target and no routed request yet), condensation fails with a clear error telling you to configure the summarization provider and model or route one request.
+
+Before sending a summary request, the default summarizer measures its complete input against the resolved summary model's context window. It starts from the requested completion cap: `min(maxTokens, floor(contextWindow × 0.1))`, further capped by the model output capability. The input budget is the smaller of the window after `headroomTokens` and against pi-ai's dynamic safety margin, which reserves 4096 tokens or 15% of the estimated input while leaving enough output room. If that budget is non-positive, compaction fails before sending a request with a target-specific configuration error. When the input is too large, it selects a smaller prefix made of complete tool-balanced units and leaves the rest of the conversation untouched. A confirmed `CONTEXT_WINDOW_EXCEEDED` response also retries with a smaller prefix; other failures, including a generic HTTP 400, are not treated as overflow. If even one indivisible unit exceeds the budget, no summary request is sent and no checkpoint is committed.
+
+When no explicit summarization target is configured, the default summarizer prefers the route that produced the latest assistant message over a newly selected, still-unanswered route. That keeps a switch from a large-context model to a small-context model from sending old history to the new model before it has answered anything. An explicit `summarizationProvider`/`summarizationModel` pair, including one selected by the answered route's policy, takes precedence.
 
 ### On-demand condensation with /compact
 
@@ -121,6 +126,8 @@ A direct `ctx.llm.stream()` call uses the configured provider/model pair and cap
 
 Failed summary requests dispatch synchronous `compaction/summary-error` after checking cancellation and selection stability. A recovery listener must record a durable input change before requesting retry. The backend re-derives the selected messages and refreshes their token prices and shrink baseline. The image-offload plugin owns image selection; its recorded omissions remain effective if the summary later fails or is cancelled.
 
+The default summarizer's target, completion cap, and input budget are resolved once per compaction transaction from the effective summary target. Target priority is configured summary target, then the answered route's explicit policy target, then the answered route itself, then the current effective header, then `AgentOptions`. This keeps model switch, pressure compaction, and overflow recovery on the same route and prevents a smaller-context model from reusing the previous model's capacity. Custom `summarize()` overrides retain their existing behavior and do not require model metadata unless they opt into an input budget.
+
 The transaction validates the surface span and the durable lock, appends `compaction/start`, summarizes through the hook, revalidates stability (whole-surface for automatic calls, selected-span for manual calls), rejects a summary that does not shrink its source, appends `compaction/summary` plus the replacement `user/message`, and makes exactly one `compaction/end` attempt. A live unmatched start is the durable lock: an unmatched marker before a newer `session/end-seed` is stale evidence from a prior lifecycle and does not block; one after that boundary reports `busy`. A failed close deliberately leaves a blocking orphan. Cancellation remains authoritative after cleanup and durability.
 
 ### Config resolution
@@ -132,6 +139,7 @@ The transaction validates the surface span and the durable lock, appends `compac
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `BasicCompactionEngine`, automatic listeners, entry-point dispatch |
+| [`src/answered-route.ts`](src/answered-route.ts) | Host-only projection of the provider/model that produced the latest assistant message |
 | [`src/effective-header.ts`](src/effective-header.ts) | Incremental per-session folding of durable request headers and pending model selections |
 | [`src/region.ts`](src/region.ts) | Retention selection and the shared bracket-first compaction transaction |
 | [`src/summarizer.ts`](src/summarizer.ts) | Default `ctx.llm.stream()` summarization, checkpoint framing, safe-summary projection |

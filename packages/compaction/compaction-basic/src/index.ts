@@ -10,13 +10,15 @@ import { CompactionEngine, ManualCompactionError } from '@mutantcat/dsh-compacti
 import type { CompactionResult, CompactionTrigger } from '@mutantcat/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@mutantcat/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@mutantcat/dsh-llm'
-import type { LlmCallConfig } from '@mutantcat/dsh-llm'
+import { resolveImageAttachmentAccess } from '@mutantcat/dsh-llm'
+import type { ImageAttachmentAccessResolver, LlmCallConfig } from '@mutantcat/dsh-llm'
 import { assertNever } from '@mutantcat/dsh-util-values'
 import type { Agent, PreStepDecision } from '@mutantcat/dsh-agent'
 import type { CommandId } from '@mutantcat/dsh-commands/brand'
 // Type-only: makes the optional sibling service available to `ctx.get()`.
 import type {} from '@mutantcat/dsh-compaction-tool-result-pruner'
 import {
+  resolveHeadroomTokens,
   resolveCompactSpec,
   resolveConfig,
   resolveTargetPolicy,
@@ -32,11 +34,13 @@ import {
   overflowCompactionHeader,
 } from './effective-header.ts'
 import { summarizeWithLlm } from './summarizer.ts'
-import type { SummarizationInput, SummaryResult } from './summarizer.ts'
+import type { SummarizationInput, SummaryPlan, SummaryResult } from './summarizer.ts'
+import { answeredRouteProjectionDefinition } from './answered-route.ts'
 import type {
   BasicCompactionConfig,
   ModelCompactPolicyConfig,
   ResolvedConfig,
+  ResolvedTargetPolicy,
 } from './types.ts'
 
 export type {
@@ -63,6 +67,7 @@ function conversationTarget(
 }
 
 const thresholdRatioSchema = z.number()
+const headroomTokensSchema = z.number().step(1).min(0)
 const retainRatioSchema = z.number()
 const retainTokensSchema = z.number().step(1).min(0)
 const summarizationProviderSchema = z.string()
@@ -75,6 +80,7 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   provider: z.string().required(),
   model: z.string().required(),
   thresholdRatio: thresholdRatioSchema,
+  headroomTokens: headroomTokensSchema,
   retainRatio: retainRatioSchema,
   retainTokens: retainTokensSchema,
   summarizationProvider: summarizationProviderSchema,
@@ -93,10 +99,11 @@ const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
  * token meter.
  */
 export class BasicCompactionEngine extends CompactionEngine {
-  static inject = ['llm', 'tokenMeter', 'sessions']
+  static inject = ['llm', 'tokenMeter', 'sessions', 'sessionProjections']
 
   static Config: z<BasicCompactionConfig> = z.object({
     thresholdRatio: thresholdRatioSchema,
+    headroomTokens: headroomTokensSchema,
     retainRatio: retainRatioSchema,
     retainTokens: retainTokensSchema,
     summarizationProvider: summarizationProviderSchema,
@@ -119,6 +126,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
+    ctx.sessionProjections.register(answeredRouteProjectionDefinition)
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
@@ -233,13 +241,14 @@ export class BasicCompactionEngine extends CompactionEngine {
     agent: Agent,
     signal?: AbortSignal,
     header?: EpochHeader,
+    plan?: SummaryPlan,
   ): Promise<SummaryResult> {
     const resolvedHeader = header ?? effectiveCompactionHeader(agent.session, agent.options).header
     const target = conversationTarget(agent, resolvedHeader)
     const config = target === undefined
       ? this.config
       : resolveTargetPolicy(this.config, target)
-    return summarizeWithLlm(this.ctx, config, input, agent, signal, resolvedHeader)
+    return summarizeWithLlm(this.ctx, config, input, agent, signal, resolvedHeader, plan)
   }
 
   /**
@@ -308,7 +317,8 @@ export class BasicCompactionEngine extends CompactionEngine {
         this.compactRegion(range.start, range.end, agent, signal))
     }
 
-    const context = (await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)).context
+    const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    const context = info.context
     assertNoActiveCompaction(agent.session, 'automatic pressure compaction')
     const targetKey = `${target.provider}/${target.model}`
     if (context === undefined) {
@@ -318,7 +328,12 @@ export class BasicCompactionEngine extends CompactionEngine {
         + 'configure contextWindow on that adapter model',
       )
     }
-    const spec = resolveCompactSpec(policy, context.contextWindow)
+    const reservedCompletionTokens = resolveReservedCompletionTokens(
+      header.config.maxTokens,
+      info.defaultMaxTokens,
+      context.contextWindow,
+    )
+    const spec = resolveCompactSpec(policy, context.contextWindow, reservedCompletionTokens)
     if (measurement.totalTokens < spec.thresholdTokens) return null
 
     // Once pressure qualifies, land the model-free pass before choosing a
@@ -485,16 +500,199 @@ export class BasicCompactionEngine extends CompactionEngine {
     return {
       meter: this.ctx.tokenMeter,
       header,
-      summarize: (input, owner, abort, resolvedHeader) =>
-        this.summarize(input, owner, abort, resolvedHeader),
+      summarize: (input, owner, abort, resolvedHeader, plan) =>
+        this.summarize(input, owner, abort, resolvedHeader, plan),
       recover: (error, agent, sourceEventSeqs, signal) => this.ctx.waterfall('compaction/summary-error', {
         session: agent.session,
         sourceEventSeqs,
         error,
         ...signal === undefined ? {} : { signal },
       }, () => false),
+      summaryPlan: (agent, resolvedHeader, signal) =>
+        this.summaryPlan(agent, resolvedHeader, signal),
     }
   }
+
+  /** Resolve target, policy, capacity, and request projections once for the default summarizer. */
+  private async summaryPlan(
+    agent: Agent,
+    header?: EpochHeader,
+    signal?: AbortSignal,
+  ): Promise<SummaryPlan | undefined> {
+    if (this.summarize !== BasicCompactionEngine.prototype.summarize) return undefined
+
+    const answered = this.ctx.sessionProjections.stateOf(agent.session, 'compactionAnsweredRoute')
+    if (answered !== undefined && answered !== null) {
+      const policy = resolveTargetPolicy(this.config, answered)
+      return this.completeSummaryPlan(policy.summarizationProvider.length > 0
+        ? { provider: policy.summarizationProvider, model: policy.summarizationModel }
+        : answered, policy, signal)
+    }
+
+    const target = conversationTarget(agent, header) ?? routeOf(agent.options)
+    if (target !== undefined) {
+      const policy = resolveTargetPolicy(this.config, target)
+      return this.completeSummaryPlan(policy.summarizationProvider.length > 0
+        ? { provider: policy.summarizationProvider, model: policy.summarizationModel }
+        : target, policy, signal)
+    }
+
+    // A deployment may configure an auxiliary route before any conversation target exists.
+    if (this.config.summarizationProvider.length > 0) {
+      return this.completeSummaryPlan({
+        provider: this.config.summarizationProvider,
+        model: this.config.summarizationModel,
+      }, this.config, signal)
+    }
+    return undefined
+  }
+
+  /** Resolve model capacity and route-aware request projections for one chosen target. */
+  private async completeSummaryPlan(
+    target: { provider: string; model: string },
+    policy: Pick<ResolvedTargetPolicy, 'maxTokens' | 'headroomTokens'>,
+    signal?: AbortSignal,
+  ): Promise<SummaryPlan> {
+    const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
+    const contextWindow = info.context?.contextWindow
+    const completionBudget = resolveSummaryCompletionBudget(
+      policy.maxTokens,
+      contextWindow,
+      info.maxOutputTokens,
+    )
+    let inputBudget: number | undefined
+    if (contextWindow !== undefined) {
+      const headroom = resolveHeadroomTokens(policy, contextWindow)
+      inputBudget = Math.min(
+        contextWindow - headroom - completionBudget,
+        providerInputBudget(contextWindow, completionBudget),
+      )
+      if (inputBudget <= 0) {
+        throw new TargetPressureConfigError(
+          `${target.provider}/${target.model}`,
+          `compaction-basic: ${target.provider}/${target.model} reserves `
+          + `${headroom} headroom tokens and `
+          + `${completionBudget} completion tokens of its ${contextWindow}-token context window, `
+          + 'leaving no summarization input budget; reduce compaction headroomTokens or maxTokens, '
+          + 'or configure a larger summarization model contextWindow',
+        )
+      }
+    }
+    const attachments = this.ctx.get('attachments') as {
+      imageHostPath(ref: Parameters<ImageAttachmentAccessResolver>[0]): string | undefined
+    } | undefined
+    const fs = this.ctx.get('fs') as {
+      processPathFromHostPath(hostPath: string): string | undefined
+    } | undefined
+    const resolveImageAccess: ImageAttachmentAccessResolver | undefined = attachments === undefined || fs === undefined
+      ? undefined
+      : (ref) => {
+        try {
+          return resolveImageAttachmentAccess(
+            attachments as Parameters<typeof resolveImageAttachmentAccess>[0],
+            hostPath => fs.processPathFromHostPath(hostPath),
+            ref,
+          )
+        } catch (_invalidAttachmentRef) {
+          return undefined
+        }
+      }
+    const pricing = this.ctx.llm.imageRequestPricing(target.provider, target.model)
+    return {
+      target: { provider: target.provider, model: target.model },
+      maxTokens: completionBudget,
+      ...inputBudget === undefined ? {} : { inputBudget },
+      estimateContext: {
+        ...pricing === undefined ? {} : { imageRequestPricing: pricing },
+        fileRequestText: ref => this.ctx.llm.fileRequestText(ref),
+        ...resolveImageAccess === undefined ? {} : { resolveImageAccess },
+      },
+    }
+  }
+}
+
+function routeOf(options: Agent['options']): { provider: string; model: string } | undefined {
+  return options.provider !== undefined && options.provider.length > 0
+    && options.model !== undefined && options.model.length > 0
+    ? { provider: options.provider, model: options.model }
+    : undefined
+}
+
+/**
+ * Reserve an explicitly configured output cap for routed pressure budgeting.
+ * A catalog output capability is not a request cap: pi-ai chooses that default
+ * and clamps it against the actual input, so silently reserving it would make
+ * pressure compaction run unnecessarily early.
+ * @param explicitCap - output cap stored on the request envelope, when present.
+ * @param defaultCap - adapter-configured request default, when present.
+ * @param contextWindow - positive combined input and output capacity.
+ * @returns completion tokens to reserve for pressure budgeting.
+ */
+export function resolveReservedCompletionTokens(
+  explicitCap: number | undefined,
+  defaultCap: number | undefined,
+  contextWindow: number,
+): number {
+  const requested = explicitCap ?? defaultCap
+  if (requested === undefined) return 0
+  return Math.min(requested, Math.max(0, contextWindow - PI_AI_CONTEXT_SAFETY_TOKENS))
+}
+
+/** Fixed prompt margin pi-ai keeps regardless of input size. */
+const PI_AI_CONTEXT_SAFETY_TOKENS = 4096
+
+/** Fractional prompt-estimate margin pi-ai keeps while output room stays large. */
+const PI_AI_CONTEXT_SAFETY_RATIO = 0.15
+
+/** Minimum output room that keeps the fractional margin in pi-ai's context clamp. */
+const PI_AI_MIN_OUTPUT_WITH_RATIO_MARGIN = 32_768
+
+/**
+ * Largest estimated input that still leaves the requested completion budget
+ * after pi-ai's dynamic prompt margin.
+ * @param contextWindow - positive model context window.
+ * @param completionBudget - requested completion cap.
+ * @returns maximum input estimate pi-ai can accept with that completion cap.
+ */
+function providerInputBudget(contextWindow: number, completionBudget: number): number {
+  if (completionBudget <= PI_AI_MIN_OUTPUT_WITH_RATIO_MARGIN) {
+    return contextWindow - PI_AI_CONTEXT_SAFETY_TOKENS - completionBudget
+  }
+  let low = 0
+  let high = Math.max(0, contextWindow - completionBudget)
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    const margin = Math.max(
+      PI_AI_CONTEXT_SAFETY_TOKENS,
+      Math.ceil(middle * PI_AI_CONTEXT_SAFETY_RATIO),
+    )
+    if (contextWindow - middle - margin >= completionBudget) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
+/**
+ * Bound a summary completion cap by the model's nominal answer share and its
+ * declared output capability, in addition to the configured policy cap.
+ * @param policyMaxTokens - configured summary output cap.
+ * @param contextWindow - summary model context window, when known.
+ * @param modelMaxOutputTokens - summary model output capability, when known.
+ * @returns positive output cap sent with the summary request.
+ */
+export function resolveSummaryCompletionBudget(
+  policyMaxTokens: number,
+  contextWindow: number | undefined,
+  modelMaxOutputTokens: number | undefined,
+): number {
+  let budget = policyMaxTokens
+  if (contextWindow !== undefined) {
+    budget = Math.min(budget, Math.max(1, Math.floor(contextWindow * 0.1)))
+  }
+  if (modelMaxOutputTokens !== undefined) {
+    budget = Math.min(budget, modelMaxOutputTokens)
+  }
+  return Math.max(1, budget)
 }
 
 export default BasicCompactionEngine

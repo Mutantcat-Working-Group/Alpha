@@ -55,6 +55,22 @@ describe('pi-ai gateway compatibility declarations', () => {
       .toThrow(/which is not configurable here/)
   })
 
+  it.each([
+    ['supportsMidConvoSystemMessages', true, 'anthropic-messages'],
+    ['supportsMidConvoToolChanges', true, 'anthropic-messages'],
+    ['supportsMessageThreads', true, 'anthropic-messages'],
+    ['promptCacheKeyMode', 'disabled', 'openai-completions'],
+  ] as const)('configures the pi-ai 1.10 field %s on its supported protocol', (field, value, api) => {
+    expect(resolved({ [field]: value }, api)).toMatchObject({ [field]: value })
+  })
+
+  it.each(['supportsUndocumentedFutureField', 'deferredToolsMode', 'supportsToolReferences'])(
+    'refuses removed or unknown compat field %s instead of dropping it',
+    (field) => {
+      expect(() => resolved({ [field]: true })).toThrow(/compat/)
+    },
+  )
+
   it('keeps generic additions absent unless configured', () => {
     expect(resolved({})).toBeUndefined()
   })

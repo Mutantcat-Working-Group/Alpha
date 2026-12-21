@@ -64,11 +64,12 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `thresholdRatio` | `0.8` | 在 `floor(routedContextWindow × ratio)` 处开始压缩。 |
-| `retainRatio` | `0.16` | 以已路由上下文窗口的一部分表示逐字保留的近期对话；与 `retainTokens` 互斥。 |
+| `headroomTokens` | 自适应 | 在扣除完成输出预留后的窗口下保留的 token 余量；默认 `min(65,536, floor(contextWindow × 0.25))`。 |
+| `retainRatio` | `0.16` | 以扣除完成输出预留后的路由消息预算的一部分表示逐字保留的近期对话；与 `retainTokens` 互斥。 |
 | `retainTokens` | — | 逐字保留的近期对话绝对预算；与 `retainRatio` 互斥，并且必须低于已解析阈值。 |
-| `summarizationProvider` | `''` | 与 `summarizationModel` 一起设置；空对使用最新已路由请求目标，再回退到 `AgentOptions` 对。 |
-| `summarizationModel` | `''` | 与 `summarizationProvider` 一起设置；空对使用最新已路由请求目标，再回退到 `AgentOptions` 对。 |
-| `maxTokens` | `8192` | 摘要请求的输出上限；可包含推理 token。 |
+| `summarizationProvider` | `''` | 与 `summarizationModel` 一起设置；空对使用最后回答路由的策略，再使用最新已路由请求目标，最后回退到 `AgentOptions` 对。 |
+| `summarizationModel` | `''` | 与 `summarizationProvider` 一起设置；空对使用最后回答路由的策略，再使用最新已路由请求目标，最后回退到 `AgentOptions` 对。 |
+| `maxTokens` | `8192` | 摘要请求的输出上限；已知摘要窗口时会限制为 `min(maxTokens, floor(contextWindow × 0.1))`，已知模型输出能力还会再次限制。 |
 | `compactionRetries` | `1` | 压力仍高于阈值时，在首次压缩后进行的额外尝试次数。 |
 | `maxOverflowRetries` | `1` | 已确认上下文窗口溢出后的最大重试次数；`0` 只禁用恢复。 |
 | `modelPolicies` | `[]` | 针对个别模型路由的精确 `{ provider, model, ...partialPolicy }` 覆盖。 |
@@ -79,6 +80,10 @@ kind: "package-reference"
 ### 压缩运行时会发生什么
 
 最旧的平衡范围会被替换为一条摘要消息，近期尾部保持逐字不变；对话从摘要继续。操作会报告压缩了多少历史项以及估算释放的 token 数。如果没有任何内容可以安全压缩——例如整个对话就是一个不可分单元——则不会有任何改变，也不会向会话日志写入任何内容。如果没有模型可以撰写摘要（既未配置目标，也还没有已路由请求），压缩会失败并给出清晰错误，提示你配置摘要提供方与模型，或先路由一次请求。
+
+默认摘要器在发送请求前，会按实际摘要模型的上下文窗口测量完整输入。请求的完成输出上限为 `min(maxTokens, floor(contextWindow × 0.1))`，并受模型输出能力再次限制。输入预算取以下两者的较小值：扣除 `headroomTokens` 后的窗口，以及 pi-ai 动态安全余量下的可用输入；该余量在保留足够输出空间的同时预留 4096 token 或估算输入的 15%。如果该预算不为正，压缩会在发送请求前以目标特定的配置错误失败。输入过大时，它选择由完整工具平衡单元组成的更小前缀，其余对话保持不动。提供方明确返回 `CONTEXT_WINDOW_EXCEEDED` 时也会用更小前缀重试；其他失败（包括普通 HTTP 400）不会当作上下文超限。如果单个不可分单元仍超过预算，则不会发送摘要请求，也不会提交检查点。
+
+未显式配置摘要目标时，默认摘要器会优先使用最后产生 assistant 消息的路由，而不是刚选定、尚未回答的新路由。这样从大上下文模型切换到小上下文模型时，不会在新模型尚未回答任何内容前把旧历史发给它。显式 `summarizationProvider`/`summarizationModel` 对（包括由最后回答路由策略选择的对）始终优先。
 
 ### 通过 /compact 按需压缩
 
@@ -121,6 +126,8 @@ kind: "package-reference"
 
 摘要请求失败后，后端先检查取消和选区稳定性，再触发同步的 `compaction/summary-error`。恢复监听器必须先记录持久的输入变更，才能请求重试。后端重新派生所选消息，更新 token 价格及判断摘要是否缩短输入的基准。图片省略插件负责选图；后续摘要失败或取消后，已经记录的省略仍然有效。
 
+默认摘要器每次压缩事务只解析一次摘要目标、完成上限与输入预算。目标优先级依次为：显式摘要目标、最后回答路由策略中的显式摘要目标、最后回答路由本身、当前有效 header、`AgentOptions`。这使切换模型、压力压缩与溢出恢复使用同一路由，也避免小上下文模型沿用旧模型容量。自定义 `summarize()` 覆盖保持原有行为；除非主动支持输入预算，否则不需要模型元数据。
+
 事务验证表层范围与持久锁，追加 `compaction/start`，通过钩子生成摘要，重新验证稳定性（自动调用要求整个表层、手动调用只要求所选范围），拒绝不缩小源内容的摘要，追加 `compaction/summary` 与替换 `user/message`，并恰好进行一次 `compaction/end` 尝试。活动的未匹配 start 是持久锁：位于较新 `session/end-seed` 之前的未匹配标记是先前生命周期留下的陈旧证据，不会阻塞；位于该边界之后的标记报告 `busy`。闭合失败会有意留下阻塞性的未匹配标记。完成清理与持久化后，取消仍具有最终决定权。
 
 ### 配置解析
@@ -132,6 +139,7 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`BasicCompactionEngine`、自动 listener、入口点分发 |
+| [`src/answered-route.ts`](src/answered-route.ts) | 最后一条 assistant 消息所使用提供方/模型的主机端投影 |
 | [`src/effective-header.ts`](src/effective-header.ts) | 按会话增量折叠持久请求头与待生效模型选择 |
 | [`src/region.ts`](src/region.ts) | 保留选择与共享的先记录标记压缩事务 |
 | [`src/summarizer.ts`](src/summarizer.ts) | 默认 `ctx.llm.stream()` 摘要、检查点框定、安全摘要投影 |

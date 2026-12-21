@@ -34,19 +34,25 @@ import type {
   Models,
   ModelThinkingLevel,
   MutableModels,
+  ProviderResponse,
   SimpleStreamOptions,
   ThinkingLevel,
 } from '@earendil-works/pi-ai'
+import { estimateTextAndImageContentTokens } from '@earendil-works/pi-ai/utils/estimate'
 import {
   attributionHeaders,
   contentHasImage,
   LlmAdapter,
   LlmError,
+  offloadedImageText,
+  requestImageHandleText,
+  textOnlyImageText,
   ReasoningEffortId,
 } from '@mutantcat/dsh-llm'
 import type {
   GenerateOptions,
   ImageAttachmentAccess,
+  LlmImageRequestPricing,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
@@ -55,8 +61,11 @@ import type {
   ResolvedRetryPolicy,
   StreamChunk,
 } from '@mutantcat/dsh-llm'
+import { requestImageDimensions } from '@mutantcat/dsh-attachment'
 import type { AttachmentStore, ImageAttachmentRef } from '@mutantcat/dsh-attachment'
 import { idleWatchdog, timeoutOf } from '@mutantcat/dsh-timeout'
+import { canonicalCatalogModelId } from './catalog.ts'
+import { resolveImagePolicy } from './image-policy.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { toPiContext } from './context.ts'
 import { createModels, getSupportedThinkingLevels } from './models.ts'
@@ -223,6 +232,39 @@ export class PiAiAdapter extends LlmAdapter {
     super()
   }
 
+  override imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined {
+    const snapshot = this.current()
+    const selected = this.findModel(snapshot, provider, model)
+    if (selected === undefined) return undefined
+    if (!selected.input.includes('image')) {
+      return { priceImages: images => images.map(({ attachment }) => ({ visualTokens: 0, text: textOnlyImageText(attachment) })) }
+    }
+    const profile = this.profileOf(snapshot, provider)
+    const imagePolicy = resolveImagePolicy(profile, selected)
+    // pi-ai's simple estimator charges each image occurrence a flat token
+    // estimate independently of its projected dimensions or encoded bytes.
+    return {
+      priceImages: (images) => {
+        const attachments = this.config.resolveAttachments?.()
+        return images.map(({ attachment, offloaded }) => {
+          const access = attachments === undefined ? undefined : this.config.resolveImageAccess?.(attachments, attachment)
+          if (offloaded === true) return { visualTokens: 0, text: offloadedImageText(attachment, access) }
+          const target = requestImageDimensions(
+            attachment.width,
+            attachment.height,
+            imagePolicy.maxPixels,
+            imagePolicy.maxWidth,
+            imagePolicy.maxHeight,
+          )
+          return {
+            visualTokens: estimateTextAndImageContentTokens([{ type: 'image', mimeType: 'image/png', data: '' }]),
+            text: requestImageHandleText(attachment, target, access),
+          }
+        })
+      },
+    }
+  }
+
   /**
    * The snapshot for the current profiles. Resolution memoizes its result, so
    * an unchanged configuration is recognized by identity; a changed one gets a
@@ -249,17 +291,33 @@ export class PiAiAdapter extends LlmAdapter {
     return profile
   }
 
-  /** The configured descriptor for one exact route/model pair within one snapshot. */
+  /** Resolve one route/model pair, including a retained alias of a catalog id. */
+  private findModel(snapshot: PiAiSnapshot, provider: string, model: string): Model<Api> | undefined {
+    return snapshot.models.getModel(provider, model)
+      ?? snapshot.models.getModel(provider, canonicalCatalogModelId(provider, model))
+  }
+
+  /** The configured descriptor for one route/model pair within one snapshot. */
   private modelOf(snapshot: PiAiSnapshot, provider: string, model: string): Model<Api> {
     const profile = this.profileOf(snapshot, provider)
     const failure = profile.modelErrors.get(model)
       ?? (profile.piProvider === undefined ? profile.catalogError : undefined)
     if (failure !== undefined) throw new LlmError(failure, 'INVALID_CONFIG')
-    const resolved = snapshot.models.getModel(provider, model)
+    const resolved = this.findModel(snapshot, provider, model)
     if (resolved === undefined) {
       throw new LlmError(`pi-ai provider "${provider}" has no configured model "${model}"`, 'UNKNOWN_MODEL')
     }
-    return resolved
+    return resolved.id === model ? resolved : { ...resolved, id: model }
+  }
+
+  /** Resolve an explicitly configured request cap through both durable id and wire alias. */
+  private configuredMaxTokens(
+    profile: ResolvedPiAiProviderProfile,
+    provider: string,
+    model: string,
+  ): number | undefined {
+    return profile.configuredMaxTokens.get(model)
+      ?? profile.configuredMaxTokens.get(canonicalCatalogModelId(provider, model))
   }
 
   override providerInfo(provider: string): LlmProviderInfo {
@@ -303,7 +361,7 @@ export class PiAiAdapter extends LlmAdapter {
     const defaultLevel = describableReasoningLevel(resolvedModel, profile.reasoning)
     // Only a cap the deployment configured is a request default; the
     // catalog's `maxTokens` sizes the model and stops there.
-    const configuredMaxTokens = profile.configuredMaxTokens.get(model)
+    const configuredMaxTokens = this.configuredMaxTokens(profile, provider, model)
     return {
       provider,
       id: model,
@@ -311,6 +369,7 @@ export class PiAiAdapter extends LlmAdapter {
       inputModalities: [...resolvedModel.input],
       context: { contextWindow: resolvedModel.contextWindow },
       ...configuredMaxTokens === undefined ? {} : { defaultMaxTokens: configuredMaxTokens },
+      maxOutputTokens: resolvedModel.maxTokens,
       ...reasoningInfo(resolvedModel, defaultLevel),
     }
   }
@@ -372,18 +431,27 @@ export class PiAiAdapter extends LlmAdapter {
           attachments,
           resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
           maxRequestImageBytes: profile.maxRequestImageBytes,
-          requestImagePolicy: {
-            maxPixels: profile.requestImagePixelBudget,
-            maxBytes: profile.requestImageMaxBytes,
-          },
+          requestImagePolicy: resolveImagePolicy(profile, model),
         }, onReplayDegrade)
+      const configuredMaxTokens = this.configuredMaxTokens(profile, options.provider, model.id)
       const desiredMaxOutput = options.maxTokens
-        ?? profile.configuredMaxTokens.get(model.id)
+        ?? configuredMaxTokens
         ?? model.maxTokens
-      const events = snapshot.models.streamSimple(model, context, {
+      // Aliases remain the durable session identity while the provider receives
+      // the canonical wire id. pi-ai sends `model.id` in the OpenAI-compatible
+      // request payload, so the clone is applied only at dispatch.
+      const wireModel: Model<Api> = {
+        ...model,
+        id: canonicalCatalogModelId(options.provider, model.id),
+      }
+      // The last response decides: pi-ai reports each one, and a call it
+      // resends ends on the response to the request it sent last.
+      let lastResponse: ProviderResponse | undefined
+      const events = snapshot.models.streamSimple(wireModel, context, {
         ...profileOptions(profile, reasoning, apiKey),
+        onResponse: (response) => { lastResponse = response },
         ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+        maxTokens: desiredMaxOutput,
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         // Profile headers are deployment-owned; attribution names are
@@ -396,6 +464,7 @@ export class PiAiAdapter extends LlmAdapter {
         options.signal,
         model.id,
         desiredMaxOutput,
+        () => lastResponse,
       )[Symbol.asyncIterator]()
       let exhausted = false
       try {

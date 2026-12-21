@@ -752,6 +752,7 @@ const FAILURE_KEYS = {
   TIMEOUT: 'details.failure.timeout',
   TRANSPORT: 'details.failure.transport',
   EMPTY_RESPONSE: 'details.failure.emptyResponse',
+  INVALID_TOOL_ARGUMENTS: 'details.failure.invalidToolArguments',
   MALFORMED_RESPONSE: 'details.failure.malformedResponse',
   UNKNOWN_MODEL: 'details.failure.unknownModel',
   IMAGE_OFFLOAD_REQUIRED: 'details.failure.imageOffloadRequired',

@@ -13,7 +13,7 @@
  * @module dsh-llm-pi-ai/config
  */
 
-import type { CacheRetention, ChatTemplateKwargValue, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
+import type { CacheRetention, ModelThinkingLevel, Provider, ThinkingBudgets, Transport } from '@earendil-works/pi-ai'
 import z from '@mutantcat/schemastery'
 import { credentialRef } from '@mutantcat/dsh-credentials'
 import type { CredentialRef } from '@mutantcat/dsh-credentials'
@@ -27,6 +27,7 @@ import {
   MAX_TOKENS_FIELDS,
   MODALITIES,
   PiAiCatalogError,
+  PROMPT_CACHE_KEY_MODES,
   resolveRouteModels,
   SUPPORTED_THINKING_FORMATS,
   THINKING_LEVELS,
@@ -34,6 +35,7 @@ import {
 } from './catalog.ts'
 import type {
   PiAiCompatProfile,
+  PiAiChatTemplateKwarg,
   PiAiModality,
   PiAiModelOverride,
   PiAiModelProfile,
@@ -177,6 +179,11 @@ export interface PiAiProviderProfile {
    * the smallest quality-ladder output is used when no quality fits.
    */
   requestImageMaxBytes?: number
+  /**
+   * Maximum projected width and height for each deterministic inline request
+   * version. Omission inherits the catalog model's resize profile, then 2000.
+   */
+  requestImageMaxDimension?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
 }
@@ -197,7 +204,9 @@ export interface ResolvedPiAiProviderProfile
   /** Positive total-pixel request-version budget after defaulting. */
   requestImagePixelBudget: number
   /** Positive raw request-version byte target after defaulting; the smallest quality-ladder output is used when no quality fits. */
-  requestImageMaxBytes: number
+  requestImageMaxBytes?: number
+  /** Maximum projected width and height for request images, when configured. */
+  requestImageMaxDimension?: number
   /** Immutable retry policy captured with this provider route. */
   retryPolicy: ResolvedRetryPolicy
   /**
@@ -240,7 +249,7 @@ const thinkingBudgets = z.object({
  * thinking state, which makes a template-driven gateway configurable without
  * restating its template.
  */
-const chatTemplateKwarg: z<ChatTemplateKwargValue> = z.union([
+const chatTemplateKwarg: z<PiAiChatTemplateKwarg> = z.union([
   z.string(),
   z.number(),
   z.boolean(),
@@ -260,6 +269,8 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   maxTokensField: z.union(MAX_TOKENS_FIELDS),
   requiresToolResultName: z.boolean(),
   requiresAssistantAfterToolResult: z.boolean(),
+  requiresNonNullAssistantContent: z.boolean(),
+  requiresToolsWithToolHistory: z.boolean(),
   requiresThinkingAsText: z.boolean(),
   requiresReasoningContentOnAssistantMessages: z.boolean(),
   thinkingFormat: z.union(SUPPORTED_THINKING_FORMATS),
@@ -268,6 +279,10 @@ const compatProfile: z<PiAiCompatProfile> = z.object({
   supportsThinkingTokenBudget: z.boolean(),
   thinkingTokenBudgetField: z.union(THINKING_TOKEN_BUDGET_FIELDS),
   vllmPriority: z.number().step(1),
+  supportsMidConvoSystemMessages: z.boolean(),
+  supportsMidConvoToolChanges: z.boolean(),
+  supportsMessageThreads: z.boolean(),
+  promptCacheKeyMode: z.union(PROMPT_CACHE_KEY_MODES),
   supportsMaxOutputTokens: z.boolean(),
   supportsStrictMode: z.boolean(),
   cacheControlFormat: z.union(CACHE_CONTROL_FORMATS),
@@ -340,7 +355,8 @@ const profile = z.object({
   streamIdleTimeoutMs: z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS).default(DEFAULT_STREAM_IDLE_TIMEOUT_MS),
   maxRequestImageBytes: z.number().step(1).min(1).default(DEFAULT_MAX_REQUEST_IMAGE_BYTES),
   requestImagePixelBudget: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_PIXEL_BUDGET),
-  requestImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_REQUEST_IMAGE_MAX_BYTES),
+  requestImageMaxBytes: z.number().step(1).min(1),
+  requestImageMaxDimension: z.number().step(1).min(1),
   retryPolicy: RetryPolicySchema,
 })
 
@@ -438,9 +454,15 @@ export function resolveProfiles(
     if (!Number.isSafeInteger(requestImagePixelBudget) || requestImagePixelBudget <= 0) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImagePixelBudget must be a positive safe integer`)
     }
-    const requestImageMaxBytes = source.requestImageMaxBytes ?? DEFAULT_REQUEST_IMAGE_MAX_BYTES
-    if (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0) {
+    const requestImageMaxBytes = source.requestImageMaxBytes
+    if (requestImageMaxBytes !== undefined
+      && (!Number.isSafeInteger(requestImageMaxBytes) || requestImageMaxBytes <= 0)) {
       throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxBytes must be a positive safe integer`)
+    }
+    const requestImageMaxDimension = source.requestImageMaxDimension
+    if (requestImageMaxDimension !== undefined
+      && (!Number.isSafeInteger(requestImageMaxDimension) || requestImageMaxDimension <= 0)) {
+      throw new Error(`llm-pi-ai: provider "${provider}" requestImageMaxDimension must be a positive safe integer`)
     }
     // Detached from the configuration object because pi-ai types `Model.input`
     // mutable. The schema's explicit default covers an absent key, so an empty
@@ -492,7 +514,8 @@ export function resolveProfiles(
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       requestImagePixelBudget,
-      requestImageMaxBytes,
+      ...requestImageMaxBytes === undefined ? {} : { requestImageMaxBytes },
+      ...requestImageMaxDimension === undefined ? {} : { requestImageMaxDimension },
       retryPolicy: resolveRetryPolicy(retryPolicy, `llm-pi-ai: provider "${provider}" retryPolicy`),
       ...rest.headers === undefined ? {} : { headers: { ...rest.headers } },
       ...rest.thinkingBudgets === undefined ? {} : { thinkingBudgets: { ...rest.thinkingBudgets } },
