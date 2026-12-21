@@ -1019,6 +1019,35 @@ describe('mapStopReason / mapUsage', () => {
     expect(mapStopReason(short, undefined, 4096)).toEqual({ kind: 'max-tokens' })
   })
 
+  it('classifies the Mac short reasoning stop at high context occupancy as recoverable overflow', () => {
+    const tinyThinking = (input: number, output: number, cacheRead = 0) => assistant({
+      stopReason: 'length',
+      content: [{ type: 'thinking', thinking: 'We' }],
+      usage: usage(input, output, cacheRead),
+    })
+    expect(mapStopReason(tinyThinking(4671, 1, 169152), 250_000, 64_000)).toMatchObject({
+      kind: 'error',
+      failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+    })
+    expect(mapStopReason(tinyThinking(150_000, 1), 250_000, 64_000)).toMatchObject({
+      kind: 'error',
+      failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+    })
+    expect(mapStopReason(tinyThinking(150_000, 16), 250_000, 64_000)).toMatchObject({
+      kind: 'error',
+      failure: { code: CONTEXT_WINDOW_EXCEEDED_CODE },
+    })
+    for (const [message, contextWindow, desiredMaxOutput] of [
+      [tinyThinking(149_999, 1), 250_000, 64_000],
+      [tinyThinking(150_000, 17), 250_000, 64_000],
+      [tinyThinking(150_000, 1), 250_000, 1023],
+      [tinyThinking(150_000, 1), undefined, 64_000],
+      [tinyThinking(150_000, 1), 250_000, undefined],
+    ] as const) {
+      expect(mapStopReason(message, contextWindow, desiredMaxOutput)).toEqual({ kind: 'max-tokens' })
+    }
+  })
+
   it.each([
     ['MALFORMED_RESPONSE', 'SERVER'],
     ['MALFORMED_FUNCTION_CALL', 'PI_AI_ERROR'],

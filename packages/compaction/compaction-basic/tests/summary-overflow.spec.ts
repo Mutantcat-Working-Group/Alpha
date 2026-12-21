@@ -257,6 +257,60 @@ describe('summary context overflow', () => {
     expect(h.session.surface.nodes.slice(2)).toEqual([...h.selected.slice(4), h.tail.seq])
   })
 
+  it('retries a tiny max-tokens summary only by shortening the selected prefix', async () => {
+    const h = harness(Array.from({ length: 8 }, () => 'user'))
+    const calls: number[] = []
+    const ctx = new Context()
+    contexts.push(ctx)
+    new SessionProjectionRegistry(ctx)
+    await ctx.plugin(LlmRuntime)
+    new TokenMeter(ctx)
+    ctx.llm.registerAdapter(['test'], new class extends LlmAdapter {
+      override async * stream(options: { messages: readonly RequestMessage[] }): AsyncIterable<StreamChunk> {
+        calls.push(options.messages.length)
+        if (calls.length === 1) {
+          yield { type: 'usage', usage: { inputTokens: 180_000, outputTokens: 1, totalTokens: 180_001 } }
+          yield { type: 'finish', reason: { kind: 'max-tokens' } }
+          return
+        }
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'smaller checkpoint' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const engine = new BasicCompactionEngine(ctx, { auto: false, maxTokens: 64_000 })
+    const result = await engine.compactRegion(h.selected[0]!, h.selected.at(-1)!, {
+      session: h.session, options: { provider: 'test', model: 'test' },
+    } as Agent)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toBeLessThan(calls[0]!)
+    expect(result.shadowedSeqs).toEqual(h.selected.slice(0, 4))
+    expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/summary', 'compaction/end'])
+  })
+
+  it('does not retry when a tiny max-tokens summary leaves one indivisible unit', async () => {
+    const h = harness(['user'])
+    const ctx = new Context()
+    contexts.push(ctx)
+    new SessionProjectionRegistry(ctx)
+    await ctx.plugin(LlmRuntime)
+    new TokenMeter(ctx)
+    const calls: number[] = []
+    ctx.llm.registerAdapter(['test'], new class extends LlmAdapter {
+      override async * stream(options: { messages: readonly RequestMessage[] }): AsyncIterable<StreamChunk> {
+        calls.push(options.messages.length)
+        yield { type: 'usage', usage: { inputTokens: 180_000, outputTokens: 1, totalTokens: 180_001 } }
+        yield { type: 'finish', reason: { kind: 'max-tokens' } }
+      }
+    }())
+    const engine = new BasicCompactionEngine(ctx, { auto: false, maxTokens: 64_000 })
+    await expect(engine.compactRegion(h.selected[0]!, h.selected.at(-1)!, {
+      session: h.session, options: { provider: 'test', model: 'test' },
+    } as Agent)).rejects.toMatchObject({ code: CONTEXT_WINDOW_EXCEEDED_CODE })
+    expect(calls).toHaveLength(1)
+    expect(compactionTypes(h.session)).toEqual(['compaction/start', 'compaction/end'])
+  })
+
   it.each(['user', 'tools'] as const)('stops at one indivisible %s unit without committing a checkpoint', async (unit) => {
     const h = harness([unit])
     const error = overflow()

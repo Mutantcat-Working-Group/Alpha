@@ -1793,6 +1793,44 @@ describe('default one-shot summarizer', () => {
     },
   )
 
+  it('treats a tiny max-tokens summary after a large cap as recoverable context overflow', async () => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'reasoning', text: 'We' }],
+      { kind: 'max-tokens' },
+      MODEL,
+      { auto: false, maxTokens: 64_000 },
+    )
+    adapter.usage = { inputTokens: 4671, outputTokens: 1, cacheReadTokens: 169152, totalTokens: 173_824 }
+    await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({ code: CONTEXT_WINDOW_EXCEEDED_CODE })
+  })
+
+  it.each([
+    { outputTokens: 17, maxTokens: 64_000 },
+    { outputTokens: 1, maxTokens: 512 },
+  ])('keeps max-tokens for a reached cap or small configured limit: %#', async ({ outputTokens, maxTokens }) => {
+    const { adapter, compact } = await summarizerHarness(
+      [{ type: 'reasoning', text: 'We' }],
+      { kind: 'max-tokens' },
+      MODEL,
+      { auto: false, maxTokens },
+    )
+    adapter.usage = { inputTokens: 4671, outputTokens, cacheReadTokens: 169152, totalTokens: 173_824 }
+    await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({ code: 'MAX_TOKENS' })
+  })
+
+  it('keeps max-tokens when a tiny summary has no usage record', async () => {
+    const { compact } = await summarizerHarness(
+      [{ type: 'reasoning', text: 'We' }],
+      { kind: 'max-tokens' },
+      MODEL,
+      { auto: false, maxTokens: 64_000 },
+    )
+    await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))
+      .rejects.toMatchObject({ code: 'MAX_TOKENS' })
+  })
+
   it('rejects empty or reasoning-only successful output', async () => {
     const { compact } = await summarizerHarness([{ type: 'reasoning', text: 'private' }])
     await expect(compact.runSummarize(promptInput('history'), agent(conversation(1), MODEL)))

@@ -11,6 +11,7 @@ import {
   offloadedImageText,
   textOnlyImageText,
   BlockAssembler,
+  CONTEXT_WINDOW_EXCEEDED_CODE,
   LlmError,
 } from '@mutantcat/dsh-llm'
 import { deepFreeze } from '@mutantcat/dsh-util-values'
@@ -381,7 +382,7 @@ export async function summarizeWithLlm(
     ...signal === undefined ? {} : { signal },
   }
   for await (const chunk of ctx.llm.stream(options)) assembler.push(chunk)
-  const error = finishError(assembler.finish)
+  const error = finishError(assembler.finish, assembler.usage, maxTokens)
   if (error !== undefined) throw error
 
   const rawOutput = assembler.blocks()
@@ -414,13 +415,23 @@ export function frameSummary(summary: readonly ContentBlock[]): ContentBlock[] {
 }
 
 /** Map a terminal summarization finish to its fail-closed error. */
-function finishError(finish: FinishReason): Error | undefined {
+function finishError(
+  finish: FinishReason,
+  usage: TokenUsage | undefined,
+  maxTokens: number,
+): Error | undefined {
   switch (finish.kind) {
     case 'error':
     case 'aborted': {
       return new LlmError(finish.failure.message, finish.failure.code, finish.failure)
     }
     case 'max-tokens': {
+      if (maxTokens >= 1024 && usage !== undefined && usage.outputTokens <= 16) {
+        return new LlmError(
+          'summarization input truncated the model output before reaching the token cap',
+          CONTEXT_WINDOW_EXCEEDED_CODE,
+        )
+      }
       const error = new Error('summarization truncated at the token cap (incomplete checkpoint)') as Error & { code?: string }
       error.code = 'MAX_TOKENS'
       return error

@@ -155,11 +155,11 @@ function responseFacts(
  * @returns the mapped harness reason. Recognized error text, `stop` usage above
  *   `contextWindow`, and zero-output `length` usage that fills the window map
  *   to `CONTEXT_WINDOW_EXCEEDED`. A `length` stop that ends below the requested
- *   cap can only have been clamped by the context window when the prompt plus
- *   that requested output cap exceeds the window, so it maps to the same
- *   recoverable overflow. A `stop` with no content blocks maps to an
- *   `EMPTY_RESPONSE` error, while terminal `pending` and `deferred` states map
- *   to non-retryable `PI_AI_ERROR` failures.
+ *   cap maps to the same recoverable overflow when the prompt plus that cap
+ *   exceeds the window, or when a large requested cap produced at most 16
+ *   tokens in a prompt occupying at least 60% of the window. A `stop` with no
+ *   content blocks maps to an `EMPTY_RESPONSE` error, while terminal `pending`
+ *   and `deferred` states map to non-retryable `PI_AI_ERROR` failures.
  */
 export function mapStopReason(
   message: AssistantMessage,
@@ -172,12 +172,22 @@ export function mapStopReason(
     && message.errorMessage !== undefined
     && isContextWindowExceededError(message.errorMessage)
   const promptTokens = message.usage.input + message.usage.cacheRead + message.usage.cacheWrite
-  const recoverableLength = message.stopReason === 'length'
+  let recoverableLength = false
+  if (message.stopReason === 'length'
     && desiredMaxOutput !== undefined
     && contextWindow !== undefined
     && !message.content.some(block => block.type === 'toolCall')
-    && isRecoverableLength(message, desiredMaxOutput)
-    && promptTokens + desiredMaxOutput > contextWindow
+    && isRecoverableLength(message, desiredMaxOutput)) {
+    // Some gateways report a window-clamped completion as a short `length` stop
+    // even when the requested cap still fits by arithmetic. Require both a large
+    // requested cap and a high prompt occupancy so an intentionally small cap or
+    // a genuinely short output cap remains a normal max-tokens truncation.
+    const windowClampedLength = contextWindow > 0
+      && desiredMaxOutput >= 1024
+      && message.usage.output <= 16
+      && promptTokens / contextWindow >= 0.6
+    recoverableLength = promptTokens + desiredMaxOutput > contextWindow || windowClampedLength
+  }
   if (piAiOverflow || harnessOverflow || recoverableLength) {
     return {
       kind: 'error',
