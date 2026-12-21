@@ -6,7 +6,7 @@ import type { SessionId } from '@mutantcat/dsh-session/types'
 import {
   IconChevronDownOutline14, IconChevronUpOutline14,
   FileTypeIcon, fileSizeText, IconEditOutline16, IconQueueOutline14, IconSendOutline14,
-  IconTrashOutline16, projectUserText, Tooltip, Button, Modal,
+  IconTrashOutline16, projectUserText, Tooltip, EditorDialog,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { InboxState } from '@mutantcat/dsh-agent/types'
 import type { QueueAction } from '@mutantcat/dsh-api-session-controller/types'
@@ -111,67 +111,37 @@ function QueueEditAttachments({ attachments, loadImage, t }: {
     <div className={css.editAttachments}>
       <span className={css.attachmentLabel}>{t('queue.attachments')}</span>
       <div className={css.attachments}>
-        {attachments.map((item, index) => item.type === 'image'
-          ? (
-            <QueueThumb
-              key={`${item.attachment.attachmentId}:${index}`}
-              attachment={item.attachment}
-              loadImage={loadImage}
-              label={t('queue.image')}
-            />
-          )
-          : (
-            <QueueFile
-              key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
-              attachment={item.attachment}
-              label={t('queue.file', { name: item.attachment.name })}
-            />
-          ))}
+        <QueueAttachmentItems attachments={attachments} loadImage={loadImage} t={t} />
       </div>
     </div>
   )
 }
 
-/**
- * Full-size editor for one queued message. Enter inserts a newline;
- * Ctrl/Cmd+Enter saves and Escape cancels.
- * @param props.value - current row text.
- * @param props.label - localized accessible name.
- * @param props.onChange - receives the edited text.
- * @param props.onSave - called for Ctrl/Cmd+Enter.
- * @param props.onCancel - called for Escape or the mask.
- * @returns the editor.
- */
-function QueueEditor({ value, label, onChange, onSave, onCancel }: {
-  value: string
-  label: string
-  onChange: (value: string) => void
-  onSave: () => void
-  onCancel: () => void
+/** Durable attachment items placed in a row or editor-owned container. */
+function QueueAttachmentItems({ attachments, loadImage, t }: {
+  attachments: ReturnType<typeof queueAttachments>
+  loadImage: QueueDockInjected['loadImage']
+  t: QueueDockProps['t']
 }) {
   return (
-    <textarea
-      autoFocus
-      rows={8}
-      className={css.editor}
-      aria-label={label}
-      value={value}
-      onChange={(event) => { onChange(event.currentTarget.value) }}
-      onKeyDown={(event) => {
-        // keyCode 229 is the legacy IME signal some WebViews emit without isComposing.
-        const composing = event.nativeEvent.isComposing
-          || Reflect.get(event.nativeEvent, 'keyCode') === 229
-        if (composing) return
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          onCancel()
-          return
-        }
-        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.shiftKey) return
-        event.preventDefault()
-        onSave()
-      }}
-    />
+    <>
+      {attachments.map((item, index) => item.type === 'image'
+        ? (
+          <QueueThumb
+            key={`${item.attachment.attachmentId}:${index}`}
+            attachment={item.attachment}
+            loadImage={loadImage}
+            label={t('queue.image')}
+          />
+        )
+        : (
+          <QueueFile
+            key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
+            attachment={item.attachment}
+            label={t('queue.file', { name: item.attachment.name })}
+          />
+        ))}
+    </>
   )
 }
 
@@ -312,22 +282,7 @@ export function QueueDock({
                 {rowCount === 1 && <span className={css.lead} aria-hidden><IconQueueOutline14 /></span>}
                 {attachments.length > 0 && (
                   <span className={css.attachments}>
-                    {attachments.map((item, index) => item.type === 'image'
-                      ? (
-                        <QueueThumb
-                          key={`${item.attachment.attachmentId}:${index}`}
-                          attachment={item.attachment}
-                          loadImage={loadImage}
-                          label={t('queue.image')}
-                        />
-                      )
-                      : (
-                        <QueueFile
-                          key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
-                          attachment={item.attachment}
-                          label={t('queue.file', { name: item.attachment.name })}
-                        />
-                      ))}
+                    <QueueAttachmentItems attachments={attachments} loadImage={loadImage} t={t} />
                   </span>
                 )}
                 <span className={css.preview}>{projectUserText(previewOf(row.content), [])}</span>
@@ -476,42 +431,23 @@ export function QueueDock({
         </ul>
       </div>
       {editing !== null && (
-        <Modal
+        <EditorDialog
           open
           title={t('queue.edit')}
           closeLabel={t('queue.closeEdit')}
+          cancelLabel={t('queue.cancelEdit')}
+          saveLabel={t('queue.save')}
+          editorLabel={t('queue.edit')}
+          value={editing.text}
           className={css.editDialog}
+          saveDisabled={busy !== null || editing.text.trim() === ''}
+          cancelDisabled={busy !== null}
+          onChange={changeEdit}
           onClose={() => { if (busyRef.current === null) cancelEdit() }}
-          footer={(
-            <>
-              <Button
-                variant="ghost"
-                aria-label={t('queue.cancelEdit')}
-                disabled={busy !== null}
-                onClick={cancelEdit}
-              >
-                {t('queue.cancelEdit')}
-              </Button>
-              <Button
-                variant="primary"
-                aria-label={t('queue.save')}
-                disabled={busy !== null || editing.text.trim() === ''}
-                onClick={() => { void saveEdit() }}
-              >
-                {t('queue.save')}
-              </Button>
-            </>
-          )}
+          onSave={() => { void saveEdit() }}
         >
-          <QueueEditor
-            value={editing.text}
-            label={t('queue.edit')}
-            onChange={changeEdit}
-            onSave={() => { void saveEdit() }}
-            onCancel={() => { if (busyRef.current === null) cancelEdit() }}
-          />
           <QueueEditAttachments attachments={editing.attachments} loadImage={loadImage} t={t} />
-        </Modal>
+        </EditorDialog>
       )}
     </div>
   )

@@ -1,0 +1,22 @@
+.editor {
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(180px, 40vh, 360px);
+  min-height: 180px;
+  max-height: 360px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: 8px;
+  outline: none;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  font-family: Inter, var(--dsw-font-family);
+  overflow-y: auto;
+  resize: none;
+}
+
+.editor:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}

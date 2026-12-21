@@ -12,8 +12,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GoalActivation, GoalSnapshot } from '@mutantcat/dsh-goal/client'
 import {
-  Button, IconEditOutline16, IconGoalOutline16, IconPauseOutline16,
-  IconPlayOutline16, IconTrashOutline16, Modal, Tooltip,
+  IconEditOutline16, IconGoalOutline16, IconPauseOutline16,
+  IconPlayOutline16, IconTrashOutline16, Tooltip, EditorDialog,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, TranslateNS } from '@mutantcat/dsh-client-ui-slots'
 import type { GoalActionResult, GoalBarActions, GoalBarInjected, GoalTransportFailure } from './slots.ts'
@@ -38,49 +38,6 @@ const PHASE_LABELS = {
 function activeLabel(activation: GoalActivation | undefined, t: TranslateNS<'goal'>): string {
   if (activation === 'disarmed') return t('phase.active.disarmed')
   return t(PHASE_LABELS.active)
-}
-
-/**
- * Full-size objective editor. Enter inserts a newline; Ctrl/Cmd+Enter saves
- * and Escape cancels.
- * @param props.value - current draft.
- * @param props.label - localized accessible name.
- * @param props.onChange - receives the edited objective.
- * @param props.onSave - called for Ctrl/Cmd+Enter.
- * @param props.onCancel - called for Escape.
- * @returns the objective textarea.
- */
-function ObjectiveEditor({ value, label, onChange, onSave, onCancel }: {
-  value: string
-  label: string
-  onChange: (value: string) => void
-  onSave: () => void
-  onCancel: () => void
-}) {
-  return (
-    <textarea
-      autoFocus
-      rows={8}
-      className={css.editor}
-      aria-label={label}
-      value={value}
-      onChange={(event) => { onChange(event.currentTarget.value) }}
-      onKeyDown={(event) => {
-        // Some WebViews report IME composition only through the legacy keyCode signal.
-        const composing = event.nativeEvent.isComposing
-          || Reflect.get(event.nativeEvent, 'keyCode') === 229
-        if (composing) return
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          onCancel()
-          return
-        }
-        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.shiftKey) return
-        event.preventDefault()
-        onSave()
-      }}
-    />
-  )
 }
 
 export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
@@ -131,7 +88,6 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
 
   const handleEdit = useCallback(async () => {
     const trimmed = draft.trim()
-    if (trimmed === '') return
     const result = await runAction(() => onEdit(trimmed))
     if (result?.ok) setEditing(false)
   }, [draft, onEdit, runAction])
@@ -188,40 +144,23 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
         </div>
       </div>
       {editing && (
-        <Modal
+        <EditorDialog
           open
           title={t('action.edit')}
           closeLabel={t('action.closeEdit')}
+          cancelLabel={t('action.cancel')}
+          saveLabel={t('action.save')}
+          editorLabel={t('objective.aria')}
+          value={draft}
           className={css.editDialog}
+          saveDisabled={pending || draft.trim() === ''}
+          cancelDisabled={pending}
+          onChange={setDraft}
           onClose={() => { if (!pendingRef.current) setEditing(false) }}
-          footer={(
-            <>
-              <Button
-                variant="ghost"
-                disabled={pending}
-                onClick={() => { setEditing(false) }}
-              >
-                {t('action.cancel')}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={pending || draft.trim() === ''}
-                onClick={() => { void handleEdit() }}
-              >
-                {t('action.save')}
-              </Button>
-            </>
-          )}
+          onSave={() => { void handleEdit() }}
         >
-          <ObjectiveEditor
-            value={draft}
-            label={t('objective.aria')}
-            onChange={setDraft}
-            onSave={() => { void handleEdit() }}
-            onCancel={() => { if (!pendingRef.current) setEditing(false) }}
-          />
           {actionError !== null && <div className={css.editError} role="alert">{actionError}</div>}
-        </Modal>
+        </EditorDialog>
       )}
     </div>
   )
