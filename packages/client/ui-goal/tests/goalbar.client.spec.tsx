@@ -291,7 +291,7 @@ describe('GoalBar', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
 
     rerender(<GoalBar goal={makeGoal({ id: 'g2' as GoalSnapshot['id'], objective: 'New goal' })} {...actions} t={t} />)
-    expect(screen.getByRole('button', { name: '编辑目标' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '编辑目标' })).toHaveProperty('disabled', false)
     await act(async () => {
       save.resolve(saved
         ? { ok: true, value: undefined }
@@ -301,6 +301,31 @@ describe('GoalBar', () => {
     fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
     expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'New goal')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('makes a replacement goal actionable before the old save settles', async () => {
+    const actions = makeActions()
+    const oldSave = Promise.withResolvers<GoalActionResult>()
+    const newSave = Promise.withResolvers<GoalActionResult>()
+    actions.onEdit.mockReturnValueOnce(oldSave.promise).mockReturnValueOnce(newSave.promise)
+    const { rerender } = render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '目标内容' }), { target: { value: 'old goal draft' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
+
+    rerender(<GoalBar goal={makeGoal({ id: 'g2' as GoalSnapshot['id'], objective: 'New goal' })} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '目标内容' }), { target: { value: 'new goal draft' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
+    expect(actions.onEdit).toHaveBeenLastCalledWith('new goal draft')
+
+    await act(async () => { oldSave.resolve({ ok: true, value: undefined }) })
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '保存目标' })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: '取消编辑' })).toHaveProperty('disabled', true)
+
+    await act(async () => { newSave.resolve({ ok: true, value: undefined }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('reports resume and clear failures without hiding the goal', async () => {

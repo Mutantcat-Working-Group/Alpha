@@ -225,10 +225,7 @@ export function apply(ctx: Context): void {
       if (pause) {
         try {
           ctx.goals.pause(state.agent, goalRef(goal))
-        } catch (error: unknown) {
-          ctx.logger.warn(`goal-round-driver: could not pause cancelled goal for agent "${state.agent.id}": ${renderThrown(error)}`)
-          disarmGoal(state, goalRef(goal))
-        }
+        } catch (error: unknown) { pauseFailed(state, goal, error) }
       }
       return
     }
@@ -251,11 +248,14 @@ export function apply(ctx: Context): void {
     if (pause) {
       try {
         ctx.goals.pause(state.agent, goalRef(goal))
-      } catch (error: unknown) {
-        ctx.logger.warn(`goal-round-driver: could not pause cancelled goal for agent "${state.agent.id}": ${renderThrown(error)}`)
-        disarmGoal(state, goalRef(goal))
-      }
+      } catch (error: unknown) { pauseFailed(state, goal, error) }
     }
+  }
+
+  /** Disarm a goal when its cancellation pause fails. */
+  function pauseFailed(state: DriverState, goal: GoalView, error: unknown): void {
+    ctx.logger.warn(`goal-round-driver: could not pause cancelled goal for agent "${state.agent.id}": ${renderThrown(error)}`)
+    disarmGoal(state, goalRef(goal))
   }
 
   /** Preserve claimed step context when this driver drops only its own round. */

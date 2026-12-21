@@ -950,7 +950,7 @@ Source: [`packages/goal/goal/src/index.ts:172`](../packages/goal/goal/src/index.
 
 ## `@mutantcat/dsh-headless`
 
-Requires: `agentDefaultModel` · `agents` · `sessions`
+Requires: `agentDefaultModel` · `agents` · `sessions` · `llm`
 
 ```ts config-catalog
 /** Plugin config: the task and run options resolved from this app's injected provider service. */

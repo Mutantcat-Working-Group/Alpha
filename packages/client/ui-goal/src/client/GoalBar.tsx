@@ -54,6 +54,8 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
   const goalId = goal?.id
   useEffect(() => {
     mutationVersion.current += 1
+    pendingRef.current = false
+    setPending(false)
     setEditing(false)
     setActionError(null)
     setClearedGoalId(null)
@@ -79,9 +81,9 @@ export function GoalBar({ goal, activation, onEdit, onPause, onResume, onClear, 
         },
       } satisfies GoalTransportFailure
     }
+    if (version !== mutationVersion.current) return undefined
     pendingRef.current = false
     setPending(false)
-    if (version !== mutationVersion.current) return undefined
     if (!result.ok) setActionError(`${result.error.message} (${result.error.code})`)
     return result
   }, [])

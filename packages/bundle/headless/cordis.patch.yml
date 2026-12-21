@@ -24,7 +24,7 @@
     # Reads its task and run options from the ordinary headlessStartup provider.
     - id: headless-runner
       name: '@mutantcat/dsh-headless'
-      inject: [headlessStartup]
+      inject: [agentDefaultModel, agents, sessions, llm, headlessStartup]
       config:
         task: !!js ctx.headlessStartup.task
         sessionId: !!js ctx.headlessStartup.sessionId

@@ -40,14 +40,9 @@ const BUILTIN_PROVIDER_IDS: readonly string[] = [
 
 /** Builtin provider ids present in pi-ai's generated catalog, including app-owned integrations. */
 const CATALOG_PROVIDER_IDS: readonly string[] = [
-  'amazon-bedrock', 'ant-ling', 'anthropic', 'azure', 'baseten', 'cerebras',
-  'cloudflare-ai-gateway', 'cloudflare-workers-ai', 'deepseek', 'fireworks', 'github-copilot',
-  'google', 'google-ai-ultra', 'google-vertex', 'groq', 'huggingface', 'kimi-coding', 'meta',
-  'minimax', 'minimax-cn', 'mistral', 'moonshotai', 'moonshotai-cn', 'nvidia', 'openai',
-  'openai-codex', 'opencode', 'opencode-go', 'openrouter', 'qwen-token-plan',
-  'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn', 'radius',
-  'together', 'typesafe', 'vercel-ai-gateway', 'xai', 'xiaomi', 'xiaomi-token-plan-ams',
-  'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'zai', 'zai-coding-cn',
+  ...BUILTIN_PROVIDER_IDS.slice(0, BUILTIN_PROVIDER_IDS.indexOf('google') + 1),
+  'google-ai-ultra',
+  ...BUILTIN_PROVIDER_IDS.slice(BUILTIN_PROVIDER_IDS.indexOf('google') + 1),
 ]
 
 /**
