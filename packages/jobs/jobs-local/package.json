@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-jobs-local",
   "description": "Process-local implementation of the Alpha background job registry seam",
-  "version": "1.0.20270109",
+  "version": "1.0.20270110",
   "publishConfig": {
     "access": "public"
   },
