@@ -123,7 +123,7 @@ describe('web e2e: queue row actions', () => {
       const pending = page.locator('[data-queue-dock] [data-submission-echo]')
       await pending.getByRole('status').waitFor()
       expect(await pending.getByRole('status').textContent()).toBe('Sending…')
-      expect(await pending.getByRole('button').count()).toBe(3)
+      expect(await pending.getByRole('button').count()).toBe(4)
       expect(await pending.getByRole('button').evaluateAll(buttons =>
         buttons.every(button => (button as HTMLButtonElement).disabled))).toBe(true)
       expect(await input.textContent()).toBe('')
@@ -189,9 +189,11 @@ describe('web e2e: queue row actions', () => {
     await editRow.getByRole('button', { name: 'Edit queued message' }).click()
     const editor = page.getByRole('textbox', { name: 'Edit queued message' })
     await editor.fill(EDITED)
-    await page.getByRole('button', { name: 'Save queued message' }).hover()
-    await page.getByRole('tooltip', { name: 'Save queued message', exact: true }).waitFor()
-    const editingSnapshot = await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd)
+    await expect.poll(() => page.getByRole('button', { name: 'Save queued message' }).isEnabled()).toBe(true)
+    const editingSnapshot = [
+      await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd),
+      await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd),
+    ].join('\n')
     await compareOrRefreshGolden(EDITING_EXPECTED, editingSnapshot, MODE)
     await settleQueueAction(() => page.getByRole('button', { name: 'Save queued message' }).click(), EDITED)
     await page.getByText(EDITED, { exact: true }).waitFor()

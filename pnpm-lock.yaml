@@ -711,6 +711,9 @@ importers:
       '@mutantcat/cordis':
         specifier: workspace:^
         version: link:../vendor/cordis
+      '@mutantcat/dsh-advisor-mode':
+        specifier: workspace:^
+        version: link:../packages/settings/advisor-mode
       '@mutantcat/dsh-agent':
         specifier: workspace:^
         version: link:../packages/core/agent

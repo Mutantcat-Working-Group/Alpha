@@ -12,8 +12,8 @@ interface ModalBaseProps {
   description?: string
   children?: ReactNode
   footer?: ReactNode
-  className?: string
-  contentClassName?: string
+  className?: string | undefined
+  contentClassName?: string | undefined
 }
 
 type ModalProps = ModalBaseProps & (
@@ -42,6 +42,8 @@ export function Modal({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
+      // Escape confirms or cancels IME composition before it reaches the dialog.
+      if (e.isComposing || Reflect.get(e, 'keyCode') === 229) return
       if (e.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', onKeyDown)

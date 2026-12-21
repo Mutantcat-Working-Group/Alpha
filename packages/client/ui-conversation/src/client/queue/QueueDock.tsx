@@ -1,12 +1,12 @@
 import type { Context } from '@mutantcat/cordis'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@mutantcat/dsh-attachment'
 import type { PropsLocale, PropsRuntime } from '@mutantcat/dsh-client-ui-slots'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import {
-  IconCheckOutline16, IconChevronDownOutline14, IconChevronUpOutline14, IconCloseOutline16,
+  IconChevronDownOutline14, IconChevronUpOutline14,
   FileTypeIcon, fileSizeText, IconEditOutline16, IconQueueOutline14, IconSendOutline14,
-  IconTrashOutline16, projectUserText, Tooltip,
+  IconTrashOutline16, projectUserText, Tooltip, Button, Modal,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { InboxState } from '@mutantcat/dsh-agent/types'
 import type { QueueAction } from '@mutantcat/dsh-api-session-controller/types'
@@ -39,11 +39,6 @@ export interface QueueDockInjected {
   notify: (level: 'info' | 'error', text: string) => void
   /** Resolve one durable queued image into a session-scoped browser URL. */
   loadImage: (attachment: ImageAttachmentRef) => Promise<string>
-  /**
-   * Append text as new paragraphs after the Session composer's draft.
-   * @returns false when the composer refused it, such as during a submission or after release.
-   */
-  appendToDraft: (text: string) => boolean
 }
 
 /**
@@ -105,14 +100,46 @@ function QueueThumb({ attachment, loadImage, label }: {
     : <img className={css.thumb} src={url} alt={label} />
 }
 
+/** Durable attachments retained by the message being edited. */
+function QueueEditAttachments({ attachments, loadImage, t }: {
+  attachments: ReturnType<typeof queueAttachments>
+  loadImage: QueueDockInjected['loadImage']
+  t: QueueDockProps['t']
+}) {
+  if (attachments.length === 0) return null
+  return (
+    <div className={css.editAttachments}>
+      <span className={css.attachmentLabel}>{t('queue.attachments')}</span>
+      <div className={css.attachments}>
+        {attachments.map((item, index) => item.type === 'image'
+          ? (
+            <QueueThumb
+              key={`${item.attachment.attachmentId}:${index}`}
+              attachment={item.attachment}
+              loadImage={loadImage}
+              label={t('queue.image')}
+            />
+          )
+          : (
+            <QueueFile
+              key={`${item.attachment.attachmentId}:${item.attachment.name}:${index}`}
+              attachment={item.attachment}
+              label={t('queue.file', { name: item.attachment.name })}
+            />
+          ))}
+      </div>
+    </div>
+  )
+}
+
 /**
- * Autofocused multi-line editor for one queued row. A textarea keeps line
- * breaks, grows with its content and width up to the CSS cap, then scrolls.
+ * Full-size editor for one queued message. Enter inserts a newline;
+ * Ctrl/Cmd+Enter saves and Escape cancels.
  * @param props.value - current row text.
  * @param props.label - localized accessible name.
  * @param props.onChange - receives the edited text.
- * @param props.onSave - called for a plain Enter.
- * @param props.onCancel - called for Escape.
+ * @param props.onSave - called for Ctrl/Cmd+Enter.
+ * @param props.onCancel - called for Escape or the mask.
  * @returns the editor.
  */
 function QueueEditor({ value, label, onChange, onSave, onCancel }: {
@@ -122,41 +149,25 @@ function QueueEditor({ value, label, onChange, onSave, onCancel }: {
   onSave: () => void
   onCancel: () => void
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-
-  useLayoutEffect(() => {
-    const node = ref.current
-    if (node === null) return
-    const fit = (): void => {
-      node.style.height = 'auto'
-      // scrollHeight excludes the border that the border-box height includes.
-      node.style.height = `${String(node.scrollHeight + node.offsetHeight - node.clientHeight)}px`
-    }
-    fit()
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fit)
-    if (observer === null) return
-    observer.observe(node)
-    return () => { observer.disconnect() }
-  }, [value])
-
   return (
     <textarea
-      ref={ref}
       autoFocus
-      rows={1}
+      rows={8}
       className={css.editor}
       aria-label={label}
       value={value}
       onChange={(event) => { onChange(event.currentTarget.value) }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          onCancel()
-          return
-        }
         // keyCode 229 is the legacy IME signal some WebViews emit without isComposing.
         const composing = event.nativeEvent.isComposing
           || Reflect.get(event.nativeEvent, 'keyCode') === 229
-        if (event.key !== 'Enter' || event.shiftKey || composing) return
+        if (composing) return
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          onCancel()
+          return
+        }
+        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.shiftKey) return
         event.preventDefault()
         onSave()
       }}
@@ -173,7 +184,7 @@ export type QueueDockProps = PropsRuntime<'conversation.input.dock'> & QueueDock
  * show sending status and disabled actions until their Host queue rows arrive.
  */
 export function QueueDock({
-  useSession, useProjection, updateQueue, notify, loadImage, appendToDraft, t,
+  useSession, useProjection, updateQueue, notify, loadImage, t,
 }: QueueDockProps) {
   const inbox = useProjection('inbox') as unknown as InboxState | undefined
   const queue = inbox?.['next-turn'] ?? EMPTY_QUEUE
@@ -189,27 +200,35 @@ export function QueueDock({
   const rowCount = queue.length + pendingQueue.length
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
-  const [editing, setEditing] = useState<{ id: MessageId; text: string; original: string } | null>(null)
+  const editVersion = useRef(0)
+  const [editing, setEditing] = useState<{
+    id: MessageId
+    text: string
+    attachments: ReturnType<typeof queueAttachments>
+  } | null>(null)
   const [busy, setBusy] = useState<MessageId | null>(null)
   const busyRef = useRef<MessageId | null>(null)
+  const editInvalidated = useRef(false)
   const [collapsed, setCollapsed] = useState(true)
   const listId = useId()
-  const cancelEdit = useCallback((): void => { setEditing(null) }, [])
+  const cancelEdit = useCallback((): void => {
+    editVersion.current += 1
+    editInvalidated.current = false
+    setEditing(null)
+  }, [])
   const changeEdit = useCallback((text: string): void => {
     setEditing(current => current === null ? null : { ...current, text })
   }, [])
 
   useEffect(() => {
     if (rowCount === 0 && !collapsed) setCollapsed(true)
-    // A save in flight decides its own edit.
-    if (editing === null || busy === editing.id || (queueMutable && queue.some(row => row.id === editing.id))) return
-    // The row left the queue unsaved: the agent took it, it was steered, or another
-    // Client removed it. Changed text moves to the composer instead of being dropped.
-    if (queueMutable && editing.text.trim() !== '' && editing.text !== editing.original && !appendToDraft(editing.text)) {
-      notify('error', t('queue.editFailed'))
-    }
+    if (editing === null || (queueMutable && queue.some(row => row.id === editing.id))) return
+    // A consumed, steered, or removed row owns its original message. Discard the
+    // unfinished draft instead of appending a duplicate after it was sent.
+    editVersion.current += 1
+    editInvalidated.current = true
     setEditing(null)
-  }, [appendToDraft, busy, collapsed, editing, notify, queue, queueMutable, rowCount, t])
+  }, [collapsed, editing, queue, queueMutable, rowCount])
 
   if (rowCount === 0) return null
 
@@ -221,15 +240,12 @@ export function QueueDock({
     itemId: MessageId,
     action: QueueAction,
     failure: string,
-    succeeded?: () => void,
   ): Promise<void> => {
     if (busyRef.current !== null) return
     busyRef.current = itemId
     setBusy(itemId)
     try {
       await updateQueue(itemId, action)
-      // Batched with clearing busy, so a saved edit never looks unsaved once its row leaves.
-      succeeded?.()
     } catch {
       notify('error', failure)
     } finally {
@@ -241,20 +257,24 @@ export function QueueDock({
   const saveEdit = async (): Promise<void> => {
     if (editing === null || editing.text.trim() === '' || busyRef.current !== null) return
     const submitted = editing
-    await applyAction(
-      submitted.id,
-      { kind: 'edit', content: [{ type: 'text', text: submitted.text }] },
-      t('queue.editFailed'),
-      () => {
-        setEditing((current) => {
-          if (current === null || current.id !== submitted.id) return current
-          if (current.text === submitted.text) return null
-          // Keep typing done while the save was in flight, and treat the saved
-          // snapshot as the new baseline if the row later leaves the queue.
-          return { ...current, original: submitted.text }
-        })
-      },
-    )
+    const version = editVersion.current
+    busyRef.current = submitted.id
+    setBusy(submitted.id)
+    try {
+      await updateQueue(submitted.id, { kind: 'edit', content: [{ type: 'text', text: submitted.text }] })
+      setEditing((current) => {
+        if (current === null || current.id !== submitted.id || version !== editVersion.current) return current
+        // Keep typing done while the save was in flight.
+        return current.text === submitted.text ? null : current
+      })
+    } catch {
+      // The failure can arrive before the projection that retires the row. Once
+      // invalidated, neither outcome belongs to the current editor.
+      if (!editInvalidated.current) notify('error', t('queue.editFailed'))
+    } finally {
+      busyRef.current = null
+      setBusy(current => current === submitted.id ? null : current)
+    }
   }
 
   return (
@@ -310,119 +330,78 @@ export function QueueDock({
                       ))}
                   </span>
                 )}
-                {editing?.id === row.id
-                  ? (
-                    <QueueEditor
-                      value={editing.text}
-                      label={t('queue.edit')}
-                      onChange={changeEdit}
-                      onSave={() => { void saveEdit() }}
-                      onCancel={() => { if (busyRef.current === null) cancelEdit() }}
-                    />
-                  )
-                  : (
-                    <span className={css.preview}>{projectUserText(previewOf(row.content), [])}</span>
-                  )}
+                <span className={css.preview}>{projectUserText(previewOf(row.content), [])}</span>
                 {queueMutable && <div className={css.actions}>
-                  {editing?.id === row.id
-                    ? (
-                      <>
-                        <Tooltip label={t('queue.save')} side="bottom" delayMs={500}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.save')}
-                            disabled={busy !== null || editing.text.trim() === ''}
-                            onClick={() => { void saveEdit() }}
-                          >
-                            <IconCheckOutline16 size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip label={t('queue.cancelEdit')} side="bottom" delayMs={500}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.cancelEdit')}
-                            disabled={busy !== null}
-                            onClick={cancelEdit}
-                          >
-                            <IconCloseOutline16 size={14} />
-                          </button>
-                        </Tooltip>
-                      </>
-                    )
-                    : (
-                      <>
-                        <Tooltip label={t('queue.edit')} side="bottom" delayMs={500}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.edit')}
-                            disabled={busy !== null}
-                            onClick={() => {
-                              setEditing({ id: row.id, text, original: text })
-                            }}
-                          >
-                            <IconEditOutline16 size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip label={t('queue.remove')} side="bottom" delayMs={500}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.remove')}
-                            disabled={busy !== null}
-                            onClick={() => {
-                              void applyAction(
-                                row.id,
-                                { kind: 'remove' },
-                                t('queue.removeFailed'),
-                              )
-                            }}
-                          >
-                            <IconTrashOutline16 size={14} />
-                          </button>
-                        </Tooltip>
-                        <Tooltip label={t('queue.raise')} side="bottom" delayMs={500} disabled={first}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.raise')}
-                            // Disabled buttons fire no hover events, so the
-                            // boundary hint stays a native title.
-                            title={first ? t('queue.raise.first') : undefined}
-                            disabled={busy !== null || first}
-                            onClick={() => {
-                              void applyAction(
-                                row.id,
-                                { kind: 'raise' },
-                                t('queue.raiseFailed'),
-                              )
-                            }}
-                          >
-                            <IconChevronUpOutline14 />
-                          </button>
-                        </Tooltip>
-                        <Tooltip label={t('queue.steer')} side="bottom" delayMs={500} disabled={!running}>
-                          <button
-                            type="button"
-                            className={css.action}
-                            aria-label={t('queue.steer')}
-                            title={running ? undefined : t('queue.steer.unavailable')}
-                            disabled={busy !== null || !running}
-                            onClick={() => {
-                              void applyAction(
-                                row.id,
-                                { kind: 'steer' },
-                                t('queue.steerFailed'),
-                              )
-                            }}
-                          >
-                            <IconSendOutline14 />
-                          </button>
-                        </Tooltip>
-                      </>
-                    )}
+                  <Tooltip label={t('queue.edit')} side="bottom" delayMs={500}>
+                    <button
+                      type="button"
+                      className={css.action}
+                      aria-label={t('queue.edit')}
+                      disabled={busy !== null}
+                      onClick={() => {
+                        editVersion.current += 1
+                        editInvalidated.current = false
+                        setEditing({ id: row.id, text, attachments })
+                      }}
+                    >
+                      <IconEditOutline16 size={14} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t('queue.remove')} side="bottom" delayMs={500}>
+                    <button
+                      type="button"
+                      className={css.action}
+                      aria-label={t('queue.remove')}
+                      disabled={busy !== null}
+                      onClick={() => {
+                        void applyAction(
+                          row.id,
+                          { kind: 'remove' },
+                          t('queue.removeFailed'),
+                        )
+                      }}
+                    >
+                      <IconTrashOutline16 size={14} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t('queue.raise')} side="bottom" delayMs={500} disabled={first}>
+                    <button
+                      type="button"
+                      className={css.action}
+                      aria-label={t('queue.raise')}
+                      // Disabled buttons fire no hover events, so the
+                      // boundary hint stays a native title.
+                      title={first ? t('queue.raise.first') : undefined}
+                      disabled={busy !== null || first}
+                      onClick={() => {
+                        void applyAction(
+                          row.id,
+                          { kind: 'raise' },
+                          t('queue.raiseFailed'),
+                        )
+                      }}
+                    >
+                      <IconChevronUpOutline14 />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={t('queue.steer')} side="bottom" delayMs={500} disabled={!running}>
+                    <button
+                      type="button"
+                      className={css.action}
+                      aria-label={t('queue.steer')}
+                      title={running ? undefined : t('queue.steer.unavailable')}
+                      disabled={busy !== null || !running}
+                      onClick={() => {
+                        void applyAction(
+                          row.id,
+                          { kind: 'steer' },
+                          t('queue.steerFailed'),
+                        )
+                      }}
+                    >
+                      <IconSendOutline14 />
+                    </button>
+                  </Tooltip>
                 </div>}
               </li>
             )
@@ -496,6 +475,44 @@ export function QueueDock({
           })}
         </ul>
       </div>
+      {editing !== null && (
+        <Modal
+          open
+          title={t('queue.edit')}
+          closeLabel={t('queue.closeEdit')}
+          className={css.editDialog}
+          onClose={() => { if (busyRef.current === null) cancelEdit() }}
+          footer={(
+            <>
+              <Button
+                variant="ghost"
+                aria-label={t('queue.cancelEdit')}
+                disabled={busy !== null}
+                onClick={cancelEdit}
+              >
+                {t('queue.cancelEdit')}
+              </Button>
+              <Button
+                variant="primary"
+                aria-label={t('queue.save')}
+                disabled={busy !== null || editing.text.trim() === ''}
+                onClick={() => { void saveEdit() }}
+              >
+                {t('queue.save')}
+              </Button>
+            </>
+          )}
+        >
+          <QueueEditor
+            value={editing.text}
+            label={t('queue.edit')}
+            onChange={changeEdit}
+            onSave={() => { void saveEdit() }}
+            onCancel={() => { if (busyRef.current === null) cancelEdit() }}
+          />
+          <QueueEditAttachments attachments={editing.attachments} loadImage={loadImage} t={t} />
+        </Modal>
+      )}
     </div>
   )
 }
@@ -519,11 +536,6 @@ export const queueDockEntry = {
           updateQueue: (itemId, action) => conversation.updateQueue(itemId, action),
           notify: (level, text) => { conversation.input.for(actx).notify(level, text) },
           loadImage: attachment => ctx.uiConversation.imageUrl(sessionId, attachment),
-          appendToDraft: (text: string) => {
-            const binding = ctx.sessions.binding(sessionId)
-            if (binding === undefined) return false
-            return binding.ctx.get('conversation')?.input.for(binding.ctx).appendDraft(text) ?? false
-          },
         }
       },
     }, QueueDock))

@@ -17,26 +17,26 @@
 - text: Reply with a one-sentence description of event sourcing, then stop. {{clock}}
 - button "Copy":
   - img
+- button "Retract":
+  - img
 - button "Thought for a while" [expanded]:
   - text: Thought for a while
   - img
-- button "Context injection @mutantcat/dsh-system-prompt":
+- button "Context injection runtime-context":
   - img
   - img
-  - text: Context injection @mutantcat/dsh-system-prompt
+  - text: Context injection runtime-context
+- button "Context injection skill-catalog":
+  - img
+  - img
+  - text: Context injection skill-catalog
 - paragraph: partial
 - text: Stopped
 - button "Copy":
   - img
-- button "Good response":
-  - img
-- button "Bad response":
-  - img
 - button "Branch into a new conversation":
   - img
-- button "Ran for {{duration}}":
-  - img
-  - text: Ran for {{duration}}
+- button "Ran for {{duration}}"
 - text: {{clock}}
 - button "2 queued messages" [expanded]
 - list:
@@ -46,6 +46,8 @@
       - img
     - button "Remove queued message":
       - img
+    - button "Raise priority" [disabled]:
+      - img
     - button "Steer queued message" [disabled]:
       - img
   - listitem:
@@ -53,6 +55,8 @@
     - button "Edit queued message":
       - img
     - button "Remove queued message":
+      - img
+    - button "Raise priority":
       - img
     - button "Steer queued message" [disabled]:
       - img

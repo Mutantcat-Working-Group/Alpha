@@ -78,20 +78,25 @@ describe('GoalBar', () => {
     expect(screen.getByText('Next goal')).toBeTruthy()
   })
 
-  it('edit swaps the strip for a prefilled form; Enter saves, empty stays disabled', async () => {
+  it('opens a prefilled modal editor; Enter inserts a newline and Ctrl+Enter saves', async () => {
     const actions = makeActions()
     render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
     const box = screen.getByRole('textbox', { name: '目标内容' })
     expect(box).toHaveProperty('value', 'Ship the redesign')
+    expect(box.closest('[role="dialog"]')).not.toBeNull()
+    expect(box).toHaveProperty('rows', 8)
+    expect(screen.getAllByText('Ship the redesign')).toHaveLength(2)
 
     fireEvent.change(box, { target: { value: '   ' } })
     expect(screen.getByRole('button', { name: '保存目标' })).toHaveProperty('disabled', true)
 
     fireEvent.change(box, { target: { value: 'Ship v2' } })
     fireEvent.keyDown(box, { key: 'Enter' })
+    expect(actions.onEdit).not.toHaveBeenCalled()
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
     expect(actions.onEdit).toHaveBeenCalledWith('Ship v2')
-    await waitFor(() => { expect(screen.getByText('进行中的目标')).toBeTruthy() })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
   })
 
   it('Esc cancels the edit without calling onEdit', () => {
@@ -116,13 +121,13 @@ describe('GoalBar', () => {
     expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'Ship the redesign')
   })
 
-  it('Enter with a blank draft neither saves nor closes the form', () => {
+  it('Ctrl+Enter with a blank draft neither saves nor closes the dialog', () => {
     const actions = makeActions()
     render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
     const box = screen.getByRole('textbox', { name: '目标内容' })
     fireEvent.change(box, { target: { value: '   ' } })
-    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
     expect(actions.onEdit).not.toHaveBeenCalled()
     expect(screen.getByRole('textbox', { name: '目标内容' })).toBeTruthy()
   })
@@ -208,6 +213,80 @@ describe('GoalBar', () => {
 
     expect((await screen.findByRole('alert')).textContent).toBe('stale revision (session/agent-busy)')
     expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'retry this draft')
+  })
+
+  it('does not cancel or resubmit while a save is in flight', async () => {
+    const actions = makeActions()
+    const save = Promise.withResolvers<GoalActionResult>()
+    actions.onEdit.mockReturnValue(save.promise)
+    render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    const box = screen.getByRole('textbox', { name: '目标内容' })
+    fireEvent.change(box, { target: { value: 'Ship once' } })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    fireEvent.keyDown(box, { key: 'Enter', metaKey: true })
+    fireEvent.keyDown(box, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '取消编辑' }))
+    expect(actions.onEdit).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '保存目标' })).toHaveProperty('disabled', true)
+
+    await act(async () => { save.resolve({ ok: true, value: undefined }) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('does not save or cancel while the IME is composing', () => {
+    const actions = makeActions()
+    render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    const box = screen.getByRole('textbox', { name: '目标内容' })
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true, isComposing: true })
+    fireEvent.keyDown(box, { key: 'Escape', isComposing: true })
+    expect(actions.onEdit).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeTruthy()
+  })
+
+  it('reports a rejected edit promise and keeps the draft retryable', async () => {
+    const actions = makeActions()
+    actions.onEdit.mockRejectedValue(new Error('connection lost'))
+    render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '目标内容' }), { target: { value: 'retry this goal' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
+
+    expect((await screen.findByRole('alert')).textContent).toBe('connection lost (goal/action-failed)')
+    expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'retry this goal')
+    expect(screen.getByRole('button', { name: '保存目标' })).toHaveProperty('disabled', false)
+  })
+
+  it('reports a non-Error rejection', async () => {
+    const actions = makeActions()
+    actions.onClear.mockRejectedValue('clear failed')
+    render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '清除目标' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('clear failed (goal/action-failed)')
+  })
+
+  it.each([true, false])('discards a save result after the goal is replaced (saved: %s)', async (saved) => {
+    const actions = makeActions()
+    const save = Promise.withResolvers<GoalActionResult>()
+    actions.onEdit.mockReturnValue(save.promise)
+    const { rerender } = render(<GoalBar goal={makeGoal()} {...actions} t={t} />)
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    fireEvent.change(screen.getByRole('textbox', { name: '目标内容' }), { target: { value: 'old goal draft' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存目标' }))
+
+    rerender(<GoalBar goal={makeGoal({ id: 'g2' as GoalSnapshot['id'], objective: 'New goal' })} {...actions} t={t} />)
+    expect(screen.getByRole('button', { name: '编辑目标' })).toHaveProperty('disabled', true)
+    await act(async () => {
+      save.resolve(saved
+        ? { ok: true, value: undefined }
+        : { ok: false, error: new RemoteError('session/agent-busy', 'old revision failed', { reason: 'stale revision' }) })
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑目标' }))
+    expect(screen.getByRole('textbox', { name: '目标内容' })).toHaveProperty('value', 'New goal')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('reports resume and clear failures without hiding the goal', async () => {

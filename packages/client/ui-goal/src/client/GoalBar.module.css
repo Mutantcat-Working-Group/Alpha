@@ -69,28 +69,46 @@
   white-space: nowrap;
 }
 
-/* ---- Inline edit form ---- */
-
-.objectiveInput {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: 6px;
-  background: var(--dsw-alias-bg-base);
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-primary);
-  outline: none;
+.editDialog {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 48px);
+  border-radius: 12px;
 }
 
-.objectiveInput:focus {
+.editDialog > div:first-child {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.editor {
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(180px, 40vh, 360px);
+  min-height: 180px;
+  max-height: 360px;
+  padding: 12px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: 8px;
+  outline: none;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+  font-family: Inter, var(--dsw-font-family);
+  overflow-y: auto;
+  resize: none;
+}
+
+.editor:focus {
   border-color: var(--dsw-alias-state-business-primary);
 }
 
-.objectiveInput::placeholder {
-  color: var(--dsw-alias-label-caption);
+.editError {
+  margin-top: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 /* ---- Icon actions ---- */

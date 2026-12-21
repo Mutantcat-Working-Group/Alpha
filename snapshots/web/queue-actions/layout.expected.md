@@ -23,10 +23,14 @@
   - img
   - img
   - text: Context injection goal
-- button "Context injection @mutantcat/dsh-system-prompt":
+- button "Context injection runtime-context":
   - img
   - img
-  - text: Context injection @mutantcat/dsh-system-prompt
+  - text: Context injection runtime-context
+- button "Context injection skill-catalog":
+  - img
+  - img
+  - text: Context injection skill-catalog
 - paragraph: partial
 - status: Thinking…
 - region "To-dos":
@@ -47,4 +51,5 @@
 - button "Select model, current DeepSeek-V4-Flash":
   - text: DeepSeek-V4-Flash
   - img
+- button "Pause"
 - button "Stop generating"

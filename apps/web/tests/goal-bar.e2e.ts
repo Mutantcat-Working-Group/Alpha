@@ -18,6 +18,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 const SNAPSHOT_DIR = fileURLToPath(new URL('./expected/goal-bar', import.meta.url))
 const ACTIVE_EXPECTED = join(SNAPSHOT_DIR, 'active.expected.md')
 const INACTIVE_EXPECTED = join(SNAPSHOT_DIR, 'inactive.expected.md')
+const EDITING_EXPECTED = join(SNAPSHOT_DIR, 'editing.expected.md')
 const OVERLAY = fileURLToPath(new URL('./goal-bar.overlay.yml', import.meta.url))
 const MODE = webSnapshotMode()
 
@@ -67,6 +68,17 @@ describe('web e2e: goal bar clear convergence', () => {
     const inactive = await captureStableAria(page, '[data-goal-bar]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(INACTIVE_EXPECTED, inactive, MODE)
 
+    await bar.getByRole('button', { name: 'Edit goal' }).click()
+    const editor = page.getByRole('textbox', { name: 'Goal objective' })
+    await expect.poll(() => editor.inputValue()).toBe('guard rapid clear clicks')
+    await editor.fill('guard rapid clear clicks\nand preserve multiline objectives')
+    await page.getByRole('button', { name: 'Save goal' }).hover()
+    await compareOrRefreshGolden(EDITING_EXPECTED,
+      await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd), MODE)
+    await editor.press('Control+Enter')
+    await expect.poll(() => page.locator('[role="dialog"]').count(), { timeout: 10_000 }).toBe(0)
+    await expect.poll(() => bar.textContent()).toContain('and preserve multiline objectives')
+
     const clear = bar.getByRole('button', { name: 'Clear goal' })
     await clear.evaluate((button) => {
       const control = button as HTMLButtonElement
@@ -80,6 +92,6 @@ describe('web e2e: goal bar clear convergence', () => {
   }, 60_000)
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
-    await assertFixtureInventory(SNAPSHOT_DIR, ['active.expected.md', 'inactive.expected.md'])
+    await assertFixtureInventory(SNAPSHOT_DIR, ['active.expected.md', 'editing.expected.md', 'inactive.expected.md'])
   })
 })

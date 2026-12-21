@@ -21,11 +21,17 @@ export interface GoalLocalFailure {
 }
 
 /**
- * Settled outcome of one goal mutation, rendered inline by the strip. The
- * strip renders the failure only — the mutated goal arrives through the
- * projection — so the success value stays unread here.
+ * Settled outcome of one goal mutation. The strip renders the failure only,
+ * in the editor while it is open or on the strip otherwise; the mutated goal
+ * arrives through the projection, so the success value stays unread here.
  */
-export type GoalActionResult = RemoteResult<unknown> | GoalLocalFailure
+export type GoalActionResult = RemoteResult<unknown> | GoalLocalFailure | GoalTransportFailure
+
+/** A rejected mutation promise reported without ending the editor session. */
+export interface GoalTransportFailure {
+  readonly ok: false
+  readonly error: { readonly code: 'goal/action-failed'; readonly message: string }
+}
 
 /** Process-local activation matched to one exact goal revision. */
 export interface GoalActivationSnapshot {

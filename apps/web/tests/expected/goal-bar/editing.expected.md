@@ -1,0 +1,7 @@
+- dialog "Edit goal":
+  - heading "Edit goal" [level=2]
+  - button "Close editor":
+    - img
+  - textbox "Goal objective": guard rapid clear clicks and preserve multiline objectives
+  - button "Cancel edit"
+  - button "Save goal"

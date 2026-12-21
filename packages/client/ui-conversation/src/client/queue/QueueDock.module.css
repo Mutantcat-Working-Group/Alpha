@@ -199,18 +199,18 @@
 
 .editor {
   box-sizing: border-box;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 28px;
-  /* Six 20px text lines plus padding and border, then the editor scrolls. */
-  max-height: 127px;
-  padding: 3px 8px;
+  width: 100%;
+  height: clamp(180px, 40vh, 360px);
+  min-height: 180px;
+  max-height: 360px;
+  padding: 12px;
   border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-sm);
+  border-radius: 8px;
   outline: none;
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
-  font: var(--dsw-font-xs-13);
+  font-size: 14px;
+  line-height: 22px;
   font-family: Inter, var(--dsw-font-family);
   overflow-y: auto;
   resize: none;
@@ -218,6 +218,35 @@
 
 .editor:focus {
   border-color: var(--dsw-alias-state-business-primary);
+}
+
+.editDialog {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 48px);
+  border-radius: 12px;
+}
+
+.editDialog > div:first-child {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.editAttachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.attachmentLabel {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.editAttachments .attachments {
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow: visible;
 }
 
 .actions {
