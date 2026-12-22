@@ -125,6 +125,12 @@ export class SubagentContinuationManager {
    */
   async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart> {
     const request = spec.request
+    if ('name' in request) {
+      throw new SubagentError(
+        'continuable child names belong at spec.name, not spec.request.name',
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     const parent = request.parent
     this.activations.assertAdmitting(parent)
     const persistence = this.requirePersistence()
@@ -134,7 +140,7 @@ export class SubagentContinuationManager {
     const childDepth = resolveChildDepth(parent, request.maxDepth)
     const projections = this.ctx.get('sessionProjections')
     if (projections === undefined) {
-      throw new SubagentError('named subagents require session projections', 'CONTINUATION_UNAVAILABLE')
+      throw new SubagentError('continuable children require session projections', 'CONTINUATION_UNAVAILABLE')
     }
     const committedCatalog = projections.snapshot(parent.session, ['subagentCatalog'])
       .values.subagentCatalog as { readonly name?: string }[] | undefined
@@ -142,7 +148,6 @@ export class SubagentContinuationManager {
     // still creating its child. A turn-scoped delegation does not need this,
     // but the service is also callable outside a turn.
     const releaseHold = this.activations.holdOwnership(parent, childId)
-    let admitted = false
     let nameReservation: ReturnType<SiblingNameReservations['reserve']> | undefined
     try {
       const committedNames = new Set((committedCatalog ?? [])
@@ -226,13 +231,12 @@ export class SubagentContinuationManager {
           () => { establishCatalogChild(parent.session, childHeader, descriptor, undefined, reservation.name) },
         )
       })
-      admitted = true
       return { childId, messageId, name: reservation.name }
     } catch (error: unknown) {
       releaseHold()
       throw error
     } finally {
-      if (!admitted) nameReservation?.release()
+      nameReservation?.release()
     }
   }
 
@@ -534,12 +538,14 @@ export class SubagentContinuationManager {
         'NOT_RESUMABLE',
       )
     }
+    const recoveredPath = this.coldResumePath(parent, childId, source.header.createdAt)
     let activation: Activation
     try {
       activation = await this.activations.materialize({
         childId,
         provider: descriptor.provider,
         parent,
+        ...recoveredPath === undefined ? {} : { path: recoveredPath },
         agentOptions: {
           ...descriptor.agentProvider !== undefined ? { provider: descriptor.agentProvider } : {},
           ...descriptor.agentModel !== undefined ? { model: descriptor.agentModel } : {},
@@ -556,6 +562,25 @@ export class SubagentContinuationManager {
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
     return await this.submitMaterialized(activation, content, options, parent)
+  }
+
+  /** Recover one child's durable sibling path from its live parent's catalog. */
+  private coldResumePath(
+    parent: Agent,
+    childId: SessionId,
+    childCreatedAt: number,
+  ): string | undefined {
+    const projections = this.ctx.get('sessionProjections')
+    if (projections === undefined) return undefined
+    const entries = projections.snapshot(parent.session, ['subagentCatalog'])
+      .values.subagentCatalog as { readonly id?: string; readonly createdAt?: number; readonly name?: string }[] | undefined
+    const name = entries?.find(entry => entry.id === childId && entry.createdAt === childCreatedAt)?.name
+    if (name === undefined) return undefined
+    const parentAddress = this.namesOf(parent).self
+    const parentPath = parentAddress === ROOT_AGENT_NAME
+      ? ''
+      : parentAddress === parent.id ? undefined : parentAddress
+    return joinAgentPath(parentPath, name)
   }
 
   /** Admit a materialized child, commit its creation fact, and release it on failure. */

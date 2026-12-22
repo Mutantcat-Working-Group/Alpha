@@ -4,6 +4,13 @@ import { z as zod } from 'zod'
 import type { ProjectionDefinition } from '@mutantcat/dsh-session-projection/types'
 import type {} from '@mutantcat/dsh-session/types'
 
+declare module '@mutantcat/cordis' {
+  interface Context {
+    /** Marker provided by the Agent-scoped advisor runtime. */
+    advisorModeCapability: true
+  }
+}
+
 /** Model route stored outside the Session execution selection. */
 export interface AdvisorModelSelection {
   /** LLM provider id. */

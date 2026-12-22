@@ -50,8 +50,6 @@ interface SubagentCapabilities {
 interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
-  /** Optional sibling name for parent-owned session-backed children. */
-  readonly name?: string
   /** Optional parent-catalog marker for a specialized one-shot delegation. */
   readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */
@@ -280,7 +278,7 @@ interface ContinuableCreateSpec {
 
 模型侧的 `list_agents` 适配器将当前活动表示为 `running` 或 `inactive`。这些值不描述任务完成情况，也不保证 `send_message` 会成功。
 
-`SubagentRuntime.listChildren(parentSessionId, signal?)` 通过优先使用在线 Session 的观察读取父会话的 `subagentCatalog` 视图，并在成功或失败时释放观察。它按父会话事件顺序返回直接子级条目，不读取子级日志，也不枚举 Session 语料库。查询失败直接传播；缺少目录投影时显式失败。浏览器条目从共享 projection store 派生成员关系，并从 Session 状态补充活动状态；control stream 推送完整目录更新。`listDescendants()` 保留语料库遍历、子级身份诊断和完整的 `hasChildren` 计算。[父目录 Agent Note](../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.zh.md) 说明创建、fork 隔离、排序和持久化成本。
+`SubagentRuntime.listChildren(parentSessionId, signal?)` 将在线 Session 与可选的持久化语料库合并，按持久化父级关系和来源筛选直接子级，再按创建时间与 id 排序。它通过 projection cache 行或共享 Session 观察读取每个冷子级的身份；列举绝不会创建或恢复子级。只有父目录行中的子级 id 与创建时间都匹配时，才用它补充可选的发现元数据。外部目录条目没有本地子 Session，因此不会出现在这个基于 Session 的列表中。查询失败直接传播；缺少必需的列举服务会显式失败，无法读取的单个子级则产生 `unavailable` 或 `corrupt` 诊断行。浏览器条目从共享 projection store 派生成员关系，并从 Session 状态补充活动状态；control stream 推送完整目录更新。`listDescendants()` 使用相同的语料库身份解析，同时遍历普通与一次性中间节点并计算完整的 `hasChildren` 值。[父目录 Agent Note](../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.zh.md) 说明创建、fork 隔离、排序和持久化成本。
 
 ## 持久枚举
 

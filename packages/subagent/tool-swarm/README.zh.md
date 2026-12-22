@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+该运行时提供 `swarmModeCapability` 标记。Session Controller 用它隐藏未挂载此插件的组合中的 Swarm 控件，并拒绝通过 Remote API 开启 Swarm。
+
 蜂群模式新增 `AgentSwarm` 工具，通过配置的子代理提供方运行独立项目。会话会记住 `/swarm on` 与 `/swarm off`；关闭时不会安装蜂群工具。每个成员都出现在现有子代理目录中，只带字面量 `swarm` 标签；一次聚合结果按原始项目顺序返回输出与失败信息。
 
 ## 目录

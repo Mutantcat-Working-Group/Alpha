@@ -16,7 +16,7 @@ import type {
   LlmModelReasoningInfo, LlmProviderInfo, LlmResolvedModelInfo, StreamChunk,
   UserMessage,
 } from '@mutantcat/dsh-llm'
-import SessionStore from '@mutantcat/dsh-session'
+import SessionStore, { Session } from '@mutantcat/dsh-session'
 import type { SessionId } from '@mutantcat/dsh-session'
 import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
 import { ApiSessionAgentController } from '../src/agent.ts'
@@ -92,12 +92,14 @@ async function harness(logged?: {
   ctx: Context
   agent: Agent
   sessionId: SessionId
+  detach: Awaited<ReturnType<Context['agents']['register']>>
 }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SystemPrompt, { personaPrefix: '' })
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(AgentRegistry)
+  ctx.provide('advisorModeCapability', true)
   ctx.llm.registerAdapter(['deepseek-official'], new CatalogAdapter('DeepSeek', [
     { provider: 'deepseek-official', id: 'deepseek-chat', name: 'DeepSeek Chat' },
     { provider: 'deepseek-official', id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', description: 'Reasoning model' },
@@ -139,8 +141,8 @@ async function harness(logged?: {
     // This Agent never runs a turn, so it has no provider wait to cut.
     interruptModelStep: () => false,
   } as unknown as Agent
-  await ctx.agents.register(agent)
-  return { ctx, agent, sessionId: session.id }
+  const detach = await ctx.agents.register(agent)
+  return { ctx, agent, sessionId: session.id, detach }
 }
 
 function expectValue<T>(result: { ok: true; value: T } | { ok: false }): T {
@@ -614,6 +616,80 @@ describe('Web session model selection', () => {
     expect(currentSelection(ctx, sessionId))
       .toEqual({ provider: 'deepseek-official', model: 'private-preview', reasoningEffort: 'high' })
     await ctx.fiber.dispose()
+  })
+
+  it.each(['model', 'advisor'] as const)('rejects a %s selection whose Agent is replaced during route resolution', async (operation) => {
+    const { ctx, agent, sessionId, detach } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const resolving = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const original = ctx.llm.resolveCallConfig.bind(ctx.llm)
+    const resolve = vi.spyOn(ctx.llm, 'resolveCallConfig').mockImplementationOnce(async (config) => {
+      resolving.resolve(undefined)
+      await release.promise
+      return original(config)
+    })
+    try {
+      const pending = operation === 'model'
+        ? remote.selectModel({ sessionId, provider: 'deepseek-official', model: 'deepseek-reasoner' })
+        : remote.setAdvisorMode({
+          sessionId,
+          settings: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-reasoner' } },
+        })
+      await resolving.promise
+      await detach()
+      release.resolve(undefined)
+      expect(await pending).toMatchObject({ ok: false, error: { code: 'session/not-found' } })
+      expect(agent.session.snapshotEvents()
+        .filter(event => event.type === 'advisor/mode')).toEqual([])
+    } finally {
+      release.resolve(undefined)
+      resolve.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not write a late model selection into a replacement Agent with the same id', async () => {
+    const { ctx, agent, sessionId, detach } = await harness()
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const resolving = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const original = ctx.llm.resolveCallConfig.bind(ctx.llm)
+    const resolve = vi.spyOn(ctx.llm, 'resolveCallConfig').mockImplementationOnce(async (config) => {
+      resolving.resolve(undefined)
+      await release.promise
+      return original(config)
+    })
+    try {
+      const pending = remote.selectModel({
+        sessionId, provider: 'deepseek-official', model: 'deepseek-reasoner',
+      })
+      await resolving.promise
+      await detach()
+      const replacement = {
+        ...agent,
+        session: Session.create(sessionId),
+      } as unknown as Agent
+      const detachReplacement = await ctx.agents.register(replacement)
+      try {
+        release.resolve(undefined)
+        expect(await pending).toMatchObject({ ok: false, error: { code: 'session/not-found' } })
+        expect(replacement.session.snapshotEvents()
+          .filter(event => event.type === 'model/selection')).toEqual([])
+      } finally {
+        await detachReplacement()
+      }
+    } finally {
+      release.resolve(undefined)
+      resolve.mockRestore()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('ignores deprecated immediate and does not cut the in-flight provider wait', async () => {

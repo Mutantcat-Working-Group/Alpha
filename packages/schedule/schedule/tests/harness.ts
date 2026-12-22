@@ -89,8 +89,7 @@ export async function harness(options: {
   ctx.provide('sessionController', { resolveAgent: resolve } as never)
   const flush = vi.fn(async () => {})
   ctx.on('session/flush', flush)
-  // This fixture supplies flush behavior above; Schedule does not invoke persistence methods directly.
-  ctx.provide('sessionPersistence', {} as never)
+  ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
   await options.beforeService?.(ctx, facility)
   let fiber: Context['fiber']
   if (options.direct) {

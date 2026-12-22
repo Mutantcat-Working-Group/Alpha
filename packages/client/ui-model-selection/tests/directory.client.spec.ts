@@ -7,7 +7,8 @@ import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import { ModelCatalogDirectory } from '../src/client/catalog.ts'
 import { ModelDirectory } from '../src/client/directory.ts'
 
-type SessionWire = Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode'>
+type SessionWire = Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode' | 'capabilities'>
+type SessionWireOverrides = Pick<SessionWire, 'selectModel' | 'setAdvisorMode'> & Partial<SessionWire>
 
 const SESSION = SessionId('session-1')
 const FLASH = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
@@ -34,7 +35,7 @@ function readyCatalog(): ModelCatalogDirectory {
 function directory(
   projected = createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH }),
   advisor = createSnapshotStore<unknown>({ enabled: false }),
-  sessions: SessionWire = {
+  sessions: SessionWireOverrides = {
     selectModel: vi.fn(async () => ({ ok: true as const, value: { selected: PRO } })),
     setAdvisorMode: vi.fn(async () => ({
       ok: true as const, value: { settings: { enabled: true, model: PRO } },
@@ -43,10 +44,14 @@ function directory(
 ): ModelDirectory {
   return new ModelDirectory(
     {
+      capabilities: vi.fn(async () => ({
+        ok: true as const, value: { advisor: true, team: true, swarm: true },
+      })),
       ...sessions,
       setCollaborationMode: vi.fn(async () => ({ ok: true as const, value: { mode: 'off' as const } })),
     },
     SESSION, () => true, readyCatalog(), projected, advisor,
+    createSnapshotStore<unknown>('standard'),
   )
 }
 
@@ -55,6 +60,126 @@ function failedResult(): { ok: false; error: RemoteFailure } {
 }
 
 describe('ModelDirectory', () => {
+  it('loads optional controls from the exact Host Session capabilities', async () => {
+    const dir = directory()
+    await dir.load()
+    expect(dir.store.getSnapshot()).toMatchObject({
+      advisorAvailable: true,
+      teamAvailable: true,
+      swarmAvailable: true,
+    })
+  })
+
+  it('ignores a capability response from before a connection reset', async () => {
+    const pending = Promise.withResolvers<{
+      ok: true
+      value: { advisor: boolean; team: boolean; swarm: boolean }
+    }>()
+    const capabilities = vi.fn()
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValue({ ok: true, value: { advisor: false, team: false, swarm: false } })
+    const dir = directory(undefined, undefined, {
+      selectModel: vi.fn(),
+      setAdvisorMode: vi.fn(),
+      capabilities,
+    })
+    dir.resetConnected()
+    pending.resolve({ ok: true, value: { advisor: true, team: true, swarm: true } })
+    await vi.waitFor(() => { expect(capabilities).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot().advisorAvailable).toBe(false)
+      expect(dir.store.getSnapshot().teamAvailable).toBe(false)
+      expect(dir.store.getSnapshot().swarmAvailable).toBe(false)
+    })
+    expect(dir.store.getSnapshot()).toMatchObject({
+      advisorAvailable: false,
+      teamAvailable: false,
+      swarmAvailable: false,
+    })
+  })
+
+  it('reloads capabilities for the new connection after a reset', async () => {
+    const capabilities = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { advisor: true, team: true, swarm: true } })
+      .mockResolvedValueOnce({ ok: true, value: { advisor: false, team: false, swarm: false } })
+    const dir = directory(undefined, undefined, {
+      selectModel: vi.fn(), setAdvisorMode: vi.fn(), capabilities,
+    })
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot().advisorAvailable).toBe(true)
+    })
+    dir.resetConnected()
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot().advisorAvailable).toBe(false)
+    })
+    expect(capabilities).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not start a stale capability request after a reset during catalog loading', async () => {
+    const capabilities = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { advisor: false, team: false, swarm: false } })
+      .mockResolvedValueOnce({ ok: true, value: { advisor: true, team: true, swarm: true } })
+    const catalog = readyCatalog()
+    const loading = Promise.withResolvers<ModelCatalog>()
+    const load = vi.spyOn(catalog, 'load').mockReturnValueOnce(loading.promise)
+    const dir = new ModelDirectory(
+      {
+        selectModel: vi.fn(), setAdvisorMode: vi.fn(), capabilities,
+        setCollaborationMode: vi.fn(),
+      },
+      SESSION, () => true, catalog,
+      createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH }),
+      createSnapshotStore<unknown>({ enabled: false }),
+    )
+    await vi.waitFor(() => { expect(capabilities).toHaveBeenCalledTimes(1) })
+    const staleLoad = dir.load()
+    dir.resetConnected()
+    await vi.waitFor(() => { expect(capabilities).toHaveBeenCalledTimes(2) })
+    loading.resolve(CATALOG)
+    await staleLoad
+    expect(capabilities).toHaveBeenCalledTimes(2)
+    expect(dir.store.getSnapshot()).toMatchObject({
+      advisorAvailable: true, teamAvailable: true, swarmAvailable: true,
+    })
+    load.mockRestore()
+  })
+
+  it('refreshes independent capabilities when the Session preset changes', async () => {
+    const capabilities = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { advisor: true, team: true, swarm: true } })
+      .mockResolvedValueOnce({ ok: true, value: { advisor: false, team: true, swarm: false } })
+      .mockResolvedValueOnce({ ok: true, value: { advisor: true, team: false, swarm: true } })
+    const preset = createSnapshotStore<unknown>('standard')
+    const dir = new ModelDirectory(
+      {
+        selectModel: vi.fn(), setAdvisorMode: vi.fn(), capabilities,
+        setCollaborationMode: vi.fn(),
+      },
+      SESSION, () => true, readyCatalog(),
+      createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH }),
+      createSnapshotStore<unknown>({ enabled: false }),
+      undefined, preset,
+    )
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot()).toMatchObject({
+        advisorAvailable: true, teamAvailable: true, swarmAvailable: true,
+      })
+    })
+    preset.set('team-only')
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot()).toMatchObject({
+        advisorAvailable: false, teamAvailable: true, swarmAvailable: false,
+      })
+    })
+    preset.set('swarm-only')
+    await vi.waitFor(() => {
+      expect(dir.store.getSnapshot()).toMatchObject({
+        advisorAvailable: true, teamAvailable: false, swarmAvailable: true,
+      })
+    })
+    expect(capabilities).toHaveBeenCalledTimes(3)
+  })
+
   it('submits an executor selection immediately without a second action', async () => {
     const selectModel = vi.fn(async () => ({ ok: true as const, value: { selected: PRO } }))
     const dir = directory(undefined, undefined, {
@@ -209,6 +334,9 @@ describe('ModelDirectory', () => {
       {
         selectModel: vi.fn(), setAdvisorMode,
         setCollaborationMode: vi.fn(async () => ({ ok: true as const, value: { mode: 'team' as const } })),
+        capabilities: vi.fn(async () => ({
+          ok: true as const, value: { advisor: true, team: true, swarm: true },
+        })),
       },
       SESSION,
       () => available,

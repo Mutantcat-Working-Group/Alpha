@@ -105,6 +105,7 @@ async function setup(config = { maxConcurrency: 2, maxItems: 8 }) {
   const disposeProvider = ctx.subagents.registerProvider(provider)
   const session = ctx.sessions.create(SessionId(`parent-${nextId++}`))
   ctx.on('session/flush', () => {})
+  ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
   const agent = { id: session.id, session, options: {} } as unknown as Agent
   const scope = createScope(ctx, agent)
   ;(agent as { ctx?: Context }).ctx = scope.ctx
@@ -137,6 +138,7 @@ async function setupWithoutAgent(config = { maxConcurrency: 2, maxItems: 8 }, sc
   ctx.subagents.registerProvider(provider)
   let composition: ReturnType<typeof createScope> | undefined
   ctx.on('session/flush', () => {})
+  ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
   if (scoped) {
     await ctx.plugin(Object.assign((pluginCtx: Context) => {
       composition = createScope(pluginCtx, {})
@@ -1597,6 +1599,54 @@ describe('tool-swarm', () => {
     await fiber.dispose()
   })
 
+  it('does not let a delayed old lifecycle cleanup remove a replacement installation', async () => {
+    const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'swarm-lifecycle-reentry', composition.ctx)
+    let detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const oldDisposeStarted = Promise.withResolvers<undefined>()
+    const releaseOldDispose = Promise.withResolvers<undefined>()
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    let first = true
+    inject.mockImplementation((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      if (!first) return installed
+      first = false
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        oldDisposeStarted.resolve(undefined)
+        await releaseOldDispose.promise
+        await dispose()
+      })
+      return installed
+    })
+    try {
+      await activate(ctx, agent)
+      detach()
+      await oldDisposeStarted.promise
+      detach = ctx.agents.enter(agent, undefined)
+      const reenter = ctx.agents.announce(agent, 'startup')
+      const reactivating = ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
+      await vi.waitFor(() => { expect(toolNames(ctx, agent)).toContain(AGENT_SWARM) })
+
+      releaseOldDispose.resolve(undefined)
+      await Promise.all([reenter, reactivating])
+      await vi.waitFor(() => { expect(toolNames(ctx, agent)).toContain(AGENT_SWARM) })
+      const replacementTool = ctx.tools.get(AGENT_SWARM, scopeOf(agent.ctx))
+      await expect(call(ctx, agent, args(['a'], { max_concurrency: 1 })))
+        .resolves.not.toMatchObject({ isError: true, error: { message: 'AgentSwarm owner is disposed' } })
+      expect(replacementTool).toBeDefined()
+    }
+    finally {
+      releaseOldDispose.resolve(undefined)
+      inject.mockRestore()
+      detach()
+    }
+    await fiber.dispose()
+  })
+
   it('installs a replacement after pending owner cleanup rejects', async () => {
     const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
     if (composition === undefined) throw new Error('expected scoped composition')
@@ -1900,12 +1950,19 @@ describe('tool-swarm', () => {
     expect(await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal))
       .toMatchObject({ result: { kind: 'success', text: 'Swarm mode on.' } })
     expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
-    vi.spyOn(ctx.sessions, 'flush').mockResolvedValueOnce(false)
+    vi.spyOn(ctx.sessionPersistence, 'flushSession').mockResolvedValueOnce(false)
     expect(await ctx.commands.execute(agent, '/swarm off', [], new AbortController().signal))
       .toMatchObject({ result: { kind: 'error', text: 'Swarm mode changed, but persistence was not confirmed.' } })
     expect(await ctx.commands.execute(agent, '/swarm', [], new AbortController().signal))
       .toMatchObject({ result: { kind: 'success', text: 'Swarm mode is off.' } })
     await fiber.dispose()
+  })
+
+  it('does not report slash-command success without an active durable writer', async () => {
+    const { ctx, agent } = await setup()
+    vi.spyOn(ctx.sessionPersistence, 'flushSession').mockResolvedValue(false)
+    expect(await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'error', text: 'Swarm mode changed, but persistence was not confirmed.' } })
   })
 
   it('stops waiting for startup on cancellation and disposes a late run', async () => {

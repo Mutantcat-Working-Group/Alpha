@@ -45595,7 +45595,7 @@
         "packages/workflow/workflow/src/types.ts#WorkflowRunId"
       ],
       "sources": [
-        "packages/api/session-controller/src/types.ts:525",
+        "packages/api/session-controller/src/types.ts:532",
         "packages/attachment/attachment/src/brand.ts:6",
         "packages/compaction/compaction/src/brand.ts:4",
         "packages/core/session/src/types.ts:20",
@@ -55710,7 +55710,7 @@
         "packages/settings/advisor-mode/src/index.ts#AdvisorSettings"
       ],
       "sources": [
-        "packages/settings/advisor-mode/src/index.ts:18"
+        "packages/settings/advisor-mode/src/index.ts:25"
       ]
     },
     {
@@ -59161,7 +59161,7 @@
       },
       "names": [],
       "sources": [
-        "packages/api/session-controller/src/types.ts:530"
+        "packages/api/session-controller/src/types.ts:537"
       ]
     },
     {
@@ -88130,7 +88130,7 @@
       ],
       "sources": [
         "packages/api/session-controller/src/types.ts:87",
-        "packages/settings/advisor-mode/src/index.ts:8"
+        "packages/settings/advisor-mode/src/index.ts:15"
       ]
     },
     {

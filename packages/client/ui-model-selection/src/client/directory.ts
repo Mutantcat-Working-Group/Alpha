@@ -15,7 +15,9 @@ import type { ModelCatalogDirectory } from './catalog.ts'
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { SessionSetAdvisorModeRequest } from '@mutantcat/dsh-api-session-controller/types'
 import type { CollaborationMode, CollaborationModeProjection } from '@mutantcat/dsh-collaboration-mode/types'
-import type { SessionSetCollaborationModeRequest } from '@mutantcat/dsh-api-session-controller/types'
+import type {
+  SessionCapabilities, SessionSetCollaborationModeRequest,
+} from '@mutantcat/dsh-api-session-controller/types'
 
 const OFF_COLLABORATION: CollaborationModeProjection = { mode: 'off' }
 
@@ -50,8 +52,14 @@ export interface ModelDirectoryState {
   error: string | null
   /** Session-local advisor configuration. */
   advisor: AdvisorSettings
+  /** Whether the mounted Agent composition provides advisor mode. */
+  advisorAvailable: boolean
   /** Session-local Team/Swarm collaboration mode. */
   collaboration: CollaborationModeProjection
+  /** Whether the mounted Agent composition provides the Team tool. */
+  teamAvailable: boolean
+  /** Whether the mounted Agent composition provides the Swarm tool. */
+  swarmAvailable: boolean
   /** Whether a collaboration-mode write is currently in flight. */
   collaborationPending: boolean
 }
@@ -62,7 +70,10 @@ export class ModelDirectory {
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
     current: null, routable: null, groups: [], failures: [], status: 'idle', error: null,
     advisor: { enabled: false },
+    advisorAvailable: false,
     collaboration: { mode: 'off' },
+    teamAvailable: false,
+    swarmAvailable: false,
     collaborationPending: false,
   })
 
@@ -74,6 +85,7 @@ export class ModelDirectory {
   private advisorEpoch = 0
   private advisorProjectionEpoch = 0
   private collaborationGeneration = 0
+  private capabilitiesGeneration = 0
   private collaborationProjectionEpoch = 0
   private confirmedCollaboration: CollaborationModeProjection | undefined
   private disposed = false
@@ -90,6 +102,7 @@ export class ModelDirectory {
   private readonly unsubscribeSelection: () => void
   private readonly unsubscribeAdvisor: () => void
   private readonly unsubscribeCollaboration: (() => void) | undefined
+  private readonly unsubscribePreset: (() => void) | undefined
   private lastCollaborationProjection: CollaborationModeProjection | undefined
 
   /**
@@ -100,15 +113,17 @@ export class ModelDirectory {
    * @param projected - durable model selection projected from Session history.
    * @param advisorProjected - durable advisor configuration projected from Session history.
    * @param collaborationProjected - durable Team/Swarm selection projected from Session history.
+   * @param presetProjected - current Agent preset whose composition owns optional controls.
    */
   constructor(
-    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode' | 'setCollaborationMode'>,
+    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode' | 'setCollaborationMode' | 'capabilities'>,
     private readonly sessionId: SessionId,
     private readonly available: () => boolean,
     private readonly catalog: ModelCatalogDirectory,
     private readonly projected: ObservableSnapshot<unknown>,
     private readonly advisorProjected: ObservableSnapshot<unknown>,
     private readonly collaborationProjected?: ObservableSnapshot<unknown>,
+    presetProjected?: ObservableSnapshot<unknown>,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
@@ -119,9 +134,13 @@ export class ModelDirectory {
     if (collaborationProjected !== undefined) {
       this.unsubscribeCollaboration = collaborationProjected.subscribe(() => { this.syncCollaboration() })
     }
+    if (presetProjected !== undefined) {
+      this.unsubscribePreset = presetProjected.subscribe(() => { void this.loadCapabilities() })
+    }
     this.syncInputs()
     this.syncAdvisor()
     this.syncCollaboration()
+    void this.loadCapabilities()
   }
 
   /**
@@ -130,9 +149,29 @@ export class ModelDirectory {
    */
   async load(): Promise<ModelDirectoryState> {
     this.assertAvailable()
+    const generation = this.capabilitiesGeneration
     await this.catalog.load()
+    if (this.disposed || generation !== this.capabilitiesGeneration) return this.store.getSnapshot()
+    await this.loadCapabilities()
     this.syncInputs()
     return this.store.getSnapshot()
+  }
+
+  /** Refresh controls from this exact Agent composition. */
+  private async loadCapabilities(): Promise<void> {
+    const generation = ++this.capabilitiesGeneration
+    try {
+      const result = await this.sessions.capabilities({ sessionId: this.sessionId })
+      if (this.disposed || generation !== this.capabilitiesGeneration || !result.ok) return
+      const capabilities: SessionCapabilities = result.value
+      this.store.update((state) => {
+        state.advisorAvailable = capabilities.advisor
+        state.teamAvailable = capabilities.team
+        state.swarmAvailable = capabilities.swarm
+      })
+    } catch {
+      // An unreachable Host leaves optional controls hidden until the next load.
+    }
   }
 
   /**
@@ -315,6 +354,7 @@ export class ModelDirectory {
    */
   resetConnected(): void {
     if (this.disposed) return
+    ++this.capabilitiesGeneration
     ++this.generation
     ++this.advisorSequence
     ++this.advisorEpoch
@@ -327,6 +367,11 @@ export class ModelDirectory {
     this.confirmed = null
     this.confirmedAdvisor = undefined
     this.confirmedCollaboration = undefined
+    this.store.update((state) => {
+      state.advisorAvailable = false
+      state.teamAvailable = false
+      state.swarmAvailable = false
+    })
     this.lastCollaborationProjection = collaborationModeProjection(this.collaborationProjected?.getSnapshot())
       ?? OFF_COLLABORATION
     this.lastAdvisorProjection = this.advisorProjected.getSnapshot() as AdvisorSettings | undefined
@@ -338,11 +383,13 @@ export class ModelDirectory {
     this.syncInputs()
     this.syncAdvisor()
     this.syncCollaboration()
+    void this.loadCapabilities()
   }
 
   /** Scope teardown: late settlements lose write access to the store. */
   dispose(): void {
     this.disposed = true
+    ++this.capabilitiesGeneration
     ++this.generation
     ++this.advisorSequence
     ++this.advisorEpoch
@@ -358,6 +405,7 @@ export class ModelDirectory {
     this.unsubscribeCatalog()
     this.unsubscribeAdvisor()
     this.unsubscribeCollaboration?.()
+    this.unsubscribePreset?.()
   }
 
   private assertAvailable(): void {
@@ -408,7 +456,10 @@ export class ModelDirectory {
         status: catalog.status === 'error' ? 'error' : 'loading',
         error: catalog.error,
         advisor: this.store.getSnapshot().advisor,
+        advisorAvailable: this.store.getSnapshot().advisorAvailable,
         collaboration: this.store.getSnapshot().collaboration,
+        teamAvailable: this.store.getSnapshot().teamAvailable,
+        swarmAvailable: this.store.getSnapshot().swarmAvailable,
         collaborationPending: this.store.getSnapshot().collaborationPending,
       })
       return
@@ -434,7 +485,10 @@ export class ModelDirectory {
       status,
       error: null,
       advisor: this.store.getSnapshot().advisor,
+      advisorAvailable: this.store.getSnapshot().advisorAvailable,
       collaboration: this.store.getSnapshot().collaboration,
+      teamAvailable: this.store.getSnapshot().teamAvailable,
+      swarmAvailable: this.store.getSnapshot().swarmAvailable,
       collaborationPending: this.store.getSnapshot().collaborationPending,
     })
   }
@@ -453,7 +507,9 @@ export class ModelDirectory {
       if (caughtUp || changed) this.confirmedAdvisor = undefined
     }
     if (changed && !caughtUp) this.advisorProjectionEpoch += 1
-    this.store.update((state) => { state.advisor = this.confirmedAdvisor ?? projected ?? { enabled: false } })
+    this.store.update((state) => {
+      state.advisor = this.confirmedAdvisor ?? projected ?? { enabled: false }
+    })
   }
 
   private syncCollaboration(): void {
@@ -468,7 +524,9 @@ export class ModelDirectory {
       if (caughtUp || changed) this.confirmedCollaboration = undefined
     }
     if (changed && !caughtUp) this.collaborationProjectionEpoch += 1
-    this.store.update((state) => { state.collaboration = this.confirmedCollaboration ?? projected })
+    this.store.update((state) => {
+      state.collaboration = this.confirmedCollaboration ?? projected
+    })
   }
 }
 

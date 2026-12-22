@@ -46,7 +46,7 @@ export interface ContinuableStartSpec {
    * The delegation request. The manager reserves the stable child id, resolves
    * the durable descriptor, and composes the child itself.
    */
-  readonly request: Omit<SubagentStartRequest, 'label' | 'signal' | 'outputSchema'>
+  readonly request: Omit<SubagentStartRequest, 'label' | 'name' | 'signal' | 'outputSchema'>
   /** Caller cancellation, owning the operation only until inbox acceptance. */
   readonly signal: AbortSignal
 }
@@ -149,8 +149,6 @@ export interface SubagentCapabilities {
 export interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
-  /** Optional sibling name for parent-owned session-backed children. */
-  readonly name?: string
   /** Optional parent-catalog marker for a specialized one-shot delegation. */
   readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */

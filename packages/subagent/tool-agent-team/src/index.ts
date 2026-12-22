@@ -101,16 +101,26 @@ function callingAgent(agent: Agent | undefined, toolName: string): Agent {
  * @param _config - the empty plugin configuration.
  */
 export function apply(ctx: Context, _config: Config = {}): void {
+  if (ctx.reflect._getImpl('teamModeCapability') === undefined) {
+    ctx.provide('teamModeCapability', true)
+  }
   const withOwnerName = ({ ownerId, ownerName, ...task }: TeamTaskView): NamedTaskView =>
     ownerId === undefined ? task : { ...task, owner: ownerName ?? ownerId }
 
   const compositionScope: ScopeKey | undefined = scopeOf(ctx)
-  const installs = new WeakMap<Agent, ReturnType<Context['inject']>>()
+  interface Lifecycle {
+    removed: boolean
+  }
+  interface Install {
+    readonly fiber: ReturnType<Context['inject']>
+    readonly lifecycle: Lifecycle
+  }
+  const lifecycles = new WeakMap<Agent, Lifecycle>()
+  const installs = new WeakMap<Agent, Install>()
   const reconciling = new WeakMap<Agent, Promise<void>>()
   const pendingUninstalls = new Set<Promise<void>>()
   const pendingReconciles = new Set<Promise<void>>()
   const pendingCleanups = new Set<Promise<void>>()
-  const removed = new WeakSet<Agent>()
   const rerun = new Set<Agent>()
   const mutatingTools = new WeakSet<Agent>()
   let disposed = false
@@ -127,7 +137,15 @@ export function apply(ctx: Context, _config: Config = {}): void {
       throw error
     }
   }
-  const stopped = (agent: Agent): boolean => disposed || removed.has(agent) || !belongs(agent)
+  const lifecycleOf = (agent: Agent): Lifecycle => {
+    const existing = lifecycles.get(agent)
+    if (existing !== undefined && !existing.removed) return existing
+    const created: Lifecycle = { removed: false }
+    lifecycles.set(agent, created)
+    return created
+  }
+  const stopped = (agent: Agent, lifecycle: Lifecycle): boolean =>
+    disposed || lifecycle.removed || !belongs(agent)
   const uninstall = (agent: Agent, fiber: ReturnType<Context['inject']>): Promise<void> => {
     const operation = Promise.resolve()
       .then(() => {
@@ -141,7 +159,8 @@ export function apply(ctx: Context, _config: Config = {}): void {
     return operation
   }
   const reconcile = (agent: Agent): Promise<void> => {
-    if (stopped(agent)) return Promise.resolve()
+    const lifecycle = lifecycleOf(agent)
+    if (stopped(agent, lifecycle)) return Promise.resolve()
     const queued = reconciling.get(agent)
     if (queued !== undefined) {
       rerun.add(agent)
@@ -150,17 +169,24 @@ export function apply(ctx: Context, _config: Config = {}): void {
     const operation = (async () => {
       for (;;) {
         const existing = installs.get(agent)
-        if (stopped(agent) || !enabled(agent)) {
+        if (stopped(agent, lifecycle) || !enabled(agent)) {
           if (existing === undefined) return
           installs.delete(agent)
-          await uninstall(agent, existing).catch((error: unknown) => {
+          await uninstall(agent, existing.fiber).catch((error: unknown) => {
             ctx.logger.warn(`tool-agent-team: failed to remove Team tools: ${String(error)}`)
           })
           continue
         }
         if (existing !== undefined) {
-          await existing.await()
-          if (!stopped(agent) && enabled(agent)) return
+          if (existing.lifecycle !== lifecycle) {
+            installs.delete(agent)
+            await uninstall(agent, existing.fiber).catch((error: unknown) => {
+              ctx.logger.warn(`tool-agent-team: failed to remove previous Team lifecycle: ${String(error)}`)
+            })
+            continue
+          }
+          await existing.fiber.await()
+          if (!stopped(agent, lifecycle) && enabled(agent)) return
           continue
         }
         const fiber = agent.ctx.inject(['tools', 'systemPrompt'], (runtimeCtx) => {
@@ -289,17 +315,17 @@ export function apply(ctx: Context, _config: Config = {}): void {
             mutatingTools.delete(agent)
           }
         })
-        installs.set(agent, fiber)
+        installs.set(agent, { fiber, lifecycle })
         try {
           await fiber.await()
         } catch (error: unknown) {
-          installs.delete(agent)
+          if (installs.get(agent)?.fiber === fiber) installs.delete(agent)
           await uninstall(agent, fiber).catch((disposeError: unknown) => {
             ctx.logger.warn(`tool-agent-team: failed to dispose Team tools after install error: ${String(disposeError)}`)
           })
           throw error
         }
-        if (stopped(agent) || !enabled(agent)) continue
+        if (stopped(agent, lifecycle) || !enabled(agent)) continue
         return
       }
     })()
@@ -320,23 +346,24 @@ export function apply(ctx: Context, _config: Config = {}): void {
     for (const agent of ctx.agents.list()) void reconcile(agent)
   }
   ctx.on('agent/created', async ({ agent }) => {
-    removed.delete(agent)
+    lifecycleOf(agent)
     await reconcile(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {
-    removed.add(agent)
+    const lifecycle = lifecycles.get(agent)
+    if (lifecycle !== undefined) lifecycle.removed = true
     const pending = reconciling.get(agent)
     const cleanup = async (): Promise<void> => {
       const entry = installs.get(agent)
-      if (entry === undefined) return
+      if (entry === undefined || lifecycle === undefined || entry.lifecycle !== lifecycle) return
       installs.delete(agent)
-      await uninstall(agent, entry).catch((error: unknown) => {
+      await uninstall(agent, entry.fiber).catch((error: unknown) => {
         ctx.logger.warn(`tool-agent-team: failed to clean up Team tools: ${String(error)}`)
       })
     }
-    const operation = Promise.resolve(pending).then(cleanup, cleanup)
-    pendingCleanups.add(operation)
-    void operation.finally(() => { pendingCleanups.delete(operation) })
+    const removing = Promise.resolve(pending).then(cleanup, cleanup)
+    pendingCleanups.add(removing)
+    void removing.finally(() => { pendingCleanups.delete(removing) })
   })
   ctx.on('session/event', (session: Session, event) => {
     if (event.type !== 'collaboration/mode' && event.type !== 'swarm/mode') return
@@ -358,7 +385,7 @@ export function apply(ctx: Context, _config: Config = {}): void {
       const entry = installs.get(agent)
       if (entry !== undefined) {
         installs.delete(agent)
-        entries.push({ agent, fiber: entry })
+        entries.push({ agent, fiber: entry.fiber })
       }
     }
     await Promise.allSettled([

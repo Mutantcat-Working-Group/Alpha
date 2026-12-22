@@ -35,6 +35,7 @@
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-scope": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
+    "@mutantcat/dsh-session-persistence": "workspace:^",
     "@mutantcat/dsh-session-projection": "workspace:^",
     "@mutantcat/dsh-subagent": "workspace:^",
     "@mutantcat/dsh-tools": "workspace:^"
@@ -45,6 +46,7 @@
   },
   "devDependencies": {
     "@mutantcat/cordis": "workspace:^",
-    "@mutantcat/dsh-collaboration-mode": "workspace:^"
+    "@mutantcat/dsh-collaboration-mode": "workspace:^",
+    "@mutantcat/dsh-session-persistence": "workspace:^"
   }
 }

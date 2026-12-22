@@ -77,7 +77,7 @@ export function ModelSelect(
     () => directory.getSnapshot(),
   )
   const advisor = state.advisor
-  const advisorMode = advisor.enabled
+  const advisorMode = advisor.enabled && state.advisorAvailable
   const advisorModel = advisor.model ?? null
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
@@ -160,6 +160,7 @@ export function ModelSelect(
     ], [advisorReasoning, t])
   const busy = state.status === 'selecting'
   const collaborationPending = state.collaborationPending
+  const collaborationVisible = state.teamAvailable || state.swarmAvailable
 
   const reload = (): void => {
     lastActionRef.current = 'load'
@@ -607,45 +608,49 @@ export function ModelSelect(
                   <IconChevronRightOutline14 className={css.cellChevron} />
                 </button>
               )}
-              <div className={css.collaborationDivider} aria-hidden="true" />
-              <div
-                role="group"
-                aria-labelledby={`${id}-collaboration`}
-                className={css.collaborationGroup}
-              >
-                <div id={`${id}-collaboration`} className={css.collaborationHeading}>
-                  {t('collaboration.heading')}
-                </div>
-                <div className={css.collaborationRow}>
-                  <Tooltip label={t('collaboration.team.description')} side="top" maxWidth={280}>
-                    <div className={css.collaborationOption}>
-                      <span className={css.collaborationTitle}>{t('collaboration.team.title')}</span>
-                      <Switch
-                        label={t('collaboration.team.title')}
-                        checked={state.collaboration.mode === 'team'}
-                        disabled={collaborationPending}
-                        className={css.collaborationSwitch}
-                        onChange={(next) => { chooseCollaboration(next ? 'team' : 'off') }}
-                      />
+              {collaborationVisible && (
+                <>
+                  <div className={css.collaborationDivider} aria-hidden="true" />
+                  <div
+                    role="group"
+                    aria-labelledby={`${id}-collaboration`}
+                    className={css.collaborationGroup}
+                  >
+                    <div id={`${id}-collaboration`} className={css.collaborationHeading}>
+                      {t('collaboration.heading')}
                     </div>
-                  </Tooltip>
-                </div>
-                <div className={css.collaborationRowDivider} aria-hidden="true" />
-                <div className={css.collaborationRow}>
-                  <Tooltip label={t('collaboration.swarm.description')} side="top" maxWidth={280}>
-                    <div className={css.collaborationOption}>
-                      <span className={css.collaborationTitle}>{t('collaboration.swarm.title')}</span>
-                      <Switch
-                        label={t('collaboration.swarm.title')}
-                        checked={state.collaboration.mode === 'swarm'}
-                        disabled={collaborationPending}
-                        className={css.collaborationSwitch}
-                        onChange={(next) => { chooseCollaboration(next ? 'swarm' : 'off') }}
-                      />
-                    </div>
-                  </Tooltip>
-                </div>
-              </div>
+                    {state.teamAvailable && <div className={css.collaborationRow}>
+                      <Tooltip label={t('collaboration.team.description')} side="top" maxWidth={280}>
+                        <div className={css.collaborationOption}>
+                          <span className={css.collaborationTitle}>{t('collaboration.team.title')}</span>
+                          <Switch
+                            label={t('collaboration.team.title')}
+                            checked={state.collaboration.mode === 'team'}
+                            disabled={collaborationPending}
+                            className={css.collaborationSwitch}
+                            onChange={(next) => { chooseCollaboration(next ? 'team' : 'off') }}
+                          />
+                        </div>
+                      </Tooltip>
+                    </div>}
+                    {state.teamAvailable && state.swarmAvailable && <div className={css.collaborationRowDivider} aria-hidden="true" />}
+                    {state.swarmAvailable && <div className={css.collaborationRow}>
+                      <Tooltip label={t('collaboration.swarm.description')} side="top" maxWidth={280}>
+                        <div className={css.collaborationOption}>
+                          <span className={css.collaborationTitle}>{t('collaboration.swarm.title')}</span>
+                          <Switch
+                            label={t('collaboration.swarm.title')}
+                            checked={state.collaboration.mode === 'swarm'}
+                            disabled={collaborationPending}
+                            className={css.collaborationSwitch}
+                            onChange={(next) => { chooseCollaboration(next ? 'swarm' : 'off') }}
+                          />
+                        </div>
+                      </Tooltip>
+                    </div>}
+                  </div>
+                </>
+              )}
             </div>
           )}
 

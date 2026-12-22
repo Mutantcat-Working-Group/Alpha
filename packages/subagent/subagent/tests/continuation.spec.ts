@@ -1110,6 +1110,86 @@ describe('direct-child Queue residency routing', () => {
     expect(loaded.events.filter(event => event.type === 'subagent/descriptor')).toHaveLength(1)
   })
 
+  it('restores the named path on cold resume and reuses it for nested children and Team ownership', async () => {
+    const adapter = new MockAdapter([
+      textResponse('first'), textResponse('resumed work'), textResponse('nested work'),
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    const started = await ctx.subagents.startContinuable({
+      ...startSpec(parent),
+      name: 'worker',
+    })
+    await waitNoActivation(ctx, started.childId)
+
+    let resumed: Agent | undefined
+    const observeResume = (): undefined => {
+      resumed = ctx.agents.get(started.childId)
+      return undefined
+    }
+    ctx.on('agent/created', observeResume)
+    try {
+      await queuePrompt(ctx, parent, started.childId, message('continue please'))
+      await vi.waitFor(() => { expect(resumed).toBeDefined() })
+      expect(ctx.subagents.namesOf(resumed!).self).toBe('worker')
+
+      const nested = await ctx.subagents.startContinuable({
+        ...startSpec(resumed!),
+        name: 'nested',
+      })
+      await waitNoActivation(ctx, nested.childId)
+      const entries = await ctx.subagents.listDescendants(parent.id)
+      expect(entries).toContainEqual(expect.objectContaining({
+        id: nested.childId,
+        path: 'worker/nested',
+      }))
+      expect(entries).toContainEqual(expect.objectContaining({
+        id: started.childId,
+        path: 'worker',
+      }))
+    }
+    finally {
+      await ctx.sessions.flush(parent.session)
+    }
+  })
+
+  it('releases a successful sibling-name reservation so a later child defaults to the next name', async () => {
+    const { ctx, parent } = await setup([textResponse('first'), textResponse('second')])
+    const manager = continuationManager(ctx)
+    const names = (manager as unknown as {
+      names: {
+        reserve(parent: Agent, committed: ReadonlySet<string>, requested?: string): {
+          name: string
+          release(): void
+        }
+      }
+    }).names
+    const original = names.reserve.bind(names)
+    const reserve = vi.spyOn(names, 'reserve')
+    let released = 0
+    reserve.mockImplementation((target, committed, requested) => {
+      const reservation = original.call(names, target, committed, requested)
+      return {
+        name: reservation.name,
+        release: () => {
+          released += 1
+          reservation.release()
+        },
+      }
+    })
+    try {
+      const first = await ctx.subagents.startContinuable(startSpec(parent))
+      await waitNoActivation(ctx, first.childId)
+      const second = await ctx.subagents.startContinuable(startSpec(parent))
+      await waitNoActivation(ctx, second.childId)
+      expect(first.name).toBe('agent-1')
+      expect(second.name).toBe('agent-2')
+      expect(released).toBe(2)
+    }
+    finally {
+      reserve.mockRestore()
+    }
+  })
+
   it('cold-resumes after the initial provider unregisters', async () => {
     const { ctx, parent } = await setup([textResponse('first'), textResponse('after resume')])
     await ctx.plugin(InvariantRegistry)

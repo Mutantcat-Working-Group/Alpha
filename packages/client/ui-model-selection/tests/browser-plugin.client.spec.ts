@@ -17,6 +17,7 @@ import { createSnapshotStore, type SnapshotStore } from '@mutantcat/dsh-client-s
 import { RemoteError, TestRemote } from '@mutantcat/dsh-client-test-runtime'
 import type { RemoteResult } from '@mutantcat/dsh-typert-protocol'
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { SessionCapabilities } from '@mutantcat/dsh-api-session-controller/types'
 import type {
   ModelProviderGroup, ModelSelection, ModelSelectionProjection,
 } from '@mutantcat/dsh-api-session-controller/types'
@@ -72,7 +73,7 @@ const GROUPS = [{
 /** Boot the plugin over fake faces + a stateful fake host (current moves on selectModel). */
 async function bench(
   locale: 'zh' | 'en' = 'zh',
-  options: { catalogGate?: Promise<void> } = {},
+  options: { catalogGate?: Promise<void>; capabilities?: SessionCapabilities } = {},
 ) {
   const ctx = new Context()
   const visibleSession = createSnapshotStore<{ key: SessionId | undefined }>({ key: sid('s1') })
@@ -90,6 +91,8 @@ async function bench(
   const calls = { models: 0, select: 0 }
   const projections = new Map<SessionId, SnapshotStore<ModelSelectionProjection | undefined>>()
   const advisors = new Map<SessionId, SnapshotStore<AdvisorSettings>>()
+  const presets = new Map<SessionId, SnapshotStore<string | null>>()
+  const capabilitiesBySession = new Map<SessionId, SessionCapabilities>()
   // Whether the Host reports an adapter for the current route; the composer
   // block follows this, never catalog membership.
   let routable = true
@@ -103,6 +106,11 @@ async function bench(
   // still land the switch the Host accepted over the wire.
   let silentProjection = false
   const sessionRemote = {
+    capabilities: async (_payload: { sessionId: SessionId }) => ({
+      ok: true as const,
+      value: capabilitiesBySession.get(_payload.sessionId)
+        ?? options.capabilities ?? { advisor: true, team: true, swarm: true },
+    }),
     setAdvisorMode: (
       payload: { sessionId: SessionId; settings: AdvisorSettings },
     ): Promise<RemoteResult<{ settings: AdvisorSettings }>> => {
@@ -241,6 +249,8 @@ async function bench(
     projections.set(id, projection)
     const advisor = createSnapshotStore<AdvisorSettings>({ enabled: false })
     advisors.set(id, advisor)
+    const preset = createSnapshotStore<string | null>('standard')
+    presets.set(id, preset)
     const binding = {
       sessionId: id,
       // The directory reads the Session's run state to decide whether a
@@ -248,7 +258,7 @@ async function bench(
       // runs a turn.
       session: {
         sessionId: id,
-        projections: { faceOf: (key: string) => key === 'advisorMode' ? advisor : projection },
+        projections: { faceOf: (key: string) => key === 'advisorMode' ? advisor : key === 'agentPreset' ? preset : projection },
         getSnapshot: () => ({ running: false }),
         subscribe: () => () => {},
       },
@@ -301,6 +311,10 @@ async function bench(
     replaceBinding,
     setAdvisorProjection: (key: string, settings: AdvisorSettings) => { advisors.get(sid(key))?.set(settings) },
     advisorMode: (enabled: boolean) => { advisorRow!.inject!().setAdvisorMode(enabled) },
+    setCapabilities: (sessionId: SessionId, value: SessionCapabilities) => {
+      capabilitiesBySession.set(sessionId, value)
+    },
+    setPreset: (key: string, value: string) => { presets.get(sid(key))?.set(value) },
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -406,6 +420,31 @@ describe('ui-model-selection dual entry', () => {
     expect(c.directory.getSnapshot().advisor.enabled).toBe(true)
   })
 
+  it('refreshes optional controls after an empty Session changes preset', async () => {
+    const b = await bench()
+    b.mint('s1')
+    const face = b.seat().inject!(sid('s1'))
+    await vi.waitFor(() => {
+      expect(face.directory.getSnapshot()).toMatchObject({
+        advisorAvailable: true, teamAvailable: true, swarmAvailable: true,
+      })
+    })
+    b.setCapabilities(sid('s1'), { advisor: false, team: false, swarm: false })
+    b.setPreset('s1', 'minimal')
+    await vi.waitFor(() => {
+      expect(face.directory.getSnapshot()).toMatchObject({
+        advisorAvailable: false, teamAvailable: false, swarmAvailable: false,
+      })
+    })
+    b.setCapabilities(sid('s1'), { advisor: true, team: true, swarm: true })
+    b.setPreset('s1', 'standard')
+    await vi.waitFor(() => {
+      expect(face.directory.getSnapshot()).toMatchObject({
+        advisorAvailable: true, teamAvailable: true, swarmAvailable: true,
+      })
+    })
+  })
+
   it('keeps the settings row subscribed to each newly visible conversation', async () => {
     const b = await bench()
     b.mint('s1')
@@ -413,6 +452,9 @@ describe('ui-model-selection dual entry', () => {
     b.mint('b')
     b.setVisibleSession('a')
     b.advisorFor(sid('a')).set({ enabled: false })
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('a')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorRow()).toBeDefined()
     b.advisorRow()!.inject!()
     expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
@@ -424,6 +466,9 @@ describe('ui-model-selection dual entry', () => {
     expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
 
     b.setVisibleSession('b')
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('b')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
     expect(b.ctx.modelDirectories.directoryFor(sid('b')).store.getSnapshot().advisor.enabled).toBe(true)
     const afterSwitch = b.advisorSync.mock.calls.length
@@ -439,6 +484,9 @@ describe('ui-model-selection dual entry', () => {
 
     // Switching back re-subscribes the new directory and reflects its latest state.
     b.setVisibleSession('a')
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('a')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
     b.advisorFor(sid('a')).set({ enabled: false })
     expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
@@ -449,6 +497,9 @@ describe('ui-model-selection dual entry', () => {
     b.mint('s1')
     b.advisorFor(sid('s1')).set({ enabled: true })
     b.setVisibleSession('s1')
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorRow()).toBeDefined()
     b.advisorRow()!.inject!()
     expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
@@ -465,11 +516,17 @@ describe('ui-model-selection dual entry', () => {
     b.mint('late')
     b.advisorFor(sid('late')).set({ enabled: true })
     b.refreshVisibleSession()
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('late')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
 
     // A recreated binding resolves a fresh directory that must be subscribed.
     b.replaceBinding('late', false)
     b.refreshVisibleSession()
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('late')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
     b.setAdvisorProjection('late', { enabled: true })
     expect(b.advisorSync).toHaveBeenLastCalledWith(true, true, expect.any(Number))
@@ -525,6 +582,9 @@ describe('ui-model-selection dual entry', () => {
     const b = await bench()
     b.mint('s1')
     b.refreshVisibleSession()
+    await vi.waitFor(() => {
+      expect(b.ctx.modelDirectories.directoryFor(sid('s1')).store.getSnapshot().advisorAvailable).toBe(true)
+    })
     b.advisorRow()!.inject!()
     expect(b.advisorSync).toHaveBeenLastCalledWith(false, true, expect.any(Number))
 

@@ -27,9 +27,11 @@ The mode is one of `off`, `team`, or `swarm`, so Team and Swarm cannot be enable
 
 Host writers import `writeCollaborationMode` from `@mutantcat/dsh-collaboration-mode/write` to serialize per-Session selections and flush durable storage. Clients read the `collaborationMode` projection without importing Host services.
 
+The Agent-scoped Team and Swarm runtimes provide the `teamModeCapability` and `swarmModeCapability` markers. Clients use them to hide collaboration controls when the selected Agent composition does not mount those runtimes. The Session Controller applies the same markers to remote mode changes and rejects enabling an unavailable mode.
+
 ## Understand the implementation
 
-The durable event replaces the complete mode. `writeCollaborationMode` resolves the target against the latest committed mode, appends only when changed, and confirms the Session flush before returning.
+The durable event replaces the complete mode. `writeCollaborationMode` resolves the target against the latest committed mode and appends only when changed. Remote writers first require `SessionPersistence.flushSession()` to confirm an active durable writer, then await `session/flush` listeners; a backend without an active writer cannot acknowledge the change.
 
 No runtime invariant companion is published: the projection folds one authoritative event stream, and its writer derives every append from that same committed state rather than maintaining a second observation.
 

@@ -322,6 +322,13 @@ export interface SessionSetCollaborationModeValue {
   readonly mode: 'off' | 'team' | 'swarm'
 }
 
+/** Agent-scoped optional controls available to one ordinary Session. */
+export interface SessionCapabilities {
+  readonly advisor: boolean
+  readonly team: boolean
+  readonly swarm: boolean
+}
+
 /** Accepted model selection after Host resolution. */
 export interface SessionSelectModelValue {
   readonly selected: ModelSelection

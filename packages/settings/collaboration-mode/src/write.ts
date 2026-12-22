@@ -22,7 +22,7 @@ export interface CollaborationModeSelection {
   readonly mode: CollaborationMode
   /** Whether this operation appended a new mode event. */
   readonly changed: boolean
-  /** Whether any Session durability listener confirmed the flush. */
+  /** Whether the Session persistence backend and flush listeners confirmed the write. */
   readonly participated: boolean
 }
 

@@ -178,7 +178,13 @@
   group: true
   isolate:
     workflowEngine: true
+    advisorModeCapability: true
+    teamModeCapability: true
+    swarmModeCapability: true
   config:
+    - id: advisor
+      name: '@mutantcat/dsh-advisor'
+
     - id: tool-swarm
       name: '@mutantcat/dsh-tool-swarm'
       config:

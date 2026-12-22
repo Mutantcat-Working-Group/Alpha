@@ -85,6 +85,56 @@ export function runLiveWritePathContract(
       await ctx.fiber.dispose()
     })
 
+    it('confirms durable flush only for an active write handle', async () => {
+      const { ctx } = await make()
+      const session = ctx.sessions.create(SessionId('durable-confirmation'))
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(false)
+      const handle = await ctx.sessionPersistence.create(session.header)
+      session.append('turn/start', { turn: 1 })
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(true)
+      expect((await readAll(ctx.sessionPersistence, session.id)).map(event => event.type))
+        .toEqual(['turn/start'])
+      await handle.close()
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(false)
+      await ctx.fiber.dispose()
+    })
+
+    it('waits for a concurrent close before confirming its durable flush', async () => {
+      const { ctx } = await make()
+      const session = ctx.sessions.create(SessionId('durable-close-race'))
+      const handle = await ctx.sessionPersistence.create(session.header)
+      session.append('turn/start', { turn: 1 })
+      const closing = handle.close()
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(true)
+      await closing
+      expect((await readAll(ctx.sessionPersistence, session.id)).map(event => event.type))
+        .toEqual(['turn/start'])
+      await ctx.fiber.dispose()
+    })
+
+    it('does not confirm an unmaterialized empty session after a concurrent close', async () => {
+      const { ctx } = await make()
+      const session = ctx.sessions.create(SessionId('durable-empty-close-race'))
+      const handle = await ctx.sessionPersistence.create(session.header)
+      const closing = handle.close()
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(false)
+      await closing
+      await expect(ctx.sessionPersistence.stat(session.id)).resolves.toBeUndefined()
+      await ctx.fiber.dispose()
+    })
+
+    it('confirms a materialized empty session after a concurrent close', async () => {
+      const { ctx } = await make()
+      const session = ctx.sessions.create(SessionId('durable-materialized-close-race'))
+      const handle = await ctx.sessionPersistence.create(session.header)
+      await handle.flush()
+      const closing = handle.close()
+      expect(await ctx.sessionPersistence.flushSession(session.id)).toBe(true)
+      await closing
+      await expect(ctx.sessionPersistence.stat(session.id)).resolves.toBeDefined()
+      await ctx.fiber.dispose()
+    })
+
     it('session/flush drains immediately and surfaces a retained background failure', async () => {
       const { ctx } = await make()
       const session = ctx.sessions.create(SessionId('flush-surfaces'))

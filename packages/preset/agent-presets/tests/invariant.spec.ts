@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@mutantcat/cordis'
 import Loader from '@mutantcat/cordis-plugin-loader'
 import Include from '@mutantcat/cordis-plugin-include'
+import Group from '@mutantcat/cordis-plugin-group'
 import LlmRuntime from '@mutantcat/dsh-llm'
 import SessionStore, { SessionId } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
@@ -26,6 +27,7 @@ async function harness(roster: Partial<Config> = {}): Promise<Context> {
   ctx.baseUrl = pathToFileURL(FIXTURES).href + '/'
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
+  ctx.loader.builtins.group = Group
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
@@ -40,6 +42,29 @@ async function harness(roster: Partial<Config> = {}): Promise<Context> {
 }
 
 describe('agent-presets invariants', () => {
+  it('reads capability markers only from the Agent exact standing preset', async () => {
+    const ctx = await harness()
+    const standard = await ctx.agents.create({
+      sessionId: SessionId('inv-standard-capabilities'),
+      setup: async (agentCtx: Context) => void await ctx.agentPresets.mount(agentCtx, 'modes'),
+    })
+    const minimal = await ctx.agents.create({
+      sessionId: SessionId('inv-minimal-capabilities'),
+      setup: async (agentCtx: Context) => void await ctx.agentPresets.mount(agentCtx, 'minimal'),
+    })
+    try {
+      expect(ctx.agentPresets.serviceFor(standard.agent, 'advisorModeCapability')).toBe(true)
+      expect(ctx.agentPresets.serviceFor(standard.agent, 'teamModeCapability')).toBe(true)
+      expect(ctx.agentPresets.serviceFor(standard.agent, 'swarmModeCapability')).toBeUndefined()
+      expect(ctx.agentPresets.serviceFor(minimal.agent, 'advisorModeCapability')).toBeUndefined()
+      expect(ctx.agentPresets.serviceFor(minimal.agent, 'teamModeCapability')).toBeUndefined()
+      expect(ctx.agentPresets.serviceFor(minimal.agent, 'swarmModeCapability')).toBeUndefined()
+    } finally {
+      await Promise.all([standard.dispose(), minimal.dispose()])
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps the standing composition alive across the agents that joined it', async () => {
     const ctx = await harness()
     const handle = await ctx.agents.create({

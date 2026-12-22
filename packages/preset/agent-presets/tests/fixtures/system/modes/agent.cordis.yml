@@ -1,0 +1,17 @@
+- id: modes
+  name: cordis:group
+  group: true
+  isolate:
+    advisorModeCapability: true
+    teamModeCapability: true
+  config:
+    - id: advisor
+      name: ../../plugins/contribute.js
+      config:
+        tool: advisor
+        capability: advisorModeCapability
+    - id: team
+      name: ../../plugins/contribute.js
+      config:
+        tool: team
+        capability: teamModeCapability

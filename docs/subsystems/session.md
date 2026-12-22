@@ -880,6 +880,13 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('modelCatalog') modelCatalog(): Promise<ModelCatalog>
 
 /**
+ * Report optional model-menu controls mounted for one exact Session.
+ * @param request - Session whose mounted Agent composition is inspected.
+ * @returns the optional controls provided to that Session.
+ */
+@Remote capabilities(request: { readonly sessionId: SessionId }): Promise<SessionCapabilities>
+
+/**
  * Report whether this deployment can hand a Session workspace path to a native desktop.
  * @returns true when the matching open operation is available.
  */

@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 `dsh-tool-agent-team` installs `team_task_create`, `team_task_list`, `team_task_get`, and `team_task_update` on live root and descendant Agents while their shared Session mode is `team`. It takes no configuration and delegates authority and persistence to `ctx.agentTeams`.
 
+The runtime provides the `teamModeCapability` marker. The Session Controller uses it to hide Team controls for compositions without this plugin and to reject enabling Team through the Remote API.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

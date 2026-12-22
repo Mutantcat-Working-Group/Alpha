@@ -26,6 +26,8 @@ kind: "package-reference"
 
 `enabled` 默认为 false。可选 `model` 包含 `provider`、`model` 与可选 `reasoningEffort`。顾问路由独立于 Session 执行选择存储。Session Controller 在开启顾问模式时解析路由并持久化修改；关闭时会保留已存路由，不要求该路由仍可解析。如果保存的推理强度不再受所选模型支持，开启顾问模式会丢弃这个过期强度并持久化规范化后的路由。每个 Session 从 `{ enabled: false }` 开始，并从日志恢复最新完整配置。
 
+Agent 作用域的顾问运行时提供 `advisorModeCapability` 标记。客户端用它在所选 Agent 组合未挂载该运行时的时候隐藏顾问控件。标记缺失时，Session Controller 也会拒绝通过 Remote API 启用顾问模式。
+
 ## 模型体验
 
 <a id="model-experience"></a>

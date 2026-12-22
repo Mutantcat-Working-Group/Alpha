@@ -186,6 +186,20 @@ describe('ApiSession Agent lookup and recovery', () => {
     await expect(host.resolve(SessionId('missing'))).rejects.toMatchObject({ code: 'session/not-found' })
   })
 
+  it('rejects runtime-owned Agents through the Typert Agent Context lookup', async () => {
+    const { ctx } = await harness()
+    const parent = agent(ctx, header('runtime-parent'))
+    const child = agent(ctx, header('runtime-child'))
+    await ctx.agents.register(parent)
+    const detach = ctx.agents.enter(child, parent)
+    const host = ctx.typert.contexts.getHost('agent')
+    if (host === undefined) throw new Error('Agent Context resolver was not registered')
+
+    await expect(host.resolve(parent.id)).resolves.toBe(parent.ctx)
+    await expect(host.resolve(child.id)).rejects.toMatchObject({ code: 'session/agent-busy' })
+    detach()
+  })
+
   it('returns raced ordinary Agents and ownership failures after resume throws', async () => {
     const ordinary = await harness()
     const ordinaryMeta = header('ordinary-race')

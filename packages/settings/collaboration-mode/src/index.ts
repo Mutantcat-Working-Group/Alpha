@@ -5,6 +5,15 @@ import type { ProjectionDefinition } from '@mutantcat/dsh-session-projection/typ
 import type { SessionEvent, SessionLogOffset } from '@mutantcat/dsh-session/types'
 import type { CollaborationMode, CollaborationModeProjection } from './types.ts'
 
+declare module '@mutantcat/cordis' {
+  interface Context {
+    /** Marker provided by the Agent-scoped Agent Teams runtime. */
+    teamModeCapability: true
+    /** Marker provided by the Agent-scoped Swarm runtime. */
+    swarmModeCapability: true
+  }
+}
+
 export type { CollaborationMode, CollaborationModeProjection } from './types.ts'
 
 /** Host-only fold state, including the fork-inheritance cut. */

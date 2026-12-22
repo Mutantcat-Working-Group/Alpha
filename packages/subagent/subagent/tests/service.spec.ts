@@ -149,6 +149,23 @@ describe('SubagentRuntime', () => {
     expect('resume' in provider).toBe(false)
   })
 
+  it('rejects misplaced one-shot sibling names before provider startup', async () => {
+    const { subagents } = await service()
+    const provider = new StubProvider('named')
+    subagents.registerProvider(provider)
+    const request = { ...baseRequest(), name: 'ignored' } as SubagentStartRequest
+    await expect(subagents.start('named', request)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
+    expect(provider.startCount).toBe(0)
+  })
+
+  it('rejects a nested continuable sibling name before reserving a child', async () => {
+    const { subagents } = await service()
+    const request = { ...baseRequest(), name: 'ignored' } as never
+    await expect(subagents.startContinuable({
+      provider: 'unused', label: 'unused', request, signal: new AbortController().signal,
+    })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' })
+  })
+
   it('does not expose manager teardown and treats public drains as no-ops when no manager was bound', async () => {
     const { subagents } = await service()
     // Without `ctx.agents` no manager exists, so nothing was ever materialized.

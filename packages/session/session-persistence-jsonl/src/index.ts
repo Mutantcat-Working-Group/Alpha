@@ -420,6 +420,11 @@ class JsonlSessionPersistence extends SessionPersistence {
     return this.tracker.flushAll()
   }
 
+  /** Flush one routed Session, confirming only an active writer's durable completion. */
+  override async flushSession(id: SessionId): Promise<boolean> {
+    return this.tracker.flushSession(id)
+  }
+
   /**
    * Observe one stored session without reading its event log.
    * @param id - the stored session to observe.

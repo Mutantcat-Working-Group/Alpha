@@ -133,7 +133,7 @@ export async function listDescendants(
   positioned.forEach((position, index) => {
     const row = rows[index]
     if (row !== undefined) {
-      const path = metadataPath(position, byId, metadata)
+      const path = metadataPath(position, byId, metadata, rootSessionId)
       entries.push({
         ...row,
         parentId: position.parentId,
@@ -328,6 +328,7 @@ function metadataPath(
   position: PositionedCandidate,
   byId: ReadonlyMap<SessionId, PositionedCandidate>,
   metadata: ReadonlyMap<SessionId, ReadonlyMap<SessionId, CatalogChildMetadata>>,
+  rootSessionId: SessionId,
 ): string | undefined {
   const names: string[] = []
   let current: PositionedCandidate | undefined = position
@@ -335,9 +336,10 @@ function metadataPath(
     const name = metadata.get(current.parentId)?.get(current.record.header.id)?.name
     if (name === undefined) return undefined
     names.unshift(name)
+    if (current.parentId === rootSessionId) return names.join('/')
     current = byId.get(current.parentId)
   }
-  return names.join('/')
+  return undefined
 }
 
 /** Build origin-classified candidates from the complete tree without recursion. */

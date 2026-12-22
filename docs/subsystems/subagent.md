@@ -50,8 +50,6 @@ The tool layer builds this request from the model input and its own config; the 
 interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
-  /** Optional sibling name for parent-owned session-backed children. */
-  readonly name?: string
   /** Optional parent-catalog marker for a specialized one-shot delegation. */
   readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */
@@ -280,7 +278,7 @@ A local one-shot provider appends the descriptor inside the child's initial turn
 
 The model-facing `list_agents` adapter reports current activity as `running` or `inactive`. These values do not describe task completion or guarantee that `send_message` will succeed.
 
-`SubagentRuntime.listChildren(parentSessionId, signal?)` reads the parent's `subagentCatalog` view through a live-preferred Session observation and releases that observation on success or failure. It returns direct-child entries in parent event order without reading child logs or enumerating the Session corpus. Query failures propagate; a missing catalog projection fails explicitly. Browser rows derive membership from the shared projection store and add activity from Session status; the control stream pushes complete catalog updates. `listDescendants()` retains corpus traversal, child-identity diagnostics, and complete `hasChildren` computation. [The parent-catalog Agent Note](../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.md) owns creation, fork isolation, ordering, and persistence costs.
+`SubagentRuntime.listChildren(parentSessionId, signal?)` merges live Sessions with the optional durable corpus, selects direct children by durable parentage and origin, and orders them by creation time then id. It reads each cold child's identity through a projection-cache row or a shared Session observation; listing never creates or resumes the child. Parent catalog rows supply optional discovery metadata only when both child id and creation time match. External catalog entries have no local child Session and therefore do not appear in this Session-backed listing. Query failures propagate; missing required listing services fail explicitly, while an unreadable child produces an `unavailable` or `corrupt` diagnostic row. Browser rows derive membership from the shared projection store and add activity from Session status; the control stream pushes complete catalog updates. `listDescendants()` applies the same corpus-backed identity resolution while traversing ordinary and one-shot intermediate nodes and computing complete `hasChildren` values. [The parent-catalog Agent Note](../../.agents/notes/implemented/architecture/2026-09-01-parent-owned-subagent-catalog.md) owns creation, fork isolation, ordering, and persistence costs.
 
 ## Durable enumeration
 

@@ -36,6 +36,7 @@ import type {
   SessionAttachmentValue,
   SessionCancelRequest,
   SessionCancelValue,
+  SessionCapabilities,
   SessionControlFrame,
   SessionCreateRequest,
   SessionCreateValue,
@@ -80,6 +81,7 @@ export interface TestSessionRemote {
   selectModel(request: SessionSelectModelRequest): Promise<RemoteResult<SessionSelectModelValue>>
   setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<RemoteResult<SessionSetAdvisorModeValue>>
   setCollaborationMode(request: SessionSetCollaborationModeRequest): Promise<RemoteResult<SessionSetCollaborationModeValue>>
+  capabilities(request: { readonly sessionId: SessionId }): Promise<RemoteResult<SessionCapabilities>>
   modelCatalog(): Promise<RemoteResult<ModelCatalog>>
   rename(request: SessionRenameRequest): Promise<RemoteResult<SessionRenameValue>>
   fork(request: SessionForkRequest): Promise<RemoteResult<SessionForkValue>>
@@ -366,6 +368,7 @@ export function createSessionTestRemote(
     selectModel: request => remoteResult(() => direct.selectModel(request)),
     setAdvisorMode: request => remoteResult(() => direct.setAdvisorMode(request)),
     setCollaborationMode: request => remoteResult(() => direct.setCollaborationMode(request)),
+    capabilities: request => remoteResult(() => direct.capabilities(request)),
     modelCatalog: () => remoteResult(() => direct.modelCatalog()),
     rename: request => remoteResult(() => direct.rename(request)),
     fork: request => remoteResult(() => direct.fork(request)),

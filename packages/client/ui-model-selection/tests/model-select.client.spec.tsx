@@ -70,7 +70,10 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
     status: 'ready',
     error: null,
     advisor: { enabled: false },
+    advisorAvailable: true,
     collaboration: { mode: 'off' },
+    teamAvailable: true,
+    swarmAvailable: true,
     collaborationPending: false,
     ...overrides,
   }
@@ -79,6 +82,20 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
 afterEach(cleanup)
 
 describe('ModelSelect advisor mode', () => {
+  it('hides collaboration controls when the Agent composition has neither mode', () => {
+    const directory = createSnapshotStore(state({ teamAvailable: false, swarmAvailable: false }))
+    render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={vi.fn()}
+      t={t}
+    />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.queryByText(zh['collaboration.heading'])).toBeNull()
+  })
+
   function renderAdvisor(executorStatus: ModelDirectoryState['status'] = 'ready') {
     const directory = createSnapshotStore(state({
       status: executorStatus,
@@ -835,6 +852,18 @@ describe('ModelSelect collaboration modes', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
     return { directory, select, setAdvisorModel, setCollaborationMode }
   }
+
+  it.each([
+    { team: true, swarm: false, visible: [zh['collaboration.team.title']] },
+    { team: false, swarm: true, visible: [zh['collaboration.swarm.title']] },
+  ])('renders only the collaboration tools mounted by the preset ($team/$swarm)', ({ team, swarm, visible }) => {
+    mountCollaboration({ teamAvailable: team, swarmAvailable: swarm })
+    const titles = [zh['collaboration.team.title'], zh['collaboration.swarm.title']]
+    for (const title of titles) {
+      expect(screen.queryByRole('switch', { name: title }) !== null).toBe(visible.includes(title))
+    }
+    expect(screen.getByRole('group', { name: zh['collaboration.heading'] }).children).toHaveLength(2)
+  })
 
   it('groups Team and Swarm under one localized heading with one internal divider', () => {
     const { directory } = mountCollaboration()

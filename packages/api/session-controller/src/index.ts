@@ -32,6 +32,7 @@ import type {
   SessionAttachmentValue,
   SessionCancelRequest,
   SessionCancelValue,
+  SessionCapabilities,
   SessionControlFrame,
   SessionCreateRequest,
   SessionCreateValue,
@@ -299,6 +300,16 @@ export class SessionController extends TypertRemoteService {
   @Remote('modelCatalog')
   modelCatalog(): Promise<ModelCatalog> {
     return buildModelCatalog(this.ctx)
+  }
+
+  /**
+   * Report optional model-menu controls mounted for one exact Session.
+   * @param request - Session whose mounted Agent composition is inspected.
+   * @returns the optional controls provided to that Session.
+   */
+  @Remote
+  capabilities(request: { readonly sessionId: SessionId }): Promise<SessionCapabilities> {
+    return this.commands.capabilities(request)
   }
 
   /**

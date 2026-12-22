@@ -261,6 +261,12 @@ export class SubagentRuntime extends TypertRemoteService {
    * @throws when continuation services are unavailable or materialization fails.
    */
   async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart> {
+    if ('name' in spec.request) {
+      throw new SubagentError(
+        'continuable child names belong at spec.name, not spec.request.name',
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     return this.requireContinuations().startContinuable(spec)
   }
 
@@ -638,6 +644,12 @@ export class SubagentRuntime extends TypertRemoteService {
    * @returns the published holder-owned run.
    */
   async start(name: string, request: SubagentStartRequest): Promise<SubagentRun> {
+    if ('name' in request) {
+      throw new SubagentError(
+        'one-shot subagent requests do not support sibling names; use startContinuable',
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
     const provider = this.expectProvider(name)
     this.assertCapabilities(provider, request)
     assertSubagentMaxDepth(request.maxDepth)

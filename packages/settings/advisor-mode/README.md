@@ -26,6 +26,8 @@ This package defines the advisor configuration stored in each Session's `advisor
 
 `enabled` defaults to false. `model` is optional and contains `provider`, `model`, and optional `reasoningEffort`. The advisor route is stored independently of the Session execution selection. The Session Controller resolves the route when advisor mode is enabled and persists changes; disabling preserves the stored route without requiring it to resolve. When a saved reasoning effort is no longer supported by the selected model, enabling advisor mode discards that stale effort and persists the normalized route. Each Session starts with `{ enabled: false }` and restores the latest complete configuration from its log.
 
+The Agent-scoped advisor runtime provides the `advisorModeCapability` marker. Clients use it to hide advisor controls when the selected Agent composition does not mount that runtime. The Session Controller also rejects enabling advisor mode through the Remote API when the marker is absent.
+
 ## Model Experience
 
 None, as the schema package constructs no model input; the advisor tool owns the resulting `ask_advisor` schema.

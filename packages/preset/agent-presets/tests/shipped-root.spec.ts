@@ -159,4 +159,11 @@ describe('the shipped preset root', () => {
     }
     expect(findEntry(await shippedEntries('minimal'), 'tool-ralph')).toBeUndefined()
   })
+
+  it('mounts advisor controls only in presets that provide the advisor runtime', async () => {
+    for (const id of ['cordis', 'ptc', 'standard']) {
+      expect(findEntry(await shippedEntries(id), 'advisor')?.disabled, id).not.toBe(true)
+    }
+    expect(findEntry(await shippedEntries('minimal'), 'advisor')).toBeUndefined()
+  })
 })

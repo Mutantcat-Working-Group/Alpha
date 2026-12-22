@@ -5,6 +5,7 @@ export const name = 'contribute'
 export const inject = ['tools', 'systemPrompt']
 
 export function apply(ctx, config) {
+  if (config.capability !== undefined) ctx.provide(config.capability, true)
   ctx.effect(() => ctx.tools.register({
     name: config.tool,
     description: `fixture tool ${config.tool}`,

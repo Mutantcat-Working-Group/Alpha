@@ -85,6 +85,7 @@ export function hasApiSessionSubagentOwner(
   agent: Agent | undefined,
 ): boolean {
   if (session.header.origin === 'subagent') return true
+  if (agent !== undefined && ctx.agents.ownerOf(agent.id) !== undefined) return true
   const parentId = session.header.parentSession
   if (parentId === undefined || agent === undefined) return false
   const parent = ctx.agents.get(parentId)

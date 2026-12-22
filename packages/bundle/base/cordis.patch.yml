@@ -305,13 +305,13 @@
       config:
         providerName: spawn
 
-    - id: advisor
-      name: '@mutantcat/dsh-advisor'
-
     - id: subagent-fork-in-process
       name: '@mutantcat/dsh-subagent-fork-in-process'
       config:
         providerName: fork
+
+    - id: advisor
+      name: '@mutantcat/dsh-advisor'
 
     # Continuable background children are selected per delegation tool. The
     # separately loaded follow-up tool registers the one global `send_message`.

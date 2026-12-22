@@ -108,6 +108,11 @@ export class JsonlSessionHandle implements SessionHandle {
     return this.state.inheritedEventCount
   }
 
+  /** Whether this handle has a durable header or appended event artifact. */
+  get isMaterialized(): boolean {
+    return this.state.materialized
+  }
+
   /**
    * Read a slice of the valid contiguous logical log; see the seam contract.
    * @param offset - first logical seq to include (default 0).
@@ -520,6 +525,29 @@ export class JsonlBackendTracker {
       }
     }
     if (errors.length > 0) throw new AggregateError(errors, `${this.name} flush failed`)
+  }
+
+  /**
+   * Flush one active write handle and confirm that this backend owns it.
+   * @param id - Session whose live writer is drained.
+   * @returns true after a durable flush, false when no writer is active.
+   */
+  async flushSession(id: SessionId): Promise<boolean> {
+    const writer = this.writers.get(id)
+    if (writer === null || writer === undefined) return false
+    try {
+      await writer.drainLive()
+      await writer.flush()
+    } catch (error: unknown) {
+      // Close drains durably before releasing ownership, so a concurrent close
+      // confirms the prefix this flush observed.
+      if (error instanceof SessionHandleClosedError) {
+        await writer.close()
+        return writer.isMaterialized
+      }
+      throw error
+    }
+    return true
   }
 
   /**

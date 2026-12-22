@@ -420,6 +420,45 @@ describe('tool-agent-team', () => {
     await fiber.dispose()
   })
 
+  it('does not let a delayed old lifecycle cleanup remove a replacement installation', async () => {
+    const { ctx, root, fiber } = await setup()
+    await select(ctx, root, 'team')
+    await settleTools(ctx, root, TEAM_TOOLS)
+    await select(ctx, root, 'off')
+    await settleTools(ctx, root, [])
+    const inject = vi.spyOn(root.ctx, 'inject')
+    await select(ctx, root, 'team')
+    await settleTools(ctx, root, TEAM_TOOLS)
+    const releaseUninstall = Promise.withResolvers<undefined>()
+    const uninstallStarted = Promise.withResolvers<undefined>()
+    const firstInstall = inject.mock.results[0]?.value as { dispose(): Promise<void> }
+    const dispose = firstInstall.dispose.bind(firstInstall)
+    vi.spyOn(firstInstall, 'dispose').mockImplementation(async () => {
+      uninstallStarted.resolve(undefined)
+      await releaseUninstall.promise
+      await dispose()
+    })
+    try {
+      const turningOff = select(ctx, root, 'off')
+      await uninstallStarted.promise
+      ctx.emit('agent/disposed', { agent: root })
+      ctx.emit('agent/created', { agent: root, source: 'startup' })
+      const turningOn = select(ctx, root, 'team')
+      await Promise.resolve()
+      expect(inject).toHaveBeenCalledTimes(1)
+      releaseUninstall.resolve(undefined)
+      await Promise.all([turningOff, turningOn])
+      await vi.waitFor(() => { expect(inject).toHaveBeenCalledTimes(2) })
+      await Promise.resolve()
+      await settleTools(ctx, root, TEAM_TOOLS)
+    }
+    finally {
+      releaseUninstall.resolve(undefined)
+      inject.mockRestore()
+      await fiber.dispose()
+    }
+  })
+
   it('removes tools when disposal fails and hides policy text after mode changes', async () => {
     const { ctx, root, fiber } = await setup()
     await select(ctx, root, 'team')

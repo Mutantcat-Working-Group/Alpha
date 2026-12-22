@@ -1447,6 +1447,53 @@ describe('SubagentRuntime.listDescendants', () => {
     expect(position.get(underOneShot)!).toBeGreaterThan(position.get(oneShotId)!)
   })
 
+  it('omits a path that does not connect every intermediate session to the requested root', async () => {
+    const { ctx, parent } = await setup([])
+    const fork = ctx.sessions.fork(parent.session, undefined, SessionId('metadata-plain-fork'))
+    await ctx.sessions.flush(fork)
+    const childId = await authorChild(ctx, '00000000-0000-4000-8000-00000000bb10', {
+      parentSession: fork.header.id,
+      createdAt: 2,
+      origin: 'subagent',
+    }, childEvents(descriptorPayload('named below fork')))
+    fork.append('subagent/catalog', {
+      version: 4,
+      childId,
+      childCreatedAt: 2,
+      mode: 'continuable',
+      label: 'named below fork',
+      name: 'worker',
+    })
+    await ctx.sessions.flush(fork)
+
+    const entries = await ctx.subagents.listDescendants(parent.id)
+    expect(entries).toContainEqual(expect.objectContaining({ id: childId, parentId: fork.header.id, depth: 2 }))
+    expect(entries.find(entry => entry.id === childId)).not.toHaveProperty('path')
+  })
+
+  it('exposes a complete root-relative path only when every intermediate session is named', async () => {
+    const { ctx, parent } = await setup(['hang', textResponse('inner')])
+    const started = await ctx.subagents.startContinuable({
+      provider: 'spawn',
+      name: 'outer',
+      label: 'outer',
+      request: { prompt: [{ type: 'text', text: 'outer task' }], parent },
+      signal: testSignal,
+    })
+    const outerLive = ctx.agents.get(started.childId)
+    if (outerLive === undefined) throw new Error('expected the outer child to be resident')
+    const nested = await ctx.subagents.startContinuable({
+      provider: 'spawn',
+      name: 'inner',
+      label: 'inner',
+      request: { parent: outerLive, prompt: [{ type: 'text', text: 'nested' }] },
+      signal: testSignal,
+    })
+    await vi.waitFor(() => { expect(ctx.agents.get(nested.childId)).toBeUndefined() }, { timeout: 5_000 })
+    const entries = await ctx.subagents.listDescendants(parent.id)
+    expect(entries).toContainEqual(expect.objectContaining({ id: nested.childId, path: 'outer/inner' }))
+  })
+
   it('diagnoses a settled descriptor-less node while walking its subtree', async () => {
     const { ctx, parent } = await setup([])
     // A settled origin-marked candidate without an identity is corrupt under

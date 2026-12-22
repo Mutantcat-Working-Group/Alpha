@@ -404,6 +404,13 @@ abstract open(id: SessionId, access: SessionAccess, options?: SessionPersistence
 abstract flush(): Promise<void>
 
 /**
+ * Flush one live Session only when this backend owns its active write handle.
+ * @param _id - Session whose routed events must reach durable storage.
+ * @returns true after a successful durable flush, false when no writer is active.
+ */
+flushSession(_id: SessionId): Promise<boolean>
+
+/**
  * Observe one stored session without reading its event log or taking
  * ownership.
  *

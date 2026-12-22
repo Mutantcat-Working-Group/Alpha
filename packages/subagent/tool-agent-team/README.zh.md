@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+该运行时提供 `teamModeCapability` 标记。Session Controller 用它隐藏未挂载此插件的组合中的 Team 控件，并拒绝通过 Remote API 开启 Team。
+
 当子智能体树的共享会话模式为 `team` 时，`dsh-tool-agent-team` 为 live 根智能体与后代智能体安装 `team_task_create`、`team_task_list`、`team_task_get` 和 `team_task_update`。它不接受配置，权限与持久化均委托给 `ctx.agentTeams`。
 
 ## 目录

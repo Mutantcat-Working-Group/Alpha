@@ -18,6 +18,7 @@ kind: "package-reference"
 - [Harness 聊天历史导入](#harness-chat-history-import)
 - [配置](#configuration)
 - [模型体验](#model-experience)
+- [能力](#capabilities)
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
 - [开发备注](#dev-note)
 
@@ -90,6 +91,11 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 -----
 
+<a id="capabilities"></a>
+## 能力
+
+`session.capabilities` 在必要时恢复冷会话，并报告当前 Agent 组合挂载的顾问、Team 和 Swarm 运行时。客户端隐藏不可用控件，Host 拒绝开启不可用模式；读取不会执行回合。
+
 <a id="model-experience"></a>
 ## 模型体验
 
@@ -108,7 +114,6 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 - follow 恢复失败会对调用方可见，而不会无限重试。
 - 浏览器原始字节上传使用一次不带断点续传偏移的流式 HTTP 请求；重试会从第零字节重新传输整个文件。
 - 文件引用补全使用共享 Agent lookup，因此可能恢复冷 Session；`skills/list` 目录是不激活 Agent 的 skill 元数据读取路径。
-
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Swarm mode adds the `AgentSwarm` tool for running independent items through the configured subagent provider. The Session remembers `/swarm on` and `/swarm off`; while off, no swarm tool is installed. Every member appears in the existing subagent catalog with the literal `swarm` tag, and one aggregate returns outputs and failures in original item order.
 
+The runtime provides the `swarmModeCapability` marker. The Session Controller uses it to hide Swarm controls for compositions without this plugin and to reject enabling Swarm through the Remote API.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

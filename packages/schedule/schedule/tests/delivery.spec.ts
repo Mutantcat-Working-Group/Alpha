@@ -1,11 +1,12 @@
 import { Context } from '@mutantcat/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@mutantcat/dsh-agent-loop-testkit'
-import { SessionId } from '@mutantcat/dsh-session'
+import SessionStore, { SessionId } from '@mutantcat/dsh-session'
 import type { SessionEvent } from '@mutantcat/dsh-session'
 import { expect, it, vi } from 'vitest'
 import { createAfterScheduleRecord, ScheduleId } from '../src/domain.ts'
 import { ScheduleRuntime } from '../src/runtime.ts'
 import type { ScheduleTask } from '../src/storage.ts'
+import { agentFor } from './harness.ts'
 
 it('acknowledges the real synchronous inbox splice after flush without claiming model execution', async () => {
   vi.useFakeTimers()
@@ -21,6 +22,7 @@ it('acknowledges the real synchronous inbox splice after flush without claiming 
     try {
       const resolve = vi.fn(async () => ({ agent }))
       ctx.provide('sessionController', { resolveAgent: resolve } as never)
+      ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
       const record = createAfterScheduleRecord(ScheduleId('receipt'), 'Inbox only', 1, Date.now() - 2000, 'Inbox only')
       const tasks: ScheduleTask[] = [{ sessionId: agent.session.id, record, status: 'active' }]
       const flushStarted = Promise.withResolvers<undefined>()
@@ -68,6 +70,39 @@ it('acknowledges the real synchronous inbox splice after flush without claiming 
       releaseMaintenance.resolve(undefined)
       await maintenance
     }
+  } finally {
+    await ctx.fiber.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['missing', 'false', 'throw'] as const)('does not acknowledge a reminder when persistence is %s', async (failure) => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-09-16T00:00:02.000Z'))
+  const ctx = new Context()
+  try {
+    await ctx.plugin(SessionStore)
+    const agent = agentFor(ctx, 'undurable-owner')
+    ctx.provide('sessionController', { resolveAgent: vi.fn(async () => ({ agent })) } as never)
+    if (failure !== 'missing') {
+      ctx.provide('sessionPersistence', {
+        flushSession: vi.fn(async () => {
+          if (failure === 'throw') throw new Error('disk full')
+          return false
+        }),
+      } as never)
+    }
+    const flush = vi.fn(async () => {})
+    ctx.on('session/flush', flush)
+    const record = createAfterScheduleRecord(ScheduleId('receipt'), 'Inbox only', 1, Date.now() - 2000, 'Inbox only')
+    const tasks: ScheduleTask[] = [{ sessionId: agent.session.id, record, status: 'active' }]
+    const commit = vi.fn(async (task: ScheduleTask) => { tasks[0] = task })
+    const runtime = new ScheduleRuntime(ctx, () => tasks, work => work(), commit, { days: 30, records: 200 })
+    runtime.requestDrive()
+    await runtime.dispose()
+    expect(commit).not.toHaveBeenCalled()
+    expect(flush).not.toHaveBeenCalled()
+    expect(tasks).toEqual([{ sessionId: agent.session.id, record, status: 'active' }])
   } finally {
     await ctx.fiber.dispose()
     vi.useRealTimers()

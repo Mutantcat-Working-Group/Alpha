@@ -165,6 +165,7 @@ export function apply(ctx: ClientContext): void {
       && visible.sessions.scope(sessionId) !== undefined
       && visible.sessions.binding(sessionId) !== undefined
       && visible.sessions.subagentAddress(sessionId) === undefined
+      && directories.directoryFor(sessionId).store.getSnapshot().advisorAvailable
     const enabled = available
       ? directories.directoryFor(sessionId).store.getSnapshot().advisor.enabled
       : false

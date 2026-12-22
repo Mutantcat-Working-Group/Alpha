@@ -20,10 +20,18 @@ interface Harness {
   readonly remote: ReturnType<typeof createSessionTestRemote>
 }
 
-async function harness(origin?: 'subagent'): Promise<Harness> {
+async function harness(origin?: 'subagent', durable: boolean | 'no-writer' = true): Promise<Harness> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
+  ctx.provide('advisorModeCapability', true)
+  ctx.provide('teamModeCapability', true)
+  ctx.provide('swarmModeCapability', true)
+  if (durable === 'no-writer') {
+    ctx.provide('sessionPersistence', { flushSession: async () => false } as never)
+  } else if (durable) {
+    ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
+  }
   const sessionId = SessionId(origin === 'subagent' ? 'collaboration-child' : 'collaboration-root')
   const session = ctx.sessions.create(sessionId, {
     meta: origin === undefined
@@ -122,7 +130,7 @@ describe('SessionController collaboration mode', () => {
   })
 
   it('reports a missing durability listener instead of claiming persistence', async () => {
-    const target = await harness()
+    const target = await harness(undefined, false)
     try {
       expect(await target.remote.setCollaborationMode({
         sessionId: target.agent.id,
@@ -136,6 +144,31 @@ describe('SessionController collaboration mode', () => {
       })
       expect(target.ctx.sessionProjections.stateOf(target.agent.session, 'collaborationMode')?.mode)
         .toBe('team')
+    } finally {
+      await settle(target)
+    }
+  })
+
+  it('does not count unrelated flush listeners as a durable writer', async () => {
+    const target = await harness(undefined, false)
+    try {
+      target.ctx.on('session/flush', () => undefined)
+      expect(await target.remote.setCollaborationMode({
+        sessionId: target.agent.id,
+        mode: 'team',
+      })).toMatchObject({ ok: false, error: { code: 'gateway/internal' } })
+    } finally {
+      await settle(target)
+    }
+  })
+
+  it('rejects a mounted persistence backend that has no active writer', async () => {
+    const target = await harness(undefined, 'no-writer')
+    try {
+      expect(await target.remote.setCollaborationMode({
+        sessionId: target.agent.id,
+        mode: 'swarm',
+      })).toMatchObject({ ok: false, error: { code: 'gateway/internal' } })
     } finally {
       await settle(target)
     }
@@ -164,6 +197,65 @@ describe('SessionController collaboration mode', () => {
     } finally {
       await settle(ordinary)
       await settle(child)
+    }
+  })
+
+  it('rejects runtime-owned Agents even when their durable header has no subagent lineage', async () => {
+    const target = await harness()
+    try {
+      const parent = target.agent
+      const session = target.ctx.sessions.create(SessionId('runtime-owned-child'))
+      const child = {
+        id: session.id,
+        session,
+        status: 'running',
+        ctx: target.ctx,
+        cancel: vi.fn(),
+        interruptModelStep: vi.fn(() => false),
+      } as unknown as Agent
+      const detach = target.ctx.agents.enter(child, parent)
+      await target.ctx.agents.announce(child, 'startup')
+      try {
+        expect(await target.remote.setCollaborationMode({
+          sessionId: child.id,
+          mode: 'team',
+        })).toMatchObject({ ok: false, error: { code: 'session/agent-busy' } })
+        expect(await target.remote.cancel({ sessionId: child.id }))
+          .toMatchObject({ ok: false, error: { code: 'session/agent-busy' } })
+        expect(session.snapshotEvents()
+          .filter(event => event.type === 'collaboration/mode')).toEqual([])
+      } finally {
+        detach()
+      }
+    } finally {
+      await settle(target)
+    }
+  })
+
+  it('reports optional controls from the Agent preset instead of another preset', async () => {
+    const target = await harness()
+    try {
+      target.ctx.provide('agentPresets', {
+        serviceFor: (_agent: Agent, name: string) => name === 'advisorModeCapability' ? true : undefined,
+      } as never)
+      expect(await target.remote.capabilities({ sessionId: target.agent.id })).toEqual({
+        ok: true, value: { advisor: true, team: false, swarm: false },
+      })
+    } finally {
+      await settle(target)
+    }
+  })
+
+  it('rejects enabling a collaboration mode that the Agent preset does not provide', async () => {
+    const target = await harness()
+    try {
+      target.ctx.provide('agentPresets', { serviceFor: () => undefined } as never)
+      expect(await target.remote.setCollaborationMode({ sessionId: target.agent.id, mode: 'swarm' }))
+        .toMatchObject({ ok: false, error: { code: 'gateway/bad-request' } })
+      expect(target.agent.session.snapshotEvents()
+        .filter(event => event.type === 'collaboration/mode')).toEqual([])
+    } finally {
+      await settle(target)
     }
   })
 })

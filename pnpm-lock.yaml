@@ -8944,6 +8944,9 @@ importers:
       '@mutantcat/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader
+      '@mutantcat/dsh-advisor':
+        specifier: workspace:^
+        version: link:../../subagent/advisor
       '@mutantcat/dsh-agent':
         specifier: workspace:^
         version: link:../../core/agent
@@ -11738,6 +11741,9 @@ importers:
       '@mutantcat/dsh-collaboration-mode':
         specifier: workspace:^
         version: link:../../settings/collaboration-mode
+      '@mutantcat/dsh-session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
 
   packages/subprocess/subprocess:
     devDependencies:

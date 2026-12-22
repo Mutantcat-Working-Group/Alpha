@@ -18,6 +18,7 @@ English | [中文](README.zh.md)
 - [Harness chat-history import](#harness-chat-history-import)
 - [Configuration](#configuration)
 - [Model Experience](#model-experience)
+- [Capabilities](#capabilities)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
@@ -89,6 +90,11 @@ Enumeration attaches a best-effort local `title` to each selectable Session. Alp
 The generated [configuration catalog](../../../docs/config-catalog.md#mutantcatdsh-api-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 
 -----
+
+<a id="capabilities"></a>
+## Capabilities
+
+`session.capabilities` resolves a cold Session when necessary and reports the Advisor, Team, and Swarm runtimes mounted by its current Agent composition. The client hides unavailable controls and the Host rejects enabling an unavailable mode. Reads do not execute a turn.
 
 <a id="model-experience"></a>
 ## Model Experience

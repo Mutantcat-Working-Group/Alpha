@@ -972,6 +972,13 @@ get(id: SessionId): Agent | undefined
 isOwnedBy(id: SessionId, owner: Agent): boolean
 
 /**
+ * Read the live runtime creator of one Agent, independent of durable lineage.
+ * @param id - candidate child Agent's shared agent/session id.
+ * @returns the exact live creator, or undefined for a root or absent Agent.
+ */
+ownerOf(id: SessionId): Agent | undefined
+
+/**
  * All live agents, in registration order.
  * @returns a fresh array; mutating it does not affect the registry.
  */

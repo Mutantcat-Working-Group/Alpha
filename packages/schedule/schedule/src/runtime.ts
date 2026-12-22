@@ -1,4 +1,4 @@
-/** Host timer over stored tasks; Session activation is a delivery operation. */
+/** Host timer over stored tasks; delivery requires Session persistence acknowledgement. */
 import { createUserMessage } from '@mutantcat/dsh-llm'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
 declare module '@mutantcat/dsh-llm' {
@@ -121,8 +121,11 @@ export class ScheduleRuntime {
         })
         // followup synchronously appends the inbox splice before flush observes the Session.
         resolved.agent.followup(message)
-        const flushed = await this.ctx.sessions.flush(resolved.agent.session)
-        if (!flushed) throw new Error('Session persistence did not acknowledge the reminder')
+        const persistence = this.ctx.get('sessionPersistence')
+        if (persistence === undefined || !await persistence.flushSession(resolved.agent.session.id)) {
+          throw new Error('Session persistence did not acknowledge the reminder')
+        }
+        await this.ctx.sessions.flush(resolved.agent.session)
         const deliveredAt = new Date(Date.now()).toISOString()
         if (!isRecurringScheduleRecord(task.record)) {
           await this.commit({

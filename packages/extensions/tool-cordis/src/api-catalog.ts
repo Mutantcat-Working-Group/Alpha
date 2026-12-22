@@ -345,6 +345,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true only while the exact child entry is live under that owner.',
       },
       {
+        signature: 'ownerOf(id: SessionId): Agent | undefined',
+        description: 'Read the live runtime creator of one Agent, independent of durable lineage.',
+        parameters: [{ name: 'id', description: 'candidate child Agent\'s shared agent/session id.' }],
+        returns: 'the exact live creator, or undefined for a root or absent Agent.',
+      },
+      {
         signature: 'list(): Agent[]',
         description: 'All live agents, in registration order.',
         parameters: [],
@@ -1707,7 +1713,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'schedule',
     summary: 'Shared management service; reads, deletion, and timing edits never activate a Session.',
-    description: 'Shared management service; reads, deletion, and timing edits never activate a Session.\n\n`sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.',
+    description: 'Shared management service; reads, deletion, and timing edits never activate a Session.\n\n`sessionPersistence` must confirm an active durable writer before delivery proceeds to the `session/flush` listeners. A backend without an active writer cannot acknowledge the reminder.',
     methods: [
       {
         signature: 'async create(sessionId: SessionId, request: ScheduleCreateRequest, signal?: AbortSignal): Promise<ScheduleRecord>',
@@ -1806,6 +1812,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Describe every currently routable model for Host-generation selectors.',
         parameters: [],
         returns: 'provider-grouped models, the deployment default, and isolated provider failures.',
+      },
+      {
+        signature: '@Remote capabilities(request: { readonly sessionId: SessionId }): Promise<SessionCapabilities>',
+        description: 'Report optional model-menu controls mounted for one exact Session.',
+        parameters: [{ name: 'request', description: 'Session whose mounted Agent composition is inspected.' }],
+        returns: 'the optional controls provided to that Session.',
       },
       {
         signature: '@Remote canOpenWorkspacePath(): boolean',
@@ -1975,6 +1987,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
         returns: 'resolution once every write handle active at the call has flushed.',
         throws: ['{AggregateError} naming each session whose flush failed; the remaining handles still flush.'],
+      },
+      {
+        signature: 'flushSession(_id: SessionId): Promise<boolean>',
+        description: 'Flush one live Session only when this backend owns its active write handle.',
+        parameters: [{ name: '_id', description: 'Session whose routed events must reach durable storage.' }],
+        returns: 'true after a successful durable flush, false when no writer is active.',
       },
       {
         signature: 'abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>',
@@ -4646,7 +4664,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContinuableStartSpec',
-    declaration: 'export interface ContinuableStartSpec {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly request: Omit<SubagentStartRequest, \'label\' | \'signal\' | \'outputSchema\'>;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface ContinuableStartSpec {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly request: Omit<SubagentStartRequest, \'label\' | \'name\' | \'signal\' | \'outputSchema\'>;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'ContinuableSubagentDescriptorData',
@@ -6117,6 +6135,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionCancelValue {\n    readonly accepted: true;\n}',
   },
   {
+    name: 'SessionCapabilities',
+    declaration: 'export interface SessionCapabilities {\n    readonly advisor: boolean;\n    readonly team: boolean;\n    readonly swarm: boolean;\n}',
+  },
+  {
     name: 'SessionControlBaseline',
     declaration: 'export interface SessionControlBaseline {\n    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;\n    readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;\n}',
   },
@@ -6910,7 +6932,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentStartRequest',
-    declaration: 'export interface SubagentStartRequest {\n    readonly label?: string;\n    readonly name?: string;\n    readonly catalogTag?: \'swarm\';\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n    readonly toolFilter?: ToolRestriction;\n    readonly persona?: string;\n}',
+    declaration: 'export interface SubagentStartRequest {\n    readonly label?: string;\n    readonly catalogTag?: \'swarm\';\n    readonly prompt: ContentBlock[];\n    readonly parent: Agent;\n    readonly signal: AbortSignal;\n    readonly agentOptions?: AgentOptions;\n    readonly outputSchema?: ObjectJsonSchema;\n    readonly maxDepth?: number;\n    readonly toolFilter?: ToolRestriction;\n    readonly persona?: string;\n}',
   },
   {
     name: 'SubagentStopReason',

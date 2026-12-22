@@ -128,8 +128,11 @@ describe('AgentRegistry', () => {
     expect(ctx.agents.list()).toEqual([root, child])
     expect(ctx.agents.roots()).toEqual([root])
     expect(ctx.agents.isOwnedBy(child.id, root)).toBe(true)
+    expect(ctx.agents.ownerOf(child.id)).toBe(root)
+    expect(ctx.agents.ownerOf(root.id)).toBeUndefined()
     expect(ctx.agents.isOwnedBy(root.id, root)).toBe(false)
     expect(ctx.agents.isOwnedBy(SessionId('missing'), root)).toBe(false)
+    expect(ctx.agents.ownerOf(SessionId('missing'))).toBeUndefined()
 
     detachChild()
     expect(ctx.agents.isOwnedBy(child.id, root)).toBe(false)

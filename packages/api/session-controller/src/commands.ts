@@ -10,6 +10,7 @@ import {
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { FileUploadReceiptId } from '@mutantcat/dsh-client-file-upload/types'
 import type {} from '@mutantcat/dsh-client-file-upload'
+import type {} from '@mutantcat/dsh-agent-presets'
 import type { JobRegistry } from '@mutantcat/dsh-jobs'
 import { writeCollaborationMode } from '@mutantcat/dsh-collaboration-mode/write'
 import {
@@ -40,6 +41,7 @@ import type {
   SessionAttachmentValue,
   SessionCancelRequest,
   SessionCancelValue,
+  SessionCapabilities,
   SessionCreateRequest,
   SessionCreateValue,
   SessionForkRequest,
@@ -89,6 +91,44 @@ export class SessionCommandController {
     private readonly agents: ApiSessionAgentController,
     private readonly defaultCwd: string,
   ) {}
+
+  /**
+   * Read optional controls from the exact Agent composition, not a global projection.
+   * @param request - Session whose Agent composition is inspected.
+   * @returns availability of Advisor, Team, and Swarm controls.
+   */
+  async capabilities(request: { readonly sessionId: SessionId }): Promise<SessionCapabilities> {
+    const agent = await this.resolveAgent(request.sessionId)
+    return this.capabilitiesOf(agent)
+  }
+
+  /** Read optional controls from the exact mounted Agent composition. */
+  private capabilitiesOf(agent: Agent): SessionCapabilities {
+    const presets = this.ctx.get('agentPresets')
+    if (presets !== undefined) {
+      return {
+        advisor: presets.serviceFor(agent, 'advisorModeCapability') === true,
+        team: presets.serviceFor(agent, 'teamModeCapability') === true,
+        swarm: presets.serviceFor(agent, 'swarmModeCapability') === true,
+      }
+    }
+    return {
+      advisor: agent.ctx.get('advisorModeCapability') === true,
+      team: agent.ctx.get('teamModeCapability') === true,
+      swarm: agent.ctx.get('swarmModeCapability') === true,
+    }
+  }
+
+  /** Reject a mode that this Agent composition cannot execute. */
+  private requireCapability(agent: Agent, mode: 'advisor' | 'team' | 'swarm'): void {
+    if (!this.capabilitiesOf(agent)[mode]) {
+      throw new RemoteError(
+        'gateway/bad-request',
+        `session "${agent.id}" does not provide ${mode} mode`,
+        { issues: [{ sessionId: agent.id, mode }] },
+      )
+    }
+  }
 
   /**
    * Create or idempotently adopt one ordinary Session.
@@ -167,6 +207,7 @@ export class SessionCommandController {
           provider: request.provider,
           model: request.model,
         }, request.reasoningEffort)
+        this.requireLiveAgent(agent)
         const selected: AgentModelSelection = {
           provider: resolved.provider,
           model: resolved.model,
@@ -205,6 +246,7 @@ export class SessionCommandController {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
       try {
+        if (request.settings.enabled) this.requireCapability(agent, 'advisor')
         const input = request.settings
         if (input.model !== undefined && (
           input.model.provider.trim().length === 0
@@ -263,6 +305,7 @@ export class SessionCommandController {
               },
             }
           }
+          this.requireLiveAgent(agent)
         }
         else if (!input.enabled) {
           const current = this.ctx.sessionProjections.stateOf(agent.session, 'advisorMode')
@@ -271,6 +314,7 @@ export class SessionCommandController {
             ...(current?.model === undefined ? {} : { model: { ...current.model } }),
           }
         }
+        this.requireLiveAgent(agent)
         agent.session.appendIgnorable('advisor/mode', settings)
         return { settings }
       } catch (error) {
@@ -302,10 +346,20 @@ export class SessionCommandController {
     if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
+    if (mode !== 'off') this.requireCapability(agent, mode)
     try {
       const result = await writeCollaborationMode(
         agent.session,
-        this.ctx.sessions,
+        {
+          flush: async (session) => {
+            const persistence = this.ctx.get('sessionPersistence')
+            if (persistence === undefined) return false
+            const durable = await persistence.flushSession(session.id)
+            if (!durable) return false
+            await this.ctx.sessions.flush(session)
+            return durable
+          },
+        },
         this.ctx.sessionProjections,
         () => mode,
       )
@@ -770,11 +824,19 @@ export class SessionCommandController {
   private collectSubagentDescendants(root: Agent): Agent[] {
     const children = new Map<SessionId, Agent[]>()
     for (const candidate of this.ctx.agents.list()) {
+      const runtimeParent = this.ctx.agents.ownerOf(candidate.id)
+      if (runtimeParent !== undefined) {
+        const siblings = children.get(runtimeParent.id)
+        if (siblings === undefined) children.set(runtimeParent.id, [candidate])
+        else siblings.push(candidate)
+      }
       const header = candidate.session.header
-      if (header.origin !== 'subagent' || header.parentSession === undefined) continue
-      const siblings = children.get(header.parentSession)
-      if (siblings === undefined) children.set(header.parentSession, [candidate])
-      else siblings.push(candidate)
+      if (header.origin === 'subagent' && header.parentSession !== undefined
+        && header.parentSession !== runtimeParent?.id) {
+        const siblings = children.get(header.parentSession)
+        if (siblings === undefined) children.set(header.parentSession, [candidate])
+        else siblings.push(candidate)
+      }
     }
     const seen = new Set<SessionId>([root.id])
     const queue: Agent[] = [root]
@@ -790,6 +852,17 @@ export class SessionCommandController {
       }
     }
     return descendants
+  }
+
+  /** Reject a write whose Agent was disposed or replaced while its request awaited. */
+  private requireLiveAgent(agent: Agent): void {
+    if (this.ctx.agents.get(agent.id) !== agent) {
+      throw new RemoteError(
+        'session/not-found',
+        `session "${agent.id}" is no longer attached`,
+        { sessionId: agent.id },
+      )
+    }
   }
 
   /**

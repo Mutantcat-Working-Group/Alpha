@@ -157,6 +157,9 @@ function advisorImages(
  * @param ctx - Host context owning projections, subagents, and tool services.
  */
 export function apply(ctx: Context): void {
+  if (ctx.reflect._getImpl('advisorModeCapability') === undefined) {
+    ctx.provide('advisorModeCapability', true)
+  }
   ctx.effect(
     () => ctx.sessionProjections.register(advisorModeProjectionDefinition),
     'advisor: projection',

@@ -85,6 +85,7 @@ export class ModelDirectoryResolver extends Service {
       binding.session.projections.faceOf('modelSelection'),
       binding.session.projections.faceOf('advisorMode'),
       binding.session.projections.faceOf('collaborationMode'),
+      binding.session.projections.faceOf('agentPreset'),
     )
     live.directories.set(binding, directory)
     // The composer cannot read this plugin (the dependency runs one way), so

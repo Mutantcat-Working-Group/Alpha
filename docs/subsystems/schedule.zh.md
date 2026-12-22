@@ -451,7 +451,7 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 Shared management service; reads, deletion, and timing edits never activate a Session.
 
-`sessionPersistence` is a load-order requirement rather than a directly called service: a delivery commits only when `ctx.sessions.flush()` reports that a `session/flush` listener participated, and the persistence backend providing this service is the plugin that registers that listener.
+`sessionPersistence` must confirm an active durable writer before delivery proceeds to the `session/flush` listeners. A backend without an active writer cannot acknowledge the reminder.
 
 ```ts cordis-catalog
 /**

@@ -497,6 +497,11 @@
 - id: tool-subagent
   disabled: true
 
+# Web sessions mount this runtime from their selected Agent preset. Keeping
+# the base row lets headless, SDK, and ACP compositions retain it.
+- id: advisor
+  disabled: true
+
 - id: tool-subagent-fork
   disabled: true
 
