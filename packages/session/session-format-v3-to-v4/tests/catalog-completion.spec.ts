@@ -63,6 +63,18 @@ describe('V3 parent catalog completion', () => {
     expect(() => migrate([{ ...source[0]!, data: missingTag }], [])).toThrow('supported versioned catalog fact')
   })
 
+  it('preserves named continuable catalog facts and rejects malformed names', () => {
+    const named = { ...child, version: 4, name: 'reviewer' }
+    const source = [{ type: 'subagent/catalog', seq: 0, time: 5, data: named }]
+    expect(migrate(source, [])).toEqual({ cut: 0, events: source })
+    for (const data of [
+      { ...named, name: '' },
+      { ...named, name: 1 },
+      { ...named, mode: 'one-shot' },
+      { ...child, name: 'reviewer' },
+    ]) expect(() => migrate([{ ...source[0]!, data }], [])).toThrow('supported versioned catalog fact')
+  })
+
   it('does not treat inherited catalog membership as owned', () => {
     const source = [
       { type: 'subagent/catalog', seq: 0, time: 1, data: child },

@@ -84,6 +84,7 @@
     "@mutantcat/dsh-agent-presets": "workspace:^",
     "@mutantcat/dsh-api-gateway": "workspace:^",
     "@mutantcat/dsh-attachment": "workspace:^",
+    "@mutantcat/dsh-collaboration-mode": "workspace:^",
     "@mutantcat/dsh-client-connection": "workspace:^",
     "@mutantcat/dsh-client-file-upload": "workspace:^",
     "@mutantcat/dsh-commands": "workspace:^",

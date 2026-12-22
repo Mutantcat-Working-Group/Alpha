@@ -11,6 +11,7 @@ import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { FileUploadReceiptId } from '@mutantcat/dsh-client-file-upload/types'
 import type {} from '@mutantcat/dsh-client-file-upload'
 import type { JobRegistry } from '@mutantcat/dsh-jobs'
+import { writeCollaborationMode } from '@mutantcat/dsh-collaboration-mode/write'
 import {
   assistantStreamChunks, createUserMessage, freezeMessage, sanitizeModelSelection,
 } from '@mutantcat/dsh-llm'
@@ -55,6 +56,8 @@ import type {
   SessionSelectModelValue,
   SessionSetAdvisorModeRequest,
   SessionSetAdvisorModeValue,
+  SessionSetCollaborationModeRequest,
+  SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
   SessionRequestId,
@@ -279,6 +282,49 @@ export class SessionCommandController {
         )
       }
     })
+  }
+
+  /**
+   * Persist one Session-local Team/Swarm collaboration mode. Switching never
+   * interrupts an active turn, and an unchanged mode appends no duplicate event
+   * while still retrying the durability barrier.
+   * @param request - Session identity and requested collaboration mode.
+   * @returns the accepted collaboration mode.
+   */
+  async setCollaborationMode(
+    request: SessionSetCollaborationModeRequest,
+  ): Promise<SessionSetCollaborationModeValue> {
+    const mode: unknown = request.mode
+    if (mode !== 'off' && mode !== 'team' && mode !== 'swarm') {
+      throw new RemoteError('gateway/bad-request', `invalid collaboration mode ${String(mode)}`, {})
+    }
+    const agent = await this.resolveAgent(request.sessionId)
+    if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
+      throw apiSessionSubagentOwnershipError(request.sessionId)
+    }
+    try {
+      const result = await writeCollaborationMode(
+        agent.session,
+        this.ctx.sessions,
+        this.ctx.sessionProjections,
+        () => mode,
+      )
+      if (!result.participated) {
+        throw new RemoteError(
+          'gateway/internal',
+          `collaboration mode for session "${request.sessionId}" was not persisted: this deployment mounts no session durability listener`,
+          { sessionId: request.sessionId },
+        )
+      }
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      throw new RemoteError(
+        'gateway/internal',
+        `failed to persist collaboration mode for session "${request.sessionId}": ${String(error)}`,
+        { sessionId: request.sessionId },
+      )
+    }
+    return { mode }
   }
 
   /**

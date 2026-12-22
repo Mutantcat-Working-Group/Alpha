@@ -46,6 +46,8 @@ export type SubagentDescendantListEntry = SubagentListEntry & {
   readonly parentId: SessionId
   /** Edge distance from the requested root; direct children are `1`. */
   readonly depth: number
+  /** Full slash-separated Agent path when every link is named. */
+  readonly path?: string
 }
 
 type CorpusRecord = { readonly header: SessionHeader; readonly live: Session | undefined }
@@ -114,16 +116,30 @@ export async function listDescendants(
 ): Promise<SubagentDescendantListEntry[]> {
   const listing = await prepareListing(ctx, signal)
   const positioned = descendantCandidates(listing.corpus, rootSessionId)
+  const metadata = await catalogMetadata(
+    listing,
+    [listing.corpus.get(rootSessionId), ...positioned.map(position => position.record)]
+      .filter((record): record is CorpusRecord => record !== undefined),
+    signal,
+  )
   const rows = await resolveCandidateRows(
     positioned.map(candidate => candidate.record),
     listing,
     signal,
+    metadata,
   )
+  const byId = new Map(positioned.map(position => [position.record.header.id, position]))
   const entries: SubagentDescendantListEntry[] = []
   positioned.forEach((position, index) => {
     const row = rows[index]
     if (row !== undefined) {
-      entries.push({ ...row, parentId: position.parentId, depth: position.depth })
+      const path = metadataPath(position, byId, metadata)
+      entries.push({
+        ...row,
+        parentId: position.parentId,
+        depth: position.depth,
+        ...path === undefined ? {} : { path },
+      })
     }
   })
   return entries
@@ -198,9 +214,10 @@ async function resolveCandidateRows(
   candidates: readonly CorpusRecord[],
   listing: ListingRuntime,
   signal: AbortSignal | undefined,
+  prefetched?: ReadonlyMap<SessionId, ReadonlyMap<SessionId, CatalogChildMetadata>>,
 ): Promise<(SubagentListEntry | undefined)[]> {
   const { projections, query, cache, subagentParents } = listing
-  const tags = await catalogTags(listing, candidates, signal)
+  const metadata = prefetched ?? await catalogMetadata(listing, candidates, signal)
   const rows: (SubagentListEntry | undefined)[] = Array.from({ length: candidates.length })
   const coldReads: { index: number; header: SessionHeader }[] = []
   candidates.forEach((candidate, index) => {
@@ -226,7 +243,7 @@ async function resolveCandidateRows(
       || !candidate.live.isOwnSeq(identity.seq)) return
     rows[index] = childRow(
       childId, identity, 'running', subagentParents.has(childId),
-      tags.get(candidate.header.parentSession as SessionId)?.get(childId),
+      metadata.get(candidate.header.parentSession as SessionId)?.get(childId),
     )
   })
 
@@ -240,7 +257,7 @@ async function resolveCandidateRows(
           rows[job.index] = await resolveColdIdentity(
             query, cache, job.header,
             subagentParents.has(job.header.id), signal,
-            tags.get(job.header.parentSession as SessionId)?.get(job.header.id),
+            metadata.get(job.header.parentSession as SessionId)?.get(job.header.id),
           )
         }
       },
@@ -250,20 +267,26 @@ async function resolveCandidateRows(
   return rows
 }
 
-/** Read parent-owned creation tags once per parent in this listing. */
-async function catalogTags(
+/** Optional discovery metadata recorded in one parent's catalog. */
+interface CatalogChildMetadata {
+  readonly tag?: 'swarm'
+  readonly name?: string
+}
+
+/** Read parent-owned creation metadata once per parent in this listing. */
+async function catalogMetadata(
   listing: ListingRuntime,
   candidates: readonly CorpusRecord[],
   signal: AbortSignal | undefined,
-): Promise<ReadonlyMap<SessionId, ReadonlyMap<SessionId, 'swarm'>>> {
+): Promise<ReadonlyMap<SessionId, ReadonlyMap<SessionId, CatalogChildMetadata>>> {
   const parentIds = new Set(candidates.flatMap((candidate) => {
     const parentId = candidate.header.parentSession
     return parentId === undefined ? [] : [parentId]
   }))
-  const result = new Map<SessionId, ReadonlyMap<SessionId, 'swarm'>>()
+  const result = new Map<SessionId, ReadonlyMap<SessionId, CatalogChildMetadata>>()
   for (const parentId of parentIds) {
     assertListingNotCancelled(signal)
-    let entries: readonly { id: SessionId; createdAt?: number; tag?: 'swarm' }[] | undefined
+    let entries: readonly { id: SessionId; createdAt?: number; tag?: 'swarm'; name?: string }[] | undefined
     const live = listing.corpus.get(parentId)?.live
     try {
       if (live !== undefined) {
@@ -284,18 +307,37 @@ async function catalogTags(
     for (const candidate of candidates) {
       if (candidate.header.parentSession === parentId) byId.set(candidate.header.id, candidate)
     }
-    const tags = new Map<SessionId, 'swarm'>()
+    const metadata = new Map<SessionId, CatalogChildMetadata>()
     for (const entry of entries ?? []) {
       const candidate = byId.get(entry.id)
-      if (entry.tag === 'swarm'
-        && candidate !== undefined
-        && candidate.header.createdAt === entry.createdAt) {
-        tags.set(entry.id, entry.tag)
+      if (candidate !== undefined && candidate.header.createdAt === entry.createdAt
+        && (entry.tag !== undefined || entry.name !== undefined)) {
+        metadata.set(entry.id, {
+          ...entry.tag === undefined ? {} : { tag: entry.tag },
+          ...entry.name === undefined ? {} : { name: entry.name },
+        })
       }
     }
-    result.set(parentId, tags)
+    result.set(parentId, metadata)
   }
   return result
+}
+
+/** Build complete root-relative child paths from parent catalog metadata. */
+function metadataPath(
+  position: PositionedCandidate,
+  byId: ReadonlyMap<SessionId, PositionedCandidate>,
+  metadata: ReadonlyMap<SessionId, ReadonlyMap<SessionId, CatalogChildMetadata>>,
+): string | undefined {
+  const names: string[] = []
+  let current: PositionedCandidate | undefined = position
+  while (current !== undefined) {
+    const name = metadata.get(current.parentId)?.get(current.record.header.id)?.name
+    if (name === undefined) return undefined
+    names.unshift(name)
+    current = byId.get(current.parentId)
+  }
+  return names.join('/')
 }
 
 /** Build origin-classified candidates from the complete tree without recursion. */
@@ -353,7 +395,7 @@ async function resolveColdIdentity(
   header: SessionHeader,
   hasChildren: boolean,
   signal: AbortSignal | undefined,
-  tag: 'swarm' | undefined,
+  metadata: CatalogChildMetadata | undefined,
 ): Promise<SubagentListEntry> {
   const childId = header.id
   // A header deliberately exposes only whether a fork cut exists, not its
@@ -375,7 +417,7 @@ async function resolveColdIdentity(
     // sentinel, whose verdict belongs to the authoritative re-fold, not to a
     // derived row.
     if (cached !== undefined && cached !== null) {
-      return childRow(childId, cached, 'inactive', hasChildren, tag)
+      return childRow(childId, cached, 'inactive', hasChildren, metadata)
     }
   }
   assertListingNotCancelled(signal)
@@ -410,7 +452,7 @@ async function resolveColdIdentity(
     || identity.seq < ownedObservation.inheritedEventCount) {
     return { kind: 'diagnostic', id: childId, reason: 'corrupt' }
   }
-  return childRow(childId, identity, 'inactive', hasChildren, tag)
+  return childRow(childId, identity, 'inactive', hasChildren, metadata)
 }
 
 /** Materialize one served identity as its child row. */
@@ -419,9 +461,12 @@ function childRow(
   identity: SubagentIdentityProjection,
   activity: 'running' | 'inactive',
   hasChildren: boolean,
-  tag: 'swarm' | undefined,
+  metadata: CatalogChildMetadata | undefined,
 ): SubagentListEntry {
-  const marker = tag === undefined ? {} : { tag }
+  const marker = {
+    ...metadata?.tag === undefined ? {} : { tag: metadata.tag },
+    ...metadata?.name === undefined ? {} : { name: metadata.name },
+  }
   return identity.mode === 'one-shot'
     ? {
       kind: 'child',

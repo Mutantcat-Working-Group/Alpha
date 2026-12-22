@@ -65,6 +65,8 @@ import type {
   SessionSelectModelValue,
   SessionSetAdvisorModeRequest,
   SessionSetAdvisorModeValue,
+  SessionSetCollaborationModeRequest,
+  SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
 } from '../src/types.ts'
@@ -77,6 +79,7 @@ export interface TestSessionRemote {
   create(request: SessionCreateRequest): Promise<RemoteResult<SessionCreateValue>>
   selectModel(request: SessionSelectModelRequest): Promise<RemoteResult<SessionSelectModelValue>>
   setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<RemoteResult<SessionSetAdvisorModeValue>>
+  setCollaborationMode(request: SessionSetCollaborationModeRequest): Promise<RemoteResult<SessionSetCollaborationModeValue>>
   modelCatalog(): Promise<RemoteResult<ModelCatalog>>
   rename(request: SessionRenameRequest): Promise<RemoteResult<SessionRenameValue>>
   fork(request: SessionForkRequest): Promise<RemoteResult<SessionForkValue>>
@@ -362,6 +365,7 @@ export function createSessionTestRemote(
     create: request => remoteResult(() => direct.create(request)),
     selectModel: request => remoteResult(() => direct.selectModel(request)),
     setAdvisorMode: request => remoteResult(() => direct.setAdvisorMode(request)),
+    setCollaborationMode: request => remoteResult(() => direct.setCollaborationMode(request)),
     modelCatalog: () => remoteResult(() => direct.modelCatalog()),
     rename: request => remoteResult(() => direct.rename(request)),
     fork: request => remoteResult(() => direct.fork(request)),

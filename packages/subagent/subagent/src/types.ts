@@ -34,6 +34,8 @@ export interface ContinuableStartSpec {
   readonly provider: string
   /** The initial delegation's short `description`, persisted as the child's creation label. */
   readonly label: string
+  /** Optional sibling name; omission selects the first free `agent-N`. */
+  readonly name?: string
   /**
    * Optional caller-reserved child identity. Omission preserves the manager's
    * UUID allocation; supplying one lets a durable parent record provisioning
@@ -55,6 +57,8 @@ export interface ContinuableStart {
   readonly childId: SessionId
   /** The accepted initial prompt's inbox message id. */
   readonly messageId: MessageId
+  /** Sibling name committed to the parent's catalog. */
+  readonly name: string
 }
 
 /**
@@ -145,6 +149,8 @@ export interface SubagentCapabilities {
 export interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
+  /** Optional sibling name for parent-owned session-backed children. */
+  readonly name?: string
   /** Optional parent-catalog marker for a specialized one-shot delegation. */
   readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */

@@ -159,6 +159,22 @@ export type PresetTrust = 'system' | 'user'
 
 Source: [`packages/preset/agent-presets/src/preset.ts:52`](../packages/preset/agent-presets/src/preset.ts)
 
+<a id="mutantcatdsh-agent-team"></a>
+
+## `@mutantcat/dsh-agent-team`
+
+Requires: `agents` · `sessions` · `sessionProjections` · `subagents`
+
+```ts config-catalog
+/** Team-service deployment limits. */
+export interface Config {
+  /** Maximum non-deleted tasks retained by one Team. */
+  readonly maxTasks?: number
+}
+```
+
+Source: [`packages/subagent/agent-team/src/types.ts:121`](../packages/subagent/agent-team/src/types.ts)
+
 <a id="mutantcatdsh-agent-tool-presentation"></a>
 
 ## `@mutantcat/dsh-agent-tool-presentation`
@@ -220,7 +236,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/api/session-controller/src/index.ts:85`](../packages/api/session-controller/src/index.ts)
+Source: [`packages/api/session-controller/src/index.ts:87`](../packages/api/session-controller/src/index.ts)
 
 <a id="mutantcatdsh-api-settings-controller"></a>
 
@@ -857,7 +873,7 @@ Source: [`packages/experimental/ptc-runtime-python/src/index.ts:42`](../packages
 
 ## `@mutantcat/dsh-experimental-tool-agent-team`
 
-Requires: `agents` · `agentTeams` · `tools` · `systemPrompt`
+Requires: `agents` · `experimentalAgentTeams` · `tools` · `systemPrompt`
 
 ```ts config-catalog
 /** Tool routing configuration. */
@@ -2776,7 +2792,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:190`](../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:191`](../packages/subagent/subagent/src/index.ts)
 
 <a id="mutantcatdsh-subagent-acp"></a>
 
@@ -3115,6 +3131,19 @@ export type TokenMeterConfig = Record<string, never>
 ```
 
 Source: [`packages/llm/token-meter/src/types.ts:13`](../packages/llm/token-meter/src/types.ts)
+
+<a id="mutantcatdsh-tool-agent-team"></a>
+
+## `@mutantcat/dsh-tool-agent-team`
+
+Requires: `agentTeams` · `subagents` · `sessionProjections` · `tools` · `systemPrompt` · `agents`
+
+```ts config-catalog
+/** The Team tool plugin takes no configuration. */
+export type Config = Record<never, never>
+```
+
+Source: [`packages/subagent/tool-agent-team/src/index.ts:37`](../packages/subagent/tool-agent-team/src/index.ts)
 
 <a id="mutantcatdsh-tool-bash"></a>
 
@@ -3484,7 +3513,7 @@ Source: [`packages/subagent/tool-subagent/src/index.ts:48`](../packages/subagent
 
 ## `@mutantcat/dsh-tool-swarm`
 
-Requires: `tools` · `subagents` · `sessionProjections` · `agents`
+Requires: `tools` · `subagents` · `sessionProjections` · `agents` · `sessions`
 
 ```ts config-catalog
 /** Deployment-owned swarm limits. */
@@ -3498,7 +3527,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/subagent/tool-swarm/src/index.ts:29`](../packages/subagent/tool-swarm/src/index.ts)
+Source: [`packages/subagent/tool-swarm/src/index.ts:34`](../packages/subagent/tool-swarm/src/index.ts)
 
 <a id="mutantcatdsh-tool-terminal"></a>
 
@@ -3984,7 +4013,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@mutantcat/dsh-tool-ask-user` — requires `tools` · `userQuestions` ([`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts))
 - `@mutantcat/dsh-tool-call-timeout-policy` — requires `tools` ([`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts))
 - `@mutantcat/dsh-tool-cordis` — requires `tools` · `systemPrompt` · `cordisInspect` ([`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts))
-- `@mutantcat/dsh-tool-subagent-control` — requires `tools` · `subagents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
+- `@mutantcat/dsh-tool-subagent-control` — requires `tools` · `subagents` · `agents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
 - `@mutantcat/dsh-user-questions` ([`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts))
 - `@mutantcat/dsh-webhook` — requires `agents` · `agentDefaultModel` · `agentPresets` · `llm` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` ([`packages/webhook/webhook/src/index.ts`](../packages/webhook/webhook/src/index.ts))
 - `@mutantcat/dsh-workspace` — requires `storageDomain` · `sessionPersistence` ([`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts))
@@ -4029,6 +4058,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@mutantcat/dsh-client-ui-slots` ([`packages/client/ui-slots/src/index.ts`](../packages/client/ui-slots/src/index.ts))
 - `@mutantcat/dsh-client-web` ([`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts))
 - `@mutantcat/dsh-cmdline` ([`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts))
+- `@mutantcat/dsh-collaboration-mode` ([`packages/settings/collaboration-mode/src/index.ts`](../packages/settings/collaboration-mode/src/index.ts))
 - `@mutantcat/dsh-deque` ([`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts))
 - `@mutantcat/dsh-experimental-agent-team-profile` ([`packages/experimental/agent-team-profile/src/index.ts`](../packages/experimental/agent-team-profile/src/index.ts))
 - `@mutantcat/dsh-experimental-agent-team-web-profile` ([`packages/experimental/agent-team-web-profile/src/index.ts`](../packages/experimental/agent-team-web-profile/src/index.ts))

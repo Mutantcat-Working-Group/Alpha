@@ -1,6 +1,6 @@
 {
   "name": "@mutantcat/dsh-tool-subagent-control",
-  "description": "Globally named send_message, interrupt_agent, and list_agents tools over ctx.subagents continuations",
+  "description": "Globally named send_message, interrupt_agent, wait_agent, and list_agents tools over continuable agents",
   "version": "1.0.20270110",
   "publishConfig": {
     "access": "public"
@@ -22,6 +22,10 @@
       "types": "./lib/types/list-agents.d.ts",
       "default": "./lib/types/list-agents.js"
     },
+    "./wait-agent": {
+      "types": "./lib/types/wait-agent.d.ts",
+      "default": "./lib/types/wait-agent.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
@@ -33,6 +37,7 @@
   "license": "MIT",
   "peerDependencies": {
     "@mutantcat/cordis": "workspace:^",
+    "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
     "@mutantcat/dsh-subagent": "workspace:^",

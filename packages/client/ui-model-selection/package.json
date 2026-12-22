@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@mutantcat/dsh-advisor-mode": "workspace:^",
+    "@mutantcat/dsh-collaboration-mode": "workspace:^",
     "@mutantcat/dsh-api-remotes": "workspace:^",
     "@mutantcat/dsh-api-session-controller": "workspace:^",
     "@mutantcat/dsh-client-locale": "workspace:^",

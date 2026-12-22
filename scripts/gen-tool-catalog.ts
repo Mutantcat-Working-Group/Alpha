@@ -61,6 +61,8 @@ import * as ToolSessionQuery from '@mutantcat/dsh-tool-session-query'
 import * as ToolJobs from '@mutantcat/dsh-tool-jobs'
 import BrowserUseRegistry from '@mutantcat/dsh-browser-use'
 import * as StagehandBrowserTools from '@mutantcat/dsh-experimental-browser-use-stagehand-native'
+import type StableTeamService from '../packages/subagent/agent-team/src/index.ts'
+import * as ToolAgentTeam from '../packages/subagent/tool-agent-team/src/index.ts'
 import type TeamService from '@mutantcat/dsh-experimental-agent-team'
 import * as ToolTeam from '@mutantcat/dsh-experimental-tool-agent-team'
 import * as ToolTodo from '@mutantcat/dsh-tool-todo'
@@ -570,6 +572,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       interrupt_agent: 'packages/subagent/tool-subagent-control/src/index.ts',
       list_agents: 'packages/subagent/tool-subagent-control/src/list-agents.ts',
       send_message: 'packages/subagent/tool-subagent-control/src/index.ts',
+      wait_agent: 'packages/subagent/tool-subagent-control/src/wait-agent.ts',
     },
     requires: ['ctx.tools', 'ctx.subagents', 'ctx.agents and ctx.sessionProjections (list_agents only)'],
     writes: ['tool/call', 'tool/result', 'child session events through ctx.subagents'],
@@ -598,10 +601,42 @@ const TOOL_PACKAGES: ToolPackage[] = [
       'The kind-agnostic background-job controller: background bash commands, PTY sends, and subagents are read, listed, and killed through the same three tools. Loading the plugin attaches the controller that arms producers\' `ctx.jobs.start()`.',
   },
   {
+    pkg: '@mutantcat/dsh-tool-agent-team',
+    dir: 'tool-agent-team',
+    source: 'packages/subagent/tool-agent-team/src/index.ts',
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.agentTeams', 'ctx.subagents', 'ctx.sessionProjections', 'a live Agent in Team mode'],
+    writes: ['tool/call', 'team/task', 'tool/result'],
+    async mount(ctx) {
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SubagentRuntime)
+      const session = ctx.sessions.create(SessionId('tool-catalog-stable-team-lead'))
+      let agent!: Agent
+      ctx.provide('agentTeams', {
+        isEnabled: (candidate: Agent) => candidate === agent,
+      } as unknown as StableTeamService)
+      await ctx.plugin(Object.assign(async (inner: Context) => {
+        agent = {
+          id: session.id,
+          session,
+          options: {},
+          status: 'idle',
+        } as unknown as Agent
+        Object.assign(agent, { ctx: createScope(inner, agent).ctx })
+        await inner.agents.register(agent)
+      }, { inject: ['tools', 'systemPrompt', 'agents', 'agentTeams', 'subagents', 'sessionProjections'] }))
+      await ctx.plugin(ToolAgentTeam)
+      catalogChildScopes.set(ctx, agent)
+    },
+    scope: ctx => catalogChildScopes.get(ctx) as Agent,
+    note:
+      'Four task-board tools are scoped to Agents whose subagent tree runs in Team mode. The standard, ptc, and cordis presets mount this package beside the swarm tool; base supplies the stable Agent Teams service.',
+  },
+  {
     pkg: '@mutantcat/dsh-experimental-tool-agent-team',
     dir: 'tool-agent-team',
     source: 'packages/experimental/tool-agent-team/src/index.ts',
-    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.agentTeams', 'an exact live Team member Agent'],
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.experimentalAgentTeams', 'an exact live Team member Agent'],
     writes: ['tool/call', 'team/member', 'team/message/queued', 'team/message/delivered', 'team/task', 'tool/result'],
     async mount(ctx) {
       await ctx.plugin(AgentRegistry)
@@ -614,7 +649,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
         role: 'lead' as const,
         name: 'lead',
       }
-      ctx.provide('agentTeams', {
+      ctx.provide('experimentalAgentTeams', {
         tryMembership: (candidate: Agent) => candidate === agent ? membership : undefined,
         membership: () => membership,
       } as unknown as TeamService)
@@ -627,7 +662,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
         } as unknown as Agent
         Object.assign(agent, { ctx: createScope(inner, agent).ctx })
         await inner.agents.register(agent)
-      }, { inject: ['tools', 'systemPrompt', 'agents', 'agentTeams'] }))
+      }, { inject: ['tools', 'systemPrompt', 'agents', 'experimentalAgentTeams'] }))
       await ctx.plugin(ToolTeam)
       catalogChildScopes.set(ctx, agent)
     },

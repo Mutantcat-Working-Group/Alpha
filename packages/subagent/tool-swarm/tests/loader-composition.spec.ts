@@ -68,7 +68,7 @@ describe('tool-swarm Loader composition', () => {
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await ctx.loader.await()
     const session = ctx.sessions.create(SessionId('loader-swarm'))
-    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toEqual({ active: false })
+    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toMatchObject({ active: false })
     expect([...ctx.loader.entries()].filter(entry => entry.fiber !== undefined && !entry.disabled)).not.toHaveLength(0)
     const entry = [...ctx.loader.entries()].find(candidate => candidate.options.name === '@mutantcat/dsh-tool-swarm')
     expect(entry?.fiber).toBeDefined()

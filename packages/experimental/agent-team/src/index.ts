@@ -4,6 +4,7 @@ import { Context } from '@mutantcat/cordis'
 import z from '@mutantcat/schemastery'
 import type { Agent } from '@mutantcat/dsh-agent'
 import type {} from '@mutantcat/dsh-session-persistence'
+import type {} from '@mutantcat/dsh-agent-team/types'
 import { Remote, TypertRemoteService } from '@mutantcat/dsh-typert-protocol'
 import { TeamActivity } from './activity.ts'
 import { errorMessage, TeamError } from './error.ts'
@@ -37,7 +38,7 @@ export { TeamError } from './error.ts'
 
 declare module '@mutantcat/cordis' {
   interface Context {
-    agentTeams: TeamService
+    experimentalAgentTeams: TeamService
   }
 }
 
@@ -78,7 +79,7 @@ export class TeamService extends TypertRemoteService {
   private readonly tasks: TeamTaskBoard
 
   constructor(ctx: Context, config: Config = {}) {
-    super(ctx, 'agentTeams')
+    super(ctx, 'experimentalAgentTeams')
     this.config = {
       maxMembers: positiveLimit('maxMembers', config.maxMembers ?? DEFAULT_MAX_MEMBERS),
       maxTasks: positiveLimit('maxTasks', config.maxTasks ?? DEFAULT_MAX_TASKS),
@@ -122,7 +123,7 @@ export class TeamService extends TypertRemoteService {
           disposeProjection()
         }
       }
-    }, 'agentTeams.runtimeLifecycle()')
+    }, 'experimentalAgentTeams.runtimeLifecycle()')
     for (const agent of ctx.agents.list()) this.scheduleRecovery(agent)
   }
 

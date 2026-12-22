@@ -59,16 +59,16 @@ async function bench(options: {
       id: SESSION, name: 'lead', role: 'lead' as const, status: 'idle' as const, diagnostics: [],
     }], tasks: [task],
   }
-  ctx.provide('remote.agentTeams', {
+  ctx.provide('remote.experimentalAgentTeams', {
     view: (...args: unknown[]) => {
-      calls.push({ method: 'agentTeams/view', args })
+      calls.push({ method: 'experimentalAgentTeams/view', args })
       return Promise.resolve(options.remoteFailure === 'view'
         ? failure
         : { ok: true as const, value: view })
     },
-    createTask: answer('agentTeams/createTask', task),
+    createTask: answer('experimentalAgentTeams/createTask', task),
     updateTask: (...args: unknown[]) => {
-      calls.push({ method: 'agentTeams/updateTask', args })
+      calls.push({ method: 'experimentalAgentTeams/updateTask', args })
       if (options.remoteFailure === 'update') return Promise.resolve(failure)
       return Promise.resolve(options.conflict
         ? {
@@ -171,7 +171,7 @@ describe('ui-team browser plugin', () => {
       taskId: TASK_ID, expectedRevision: 2, action: 'reassign', owner: 'worker',
     })).ok).toBe(true)
     expect(b.calls.map(call => call.method)).toEqual([
-      'agentTeams/view', 'agentTeams/createTask', 'agentTeams/updateTask', 'agentTeams/updateTask',
+      'experimentalAgentTeams/view', 'experimentalAgentTeams/createTask', 'experimentalAgentTeams/updateTask', 'experimentalAgentTeams/updateTask',
     ])
     expect(b.calls.at(-1)?.args[1]).toMatchObject({ owner: 'worker' })
 
@@ -260,7 +260,7 @@ describe('ui-team browser plugin', () => {
       status: 'inactive',
       diagnostics: [],
     })
-    expect(b.calls[0]).toEqual({ method: 'agentTeams/view', args: [SESSION] })
+    expect(b.calls[0]).toEqual({ method: 'experimentalAgentTeams/view', args: [SESSION] })
     expect(b.navigation).toEqual([
       ['refresh', SESSION],
       ['open', {

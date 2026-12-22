@@ -2579,10 +2579,20 @@ class FaceAnalyzer {
     const registration = this.allRegistrations.find(candidate =>
       candidate.face === face && candidate.name === module.package)
     if (registration === undefined) return undefined
-    const target = packageExportTargets(registration.manifest)
-      .find(([subpath]) => subpath === module.subpath)?.[1]
+    const entry = packageExportTargets(registration.manifest)
+      .find(([subpath]) => subpath === module.subpath)
+    const target = entry?.[1]
     if (target === undefined) return undefined
-    const sourceFile = this.sourceFiles.get(realPath(sourcePathForExport(registration.root, target))) as ts.SourceFile
+    const sourcePath = sourcePathForExport(registration.root, target)
+    // Batched programs may load a dependency's declarations without retaining
+    // its source entry. The imported symbol's own module is authoritative.
+    const sourceFile = this.sourceFiles.get(realPath(sourcePath))
+      ?? symbol.declarations?.find(declaration =>
+        realPath(declaration.getSourceFile().fileName) === realPath(resolve(registration.root, target)))
+        ?.getSourceFile()
+    if (sourceFile === undefined) {
+      return undefined
+    }
     const moduleSymbol = this.checker.getSymbolAtLocation(sourceFile) as ts.Symbol
     const exported = this.checker.getExportsOfModule(moduleSymbol)
       .find(candidate => candidate.name === requestedName && this.resolveSymbol(candidate) === symbol)

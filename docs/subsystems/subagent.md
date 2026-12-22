@@ -50,6 +50,8 @@ The tool layer builds this request from the model input and its own config; the 
 interface SubagentStartRequest {
   /** Optional short display label persisted with a session-backed child. */
   readonly label?: string
+  /** Optional sibling name for parent-owned session-backed children. */
+  readonly name?: string
   /** Optional parent-catalog marker for a specialized one-shot delegation. */
   readonly catalogTag?: 'swarm'
   /** Content delivered as the child's user message. */
@@ -198,6 +200,8 @@ interface ContinuableStart {
   readonly childId: SessionId
   /** The accepted initial prompt's inbox message id. */
   readonly messageId: MessageId
+  /** Sibling name committed to the parent's catalog. */
+  readonly name: string
 }
 ```
 
@@ -293,6 +297,8 @@ type SubagentDescendantListEntry = SubagentListEntry & {
   readonly parentId: SessionId
   /** Edge distance from the requested root; direct children are `1`. */
   readonly depth: number
+  /** Full slash-separated Agent path when every link is named. */
+  readonly path?: string
 }
 ```
 
@@ -525,6 +531,35 @@ resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined
  * @throws when continuation services are unavailable or materialization fails.
  */
 async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart>
+
+/**
+ * Resolve the live subagent-tree root owning one exact live Agent. A normal
+ * root resolves to itself, a resident continuable descendant inherits its
+ * Activation's root even when an intermediate ancestor has left, and an
+ * independently restored delegated Agent is rejected.
+ * @param caller - exact live Agent selecting its subagent tree.
+ * @returns the exact live root Agent.
+ * @throws {SubagentError} `UNAUTHORIZED` when the caller is stale, has no
+ *   active runtime owner, or its retained root is no longer live, or
+ *   `CONTINUATION_UNAVAILABLE` when the continuation runtime is not bound.
+ */
+rootOf(caller: Agent): Agent
+
+/**
+ * Return model-facing names for one exact live subagent-tree member.
+ * @param agent - exact live root or resident descendant.
+ * @returns the member name and its direct creator's name.
+ */
+namesOf(agent: Agent): { self: string; parent?: string }
+
+/**
+ * Resolve a tree name, root name, or durable Session id.
+ * @param caller - exact live Agent selecting within its tree.
+ * @param target - root name, descendant path, or Session id.
+ * @param signal - cancellation for durable descendant discovery.
+ * @returns the matching durable Session id.
+ */
+async resolveName(caller: Agent, target: string, signal?: AbortSignal): Promise<SessionId>
 
 /**
  * Steer one model-authored message to the sender's direct parent or direct

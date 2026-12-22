@@ -1855,34 +1855,35 @@ describe('continuable durability and teardown', () => {
       .rejects.toMatchObject({ code: 'UNAUTHORIZED' })
   })
 
-  it('finds scoped descendants after an intermediate one-shot Agent leaves the registry', async () => {
+  it('retains the tree root and scoped descendants after an intermediate Agent goes offline', async () => {
     const releaseIntermediate = Promise.withResolvers<undefined>()
     const releaseDescendant = Promise.withResolvers<undefined>()
     const adapter = new GatedAdapter([
-      { chunks: textResponse('one-shot'), gate: releaseIntermediate.promise },
+      { chunks: textResponse('intermediate'), gate: releaseIntermediate.promise },
       { chunks: textResponse('continuable descendant'), gate: releaseDescendant.promise },
     ])
     const { ctx, parent } = await setupWith(adapter)
-    const run = await ctx.subagents.start('spawn', {
-      label: 'one-shot task',
-      prompt: message('one-shot task'),
-      parent,
-      signal: testSignal,
-    })
-    const intermediate = run.localAgent
+    const run = await ctx.subagents.startContinuable(startSpec(parent))
+    const intermediate = ctx.agents.get(run.childId)
     expect(intermediate).toBeDefined()
-    if (intermediate === undefined) throw new Error('spawn must publish a local Agent')
+    if (intermediate === undefined) throw new Error('continuable start must publish a local Agent')
     const descendant = await ctx.subagents.startContinuable(startSpec(intermediate))
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
 
     const intermediateId = intermediate.id
-    const disposingIntermediate = run.dispose()
+    const intermediateActivation = continuationActivations(ctx).get(run.childId)
+    if (intermediateActivation === undefined) throw new Error('intermediate Activation must remain resident')
+    // Drop only the Activation entry and dispose its handle. The descendant
+    // remains resident and must retain the original root without its creating
+    // ancestor in the Agent registry.
+    dropContinuationActivation(ctx, intermediateId)
     releaseIntermediate.resolve(undefined)
-    await disposingIntermediate
-    expect(ctx.agents.get(intermediateId)).toBeUndefined()
+    await intermediateActivation.handle.dispose()
+    await vi.waitFor(() => { expect(ctx.agents.get(intermediateId)).toBeUndefined() })
     expect(ctx.agents.get(descendant.childId)).toBeDefined()
-    const cancellations: SessionId[] = []
     const descendantAgent = ctx.agents.get(descendant.childId)!
+    expect(ctx.subagents.rootOf(descendantAgent)).toBe(parent)
+    const cancellations: SessionId[] = []
     observeCancel(descendantAgent, () => { cancellations.push(descendantAgent.id) })
 
     const drained = ctx.subagents.drainContinuableDescendants([parent])
@@ -1891,6 +1892,119 @@ describe('continuable durability and teardown', () => {
     releaseDescendant.resolve(undefined)
     await drained
     expect(ctx.agents.get(descendant.childId)).toBeUndefined()
+  })
+
+  it('rejects establishing a continuable child below a non-resident subagent', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('one-shot'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+    const run = await ctx.subagents.start('spawn', {
+      label: 'one-shot task',
+      prompt: message('one-shot task'),
+      parent,
+      signal: testSignal,
+    })
+    const intermediate = run.localAgent
+    if (intermediate === undefined) throw new Error('spawn must publish a local Agent')
+
+    await expect(ctx.subagents.startContinuable(startSpec(intermediate)))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+    expect(ctx.agents.list().some(agent => agent.session.header.parentSession === intermediate.id)).toBe(false)
+
+    release.resolve(undefined)
+    await run.result
+    await run.dispose()
+  })
+
+  it('resolves a normal root to itself and inherits it through continuable descendants', async () => {
+    const releaseChild = Promise.withResolvers<undefined>()
+    const releaseGrandchild = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([
+      { chunks: textResponse('child'), gate: releaseChild.promise },
+      { chunks: textResponse('grandchild'), gate: releaseGrandchild.promise },
+    ])
+    const { ctx, parent } = await setupWith(adapter)
+    expect(ctx.subagents.rootOf(parent)).toBe(parent)
+
+    const child = await ctx.subagents.startContinuable(startSpec(parent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const childAgent = ctx.agents.get(child.childId)
+    if (childAgent === undefined) throw new Error('continuable child must publish an Agent')
+    expect(continuationActivations(ctx).get(child.childId)?.root).toBe(parent)
+    expect(ctx.subagents.rootOf(childAgent)).toBe(parent)
+
+    const grandchild = await ctx.subagents.startContinuable(startSpec(childAgent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
+    const grandchildAgent = ctx.agents.get(grandchild.childId)
+    if (grandchildAgent === undefined) throw new Error('continuable grandchild must publish an Agent')
+    expect(continuationActivations(ctx).get(grandchild.childId)?.root).toBe(parent)
+    expect(ctx.subagents.rootOf(grandchildAgent)).toBe(parent)
+
+    releaseChild.resolve(undefined)
+    releaseGrandchild.resolve(undefined)
+    await waitNoActivation(ctx, child.childId)
+    await waitNoActivation(ctx, grandchild.childId)
+  })
+
+  it('rejects a stale caller and a resident descendant whose retained root is offline', async () => {
+    const release = Promise.withResolvers<undefined>()
+    const adapter = new GatedAdapter([{ chunks: textResponse('child'), gate: release.promise }])
+    const { ctx, parent } = await setupWith(adapter)
+
+    const stale = { ...parent, id: parent.id } as unknown as Agent
+    expect(() => ctx.subagents.rootOf(stale)).toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
+
+    const rootHandle = await ctx.agents.create({
+      sessionId: SessionId('root-handle'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    const started = await ctx.subagents.startContinuable(startSpec(rootHandle.agent))
+    await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+    const child = ctx.agents.get(started.childId)
+    if (child === undefined) throw new Error('continuable child must publish an Agent')
+    expect(ctx.subagents.rootOf(child)).toBe(rootHandle.agent)
+
+    await rootHandle.dispose()
+    expect(() => ctx.subagents.rootOf(child)).toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
+
+    release.resolve(undefined)
+    await waitNoActivation(ctx, started.childId)
+  })
+
+  it('rejects independently restored delegated Agents without an active Activation', async () => {
+    const { ctx } = await setupWith(new GatedAdapter([]))
+    const originOnly = await ctx.agents.create({
+      sessionId: SessionId('origin-subagent'),
+      meta: { origin: 'subagent' },
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    expect(() => ctx.subagents.rootOf(originOnly.agent))
+      .toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
+
+    const descriptorOnly = await ctx.agents.create({
+      sessionId: SessionId('descriptor-subagent'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+    descriptorOnly.agent.session.append('subagent/descriptor', {
+      version: SUBAGENT_DESCRIPTOR_VERSION,
+      mode: 'continuable',
+      provider: 'spawn',
+      label: 'restored-only',
+    })
+    expect(ctx.sessionProjections.stateOf(descriptorOnly.agent.session, 'subagent')?.identity)
+      .toBeDefined()
+    expect(() => ctx.subagents.rootOf(descriptorOnly.agent))
+      .toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
+
+    await originOnly.dispose()
+    await descriptorOnly.dispose()
+  })
+
+  it('rejects a stale parent before materializing a continuable child', async () => {
+    const { ctx, parent } = await setupWith(new GatedAdapter([]))
+    const stale = { ...parent, id: parent.id } as unknown as Agent
+    await expect(ctx.subagents.startContinuable(startSpec(stale)))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' })
   })
 
   it('awaits and rolls back an admitted materialization below a scoped root', async () => {

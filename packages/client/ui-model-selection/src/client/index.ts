@@ -12,6 +12,7 @@
  */
 // Type-only: the carrier types, the forwarded Host-event face and the ctx.remote merge.
 import type { ModelSelection } from '@mutantcat/dsh-api-session-controller/types'
+import type { CollaborationMode } from '@mutantcat/dsh-collaboration-mode/types'
 import type { SessionId } from '@mutantcat/dsh-session/types'
 import type { SessionBinding } from '@mutantcat/dsh-api-session-controller/client'
 import type {} from '@mutantcat/dsh-api-session-controller/client'
@@ -394,6 +395,13 @@ export function apply(ctx: ClientContext): void {
           }))
           if (!result.ok) throw result.error
         }
+        const setCollaborationMode = async (mode: CollaborationMode): Promise<void> => {
+          if (!available()) {
+            throw new Error('collaboration mode is unavailable for addressed subagent sessions')
+          }
+          const result = await directory.setCollaborationMode(mode)
+          if (!result.ok) throw result.error
+        }
         return {
           hooks: { available: models.availabilityFor(sessionId) },
           directory: directory.store,
@@ -406,6 +414,7 @@ export function apply(ctx: ClientContext): void {
             ? directory.select(selection)
             : Promise.resolve(undefined),
           setAdvisorModel,
+          setCollaborationMode,
         }
       },
     }, ModelSelect))

@@ -20,6 +20,7 @@
     { "path": "../../context/file-reference" },
     { "path": "../../core/session" },
     { "path": "../../settings/advisor-mode" },
+    { "path": "../../settings/collaboration-mode" },
     { "path": "../../jobs/jobs" },
     { "path": "../../llm/llm" },
     { "path": "../../session/session-projection" },

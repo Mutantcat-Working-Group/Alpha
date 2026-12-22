@@ -297,6 +297,9 @@
     - id: subagent
       name: '@mutantcat/dsh-subagent'
 
+    - id: agent-team
+      name: '@mutantcat/dsh-agent-team'
+
     - id: subagent-spawn-in-process
       name: '@mutantcat/dsh-subagent-spawn-in-process'
       config:

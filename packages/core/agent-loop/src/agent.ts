@@ -121,7 +121,7 @@ export class ReactLoopAgent implements Agent {
   private readonly systemPrompt: SystemPromptProjection
   /** Identities fully frozen by this loop; weak references do not retain replaced history. */
   private readonly frozenMessages = new WeakSet<Message>()
-  /** The first follow-up after cancellation, failure, or pause leads older queued work. */
+  /** The first follow-up after cancellation, failure, pause, or truncation leads older queued work. */
   private leftoverQueueLeads = false
   /** The one newly submitted message that must be claimed before older queued work. */
   private leftoverQueueLeadId: MessageId | undefined
@@ -155,7 +155,8 @@ export class ReactLoopAgent implements Agent {
     if (this.inbox.hasPending) {
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const lastEnd = session.snapshotEvents().findLast(event => event.type === 'turn/end')
-      this.leftoverQueueLeads = lastEnd?.data.reason.kind === 'aborted' || lastEnd?.data.reason.kind === 'error'
+      const kind = lastEnd?.data.reason.kind
+      this.leftoverQueueLeads = kind === 'aborted' || kind === 'error' || kind === 'max-tokens'
     }
     /* v8 ignore next -- the loop registers its own turnBoundary unit, so the key is always present */
     const lastTurn = this.loopCtx.sessionProjections.stateOf(session, 'turnBoundary')?.lastTurn ?? 0
@@ -651,6 +652,10 @@ export class ReactLoopAgent implements Agent {
       }
     }
     if (!this.inbox.hasPending) return false
+    if (turnEnds.kind === 'max-tokens') {
+      this.leftoverQueueLeads = true
+      return false
+    }
     phase.abort = new AbortController()
     phase.cancelStarted = false
     phase.abortKeepInbox = false

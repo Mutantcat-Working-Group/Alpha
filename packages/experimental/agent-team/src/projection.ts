@@ -152,7 +152,7 @@ export interface TeamProjectionState extends TeamState {
 
 declare module '@mutantcat/dsh-session-projection/types' {
   interface SessionProjectionStateMap {
-    agentTeam: TeamProjectionState
+    experimentalAgentTeam: TeamProjectionState
   }
 }
 
@@ -301,7 +301,7 @@ function applyCurrentTeamEvent(state: TeamState, event: TeamSessionEvent): void 
 
 /** Host-only Team projection selected by the projected Session identity. */
 export const teamProjectionDefinition = {
-  key: 'agentTeam',
+  key: 'experimentalAgentTeam',
   stateVersion: 3,
   stateSchema: teamProjectionEntrySchema,
   init: header => emptyTeamState(header.id),
@@ -309,4 +309,4 @@ export const teamProjectionDefinition = {
     applyProjectionEvent(state, event)
     return state
   },
-} satisfies ProjectionDefinition<'agentTeam', TeamProjectionState>
+} satisfies ProjectionDefinition<'experimentalAgentTeam', TeamProjectionState>

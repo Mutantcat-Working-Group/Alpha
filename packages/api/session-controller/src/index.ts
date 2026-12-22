@@ -65,6 +65,8 @@ import type {
   SessionSelectModelValue,
   SessionSetAdvisorModeRequest,
   SessionSetAdvisorModeValue,
+  SessionSetCollaborationModeRequest,
+  SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
 } from './types.ts'
@@ -276,6 +278,18 @@ export class SessionController extends TypertRemoteService {
   @Remote('setAdvisorMode')
   setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue> {
     return this.commands.setAdvisorMode(request)
+  }
+
+  /**
+   * Persist the Session-local Team/Swarm collaboration mode without interrupting work.
+   * @param request - Session identity and requested collaboration mode.
+   * @returns the accepted collaboration mode.
+   */
+  @Remote('setCollaborationMode')
+  setCollaborationMode(
+    request: SessionSetCollaborationModeRequest,
+  ): Promise<SessionSetCollaborationModeValue> {
+    return this.commands.setCollaborationMode(request)
   }
 
   /**

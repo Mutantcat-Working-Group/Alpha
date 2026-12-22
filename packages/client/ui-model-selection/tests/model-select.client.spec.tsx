@@ -23,15 +23,20 @@ const t: ComponentProps<typeof ModelSelectView>['t'] = (key, params) => {
 }
 
 function ModelSelect(
-  props: Omit<ComponentProps<typeof ModelSelectView>, 'setAdvisorModel' | 'useAvailable'> & {
+  props: Omit<
+    ComponentProps<typeof ModelSelectView>,
+    'setAdvisorModel' | 'setCollaborationMode' | 'useAvailable'
+  > & {
     available: boolean
     setAdvisorModel?: ComponentProps<typeof ModelSelectView>['setAdvisorModel']
+    setCollaborationMode?: ComponentProps<typeof ModelSelectView>['setCollaborationMode']
   },
 ) {
   const { available, ...rest } = props
   return (
     <ModelSelectView
       setAdvisorModel={async () => {}}
+      setCollaborationMode={async () => {}}
       useAvailable={selector => selector(available)}
       {...rest}
     />
@@ -65,6 +70,8 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
     status: 'ready',
     error: null,
     advisor: { enabled: false },
+    collaboration: { mode: 'off' },
+    collaborationPending: false,
     ...overrides,
   }
 }
@@ -652,9 +659,9 @@ describe('ModelSelect keyboard walk', () => {
 
   it('a backward step from outside the list enters at the last row, and a closed menu leaves Tab native', () => {
     mountOpen()
-    const [modelRow, effortRow] = screen.getAllByRole('menuitem')
+    const [modelRow] = screen.getAllByRole('menuitem')
     expect(fireEvent.keyDown(modelRow!, { key: 'ArrowUp' })).toBe(false)
-    expect(document.activeElement).toBe(effortRow)
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }))
     const trigger = screen.getByRole('button', { name: /选择模型/ })
     fireEvent.keyDown(trigger, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
@@ -803,6 +810,142 @@ describe('ModelSelect immediate selection', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Flash' }))
     expect(screen.queryByRole('menu')).toBeNull()
+    expect(select).not.toHaveBeenCalled()
+  })
+})
+
+describe('ModelSelect collaboration modes', () => {
+  function mountCollaboration(
+    overrides: Partial<ModelDirectoryState> = {},
+  ) {
+    const directory = createSnapshotStore<ModelDirectoryState>(state(overrides))
+    const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+    const setAdvisorModel = vi.fn(async () => {})
+    const setCollaborationMode = vi.fn(async () => {})
+    render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={select}
+      setAdvisorModel={setAdvisorModel}
+      setCollaborationMode={setCollaborationMode}
+      t={t}
+    />)
+    fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+    return { directory, select, setAdvisorModel, setCollaborationMode }
+  }
+
+  it('groups Team and Swarm under one localized heading with one internal divider', () => {
+    const { directory } = mountCollaboration()
+    const group = screen.getByRole('group', { name: zh['collaboration.heading'] })
+    expect(screen.getByText(zh['collaboration.heading'])).toBeTruthy()
+    expect(group.children).toHaveLength(4)
+    expect(group.children[0]?.textContent).toBe(zh['collaboration.heading'])
+    expect(group.children[1]?.contains(screen.getByRole('switch', { name: zh['collaboration.team.title'] }))).toBe(true)
+    expect(group.children[2]?.getAttribute('aria-hidden')).toBe('true')
+    expect(group.children[3]?.contains(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }))).toBe(true)
+    expect(screen.queryByText(zh['collaboration.team.description'])).toBeNull()
+    expect(screen.queryByText(zh['collaboration.swarm.description'])).toBeNull()
+    fireEvent.mouseEnter(screen.getByText(zh['collaboration.team.title']))
+    expect(screen.getByRole('tooltip').textContent).toBe(zh['collaboration.team.description'])
+    expect(group.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
+    const dividers = screen.getByRole('menu').querySelectorAll('[aria-hidden="true"]')
+    expect(dividers).toHaveLength(2)
+    expect(dividers[1]?.compareDocumentPosition(group) && Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('switch', { name: zh['collaboration.team.title'] }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }).getAttribute('aria-checked')).toBe('false')
+
+    act(() => { directory.set(state({ collaboration: { mode: 'team' } })) })
+    expect(screen.getByRole('switch', { name: zh['collaboration.team.title'] }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }).getAttribute('aria-checked')).toBe('false')
+
+    act(() => { directory.set(state({ collaboration: { mode: 'swarm' } })) })
+    expect(screen.getByRole('switch', { name: zh['collaboration.team.title'] }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('writes the selected collaboration mode without closing the menu or selecting a model', () => {
+    const { select, setCollaborationMode } = mountCollaboration()
+    const team = screen.getByRole('switch', { name: zh['collaboration.team.title'] })
+    const swarm = screen.getByRole('switch', { name: zh['collaboration.swarm.title'] })
+
+    fireEvent.click(team)
+    expect(setCollaborationMode).toHaveBeenLastCalledWith('team')
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(select).not.toHaveBeenCalled()
+
+    fireEvent.click(swarm)
+    expect(setCollaborationMode).toHaveBeenLastCalledWith('swarm')
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('turns the currently active switch off without changing the menu', () => {
+    const { setCollaborationMode, select } = mountCollaboration({
+      collaboration: { mode: 'team' },
+    })
+    fireEvent.click(screen.getByRole('switch', { name: zh['collaboration.team.title'] }))
+    expect(setCollaborationMode).toHaveBeenCalledExactlyOnceWith('off')
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('disables both switches and marks the menu busy while a mode write is pending', () => {
+    mountCollaboration({ collaborationPending: true })
+    expect(screen.getByRole<HTMLButtonElement>('switch', { name: zh['collaboration.team.title'] }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('switch', { name: zh['collaboration.swarm.title'] }).disabled).toBe(true)
+    expect(screen.getByRole('menu').getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('announces writer-held and other collaboration failures through the toast contract', async () => {
+    const mount = async (error: Error) => {
+      cleanup()
+      const directory = createSnapshotStore<ModelDirectoryState>(state())
+      const setCollaborationMode = vi.fn(async () => { throw error })
+      render(<ModelSelect
+        locked={false}
+        available
+        directory={directory}
+        load={vi.fn()}
+        select={vi.fn()}
+        setCollaborationMode={setCollaborationMode}
+        t={t}
+      />)
+      fireEvent.click(screen.getByRole('button', { name: /选择模型/ }))
+      fireEvent.click(screen.getByRole('switch', { name: zh['collaboration.team.title'] }))
+      return screen.findByRole('alert')
+    }
+
+    expect((await mount(new RemoteError('session/writer-held', 'held', { sessionId: SessionId('owned') }))).textContent)
+      .toBe(zh['collaboration.error'].replace('{message}', zh['error.sessionInUse']))
+    expect((await mount(new RemoteError('gateway/internal', 'disk full', {}))).textContent)
+      .toBe(zh['collaboration.error'].replace('{message}', 'gateway/internal: disk full'))
+  })
+
+  it('uses the wide menu class only on the root pane', () => {
+    mountCollaboration()
+    const rootClass = screen.getByRole('menu').className
+    expect(rootClass.split(' ').filter(Boolean).length).toBe(2)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    expect(screen.getByRole('menu').className).not.toBe(rootClass)
+  })
+
+  it('includes switches in the keyboard walk and activates the focused switch with Tab', () => {
+    const { select, setCollaborationMode } = mountCollaboration()
+    const items = [
+      ...screen.getAllByRole('menuitem'),
+      ...screen.getAllByRole('switch'),
+    ]
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[0])
+    for (let index = 1; index < items.length; index += 1) {
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(items[index])
+    }
+    expect(document.activeElement).toBe(screen.getByRole('switch', { name: zh['collaboration.swarm.title'] }))
+    expect(fireEvent.keyDown(document.activeElement!, { key: 'Tab' })).toBe(false)
+    expect(setCollaborationMode).toHaveBeenCalledExactlyOnceWith('swarm')
     expect(select).not.toHaveBeenCalled()
   })
 })

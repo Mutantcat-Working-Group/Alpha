@@ -867,6 +867,13 @@ inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspectio
 @Remote('setAdvisorMode') setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue>
 
 /**
+ * Persist the Session-local Team/Swarm collaboration mode without interrupting work.
+ * @param request - Session identity and requested collaboration mode.
+ * @returns the accepted collaboration mode.
+ */
+@Remote('setCollaborationMode') setCollaborationMode( request: SessionSetCollaborationModeRequest, ): Promise<SessionSetCollaborationModeValue>
+
+/**
  * Describe every currently routable model for Host-generation selectors.
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */

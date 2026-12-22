@@ -68,6 +68,28 @@ function migratedFact(
 }
 
 describe('subagent catalog projection', () => {
+  it('persists a named continuable child and exposes its name in catalog views', () => {
+    const append = vi.fn()
+    const parent = { append } as unknown as Parameters<typeof establishCatalogChild>[0]
+    const child = { ...header, id: SessionId('named-child') }
+    establishCatalogChild(parent, child, { mode: 'continuable', label: 'Review' }, undefined, 'reviewer')
+    expect(append).toHaveBeenCalledWith('subagent/catalog', {
+      version: 4,
+      childId: child.id,
+      childCreatedAt: child.createdAt,
+      mode: 'continuable',
+      label: 'Review',
+      name: 'reviewer',
+    })
+    const state = fold([{
+      type: 'subagent/catalog', seq: SessionSeq(0), time: 0,
+      data: append.mock.calls[0]![1] as SessionEvent<'subagent/catalog'>['data'],
+    }])
+    expect(subagentCatalogProjectionDefinition.wire.view(state)).toEqual([{
+      id: child.id, createdAt: child.createdAt, mode: 'continuable', label: 'Review', name: 'reviewer',
+    }])
+  })
+
   it('persists a swarm tag only for a tagged one-shot child', () => {
     const append = vi.fn()
     const parent = { append } as unknown as Parameters<typeof establishCatalogChild>[0]

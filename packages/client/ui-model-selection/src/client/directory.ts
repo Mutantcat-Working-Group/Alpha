@@ -14,6 +14,10 @@ import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
 import type { SessionSetAdvisorModeRequest } from '@mutantcat/dsh-api-session-controller/types'
+import type { CollaborationMode, CollaborationModeProjection } from '@mutantcat/dsh-collaboration-mode/types'
+import type { SessionSetCollaborationModeRequest } from '@mutantcat/dsh-api-session-controller/types'
+
+const OFF_COLLABORATION: CollaborationModeProjection = { mode: 'off' }
 
 /** Directory snapshot both entries render from. */
 export interface ModelDirectoryState {
@@ -46,6 +50,10 @@ export interface ModelDirectoryState {
   error: string | null
   /** Session-local advisor configuration. */
   advisor: AdvisorSettings
+  /** Session-local Team/Swarm collaboration mode. */
+  collaboration: CollaborationModeProjection
+  /** Whether a collaboration-mode write is currently in flight. */
+  collaborationPending: boolean
 }
 
 /** One session's shared directory controller; disposed with the session scope. */
@@ -54,6 +62,8 @@ export class ModelDirectory {
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
     current: null, routable: null, groups: [], failures: [], status: 'idle', error: null,
     advisor: { enabled: false },
+    collaboration: { mode: 'off' },
+    collaborationPending: false,
   })
 
   /** Latest selection operation wins; an older response never overwrites a newer one. */
@@ -63,6 +73,9 @@ export class ModelDirectory {
   private advisorSequence = 0
   private advisorEpoch = 0
   private advisorProjectionEpoch = 0
+  private collaborationGeneration = 0
+  private collaborationProjectionEpoch = 0
+  private confirmedCollaboration: CollaborationModeProjection | undefined
   private disposed = false
   private resolved = false
   private lastAdvisorProjection: AdvisorSettings | undefined
@@ -76,6 +89,8 @@ export class ModelDirectory {
   private readonly unsubscribeCatalog: () => void
   private readonly unsubscribeSelection: () => void
   private readonly unsubscribeAdvisor: () => void
+  private readonly unsubscribeCollaboration: (() => void) | undefined
+  private lastCollaborationProjection: CollaborationModeProjection | undefined
 
   /**
    * @param sessions - the session wire face (captured from the plugin's root connection).
@@ -84,21 +99,29 @@ export class ModelDirectory {
    * @param catalog - Host-generation catalog shared by every Session.
    * @param projected - durable model selection projected from Session history.
    * @param advisorProjected - durable advisor configuration projected from Session history.
+   * @param collaborationProjected - durable Team/Swarm selection projected from Session history.
    */
   constructor(
-    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode'>,
+    private readonly sessions: Pick<TypertClientRemote['session'], 'selectModel' | 'setAdvisorMode' | 'setCollaborationMode'>,
     private readonly sessionId: SessionId,
     private readonly available: () => boolean,
     private readonly catalog: ModelCatalogDirectory,
     private readonly projected: ObservableSnapshot<unknown>,
     private readonly advisorProjected: ObservableSnapshot<unknown>,
+    private readonly collaborationProjected?: ObservableSnapshot<unknown>,
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
     this.lastAdvisorProjection = advisorProjected.getSnapshot() as AdvisorSettings | undefined
     this.unsubscribeAdvisor = advisorProjected.subscribe(() => { this.syncAdvisor() })
+    this.lastCollaborationProjection = collaborationModeProjection(collaborationProjected?.getSnapshot())
+      ?? OFF_COLLABORATION
+    if (collaborationProjected !== undefined) {
+      this.unsubscribeCollaboration = collaborationProjected.subscribe(() => { this.syncCollaboration() })
+    }
     this.syncInputs()
     this.syncAdvisor()
+    this.syncCollaboration()
   }
 
   /**
@@ -133,6 +156,43 @@ export class ModelDirectory {
    */
   async setAdvisorMode(settings: AdvisorSettings): Promise<RemoteResult<void>> {
     return this.updateAdvisorMode(() => settings)
+  }
+
+  /**
+   * Persist this Session's Team/Swarm collaboration mode without interrupting work.
+   * @param mode - requested mutually exclusive collaboration mode.
+   * @returns the call outcome, including the original Remote failure.
+   */
+  async setCollaborationMode(mode: CollaborationMode): Promise<RemoteResult<void>> {
+    this.assertAvailable()
+    const generation = ++this.collaborationGeneration
+    const projectionEpoch = this.collaborationProjectionEpoch
+    this.store.update((state) => { state.collaborationPending = true })
+    let result: Awaited<ReturnType<typeof this.sessions.setCollaborationMode>>
+    try {
+      result = await this.sessions.setCollaborationMode({
+        sessionId: this.sessionId,
+        mode,
+      } satisfies SessionSetCollaborationModeRequest)
+    } catch (error) {
+      const remote = remoteErrorOf(error)
+      result = {
+        ok: false,
+        error: remote ?? (error instanceof Error
+          ? new RemoteError('gateway/internal', error.message, {})
+          : new RemoteError('gateway/internal', String(error), {})),
+      }
+    }
+    if (this.disposed || generation !== this.collaborationGeneration) {
+      return { ok: true, value: undefined }
+    }
+    this.store.update((state) => { state.collaborationPending = false })
+    if (!this.available()) return { ok: true, value: undefined }
+    if (!result.ok) return result
+    if (projectionEpoch !== this.collaborationProjectionEpoch) return { ok: true, value: undefined }
+    this.confirmedCollaboration = result.value
+    this.syncCollaboration()
+    return { ok: true, value: undefined }
   }
 
   /**
@@ -259,19 +319,25 @@ export class ModelDirectory {
     ++this.advisorSequence
     ++this.advisorEpoch
     ++this.advisorGeneration
+    ++this.collaborationGeneration
     // Drop the settled-write chain from the previous connection. A write that
     // is still awaiting a disconnected transport must not block newer settings
     // after reconnect; late settlements are ignored by the epochs above.
     this.advisorQueue = Promise.resolve()
     this.confirmed = null
     this.confirmedAdvisor = undefined
+    this.confirmedCollaboration = undefined
+    this.lastCollaborationProjection = collaborationModeProjection(this.collaborationProjected?.getSnapshot())
+      ?? OFF_COLLABORATION
     this.lastAdvisorProjection = this.advisorProjected.getSnapshot() as AdvisorSettings | undefined
     this.store.update((state) => {
       if (state.status === 'selecting') state.status = 'idle'
       state.error = null
+      state.collaborationPending = false
     })
     this.syncInputs()
     this.syncAdvisor()
+    this.syncCollaboration()
   }
 
   /** Scope teardown: late settlements lose write access to the store. */
@@ -281,10 +347,17 @@ export class ModelDirectory {
     ++this.advisorSequence
     ++this.advisorEpoch
     ++this.advisorGeneration
+    ++this.collaborationGeneration
     this.confirmedAdvisor = undefined
+    this.confirmedCollaboration = undefined
+    this.store.update((state) => {
+      state.collaboration = OFF_COLLABORATION
+      state.collaborationPending = false
+    })
     this.unsubscribeSelection()
     this.unsubscribeCatalog()
     this.unsubscribeAdvisor()
+    this.unsubscribeCollaboration?.()
   }
 
   private assertAvailable(): void {
@@ -335,6 +408,8 @@ export class ModelDirectory {
         status: catalog.status === 'error' ? 'error' : 'loading',
         error: catalog.error,
         advisor: this.store.getSnapshot().advisor,
+        collaboration: this.store.getSnapshot().collaboration,
+        collaborationPending: this.store.getSnapshot().collaborationPending,
       })
       return
     }
@@ -359,6 +434,8 @@ export class ModelDirectory {
       status,
       error: null,
       advisor: this.store.getSnapshot().advisor,
+      collaboration: this.store.getSnapshot().collaboration,
+      collaborationPending: this.store.getSnapshot().collaborationPending,
     })
   }
 
@@ -378,10 +455,36 @@ export class ModelDirectory {
     if (changed && !caughtUp) this.advisorProjectionEpoch += 1
     this.store.update((state) => { state.advisor = this.confirmedAdvisor ?? projected ?? { enabled: false } })
   }
+
+  private syncCollaboration(): void {
+    if (this.disposed) return
+    const projected = collaborationModeProjection(this.collaborationProjected?.getSnapshot())
+      ?? OFF_COLLABORATION
+    const changed = !sameCollaboration(this.lastCollaborationProjection, projected)
+    this.lastCollaborationProjection = projected
+    let caughtUp = false
+    if (this.confirmedCollaboration !== undefined) {
+      caughtUp = sameCollaboration(projected, this.confirmedCollaboration)
+      if (caughtUp || changed) this.confirmedCollaboration = undefined
+    }
+    if (changed && !caughtUp) this.collaborationProjectionEpoch += 1
+    this.store.update((state) => { state.collaboration = this.confirmedCollaboration ?? projected })
+  }
 }
 
 function modelSelectionProjection(value: unknown): ModelSelectionProjection | undefined {
   return value === undefined ? undefined : value as ModelSelectionProjection
+}
+
+function collaborationModeProjection(value: unknown): CollaborationModeProjection | undefined {
+  return value === undefined ? undefined : value as CollaborationModeProjection
+}
+
+function sameCollaboration(
+  left: CollaborationModeProjection | undefined,
+  right: CollaborationModeProjection | undefined,
+): boolean {
+  return left === right || (left !== undefined && right !== undefined && left.mode === right.mode)
 }
 
 /**

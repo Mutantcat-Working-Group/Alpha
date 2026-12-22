@@ -156,6 +156,10 @@
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
+.menuWide {
+  width: min(380px, calc(100vw - 32px));
+}
+
 .status,
 .empty {
   padding: 10px;
@@ -215,6 +219,65 @@
 .groups {
   min-height: 0;
   overflow-y: auto;
+}
+
+.rootScroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.collaborationDivider {
+  height: 0.5px;
+  margin: 4px 8px;
+  background: var(--dsw-alias-border-l1);
+}
+
+.collaborationGroup {
+  margin: 2px 0;
+}
+
+.collaborationHeading {
+  padding: 10px 12px 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.collaborationRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 0;
+}
+
+.collaborationRowDivider {
+  height: 0.5px;
+  margin: 0 12px;
+  background: var(--dsw-alias-border-l1);
+}
+
+.collaborationSwitch {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.collaborationOption {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.collaborationTitle {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
 }
 
 .group + .group {

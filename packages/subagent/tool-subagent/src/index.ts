@@ -398,6 +398,12 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
             required: true,
             description: wording.promptDescription,
           },
+          ...continuable ? {
+            name: {
+              type: 'string' as const,
+              description: 'Optional unique sibling name for a continuable child: lowercase letters, digits, and hyphens, starting with a letter. Omit to choose the next free agent-N name.',
+            },
+          } : {},
           ...modelSelectionEnabled ? {
             provider: {
               type: 'string' as const,
@@ -444,6 +450,7 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
                 properties: {
                   kind: { type: 'string', required: true, const: 'continuable' },
                   subagentId: { type: 'string', required: true },
+                  name: { type: 'string', required: true },
                 },
               },
               {
@@ -462,7 +469,7 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
             text: value.kind === 'background'
               ? `started background subagent job ${value.jobId}`
               : value.kind === 'continuable'
-                ? `started subagent ${value.subagentId}`
+                ? `started subagent ${value.name} (${value.subagentId})`
                 : outputValueText(value.output),
           }],
         },
@@ -533,8 +540,9 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
                 label: args.description,
                 request,
                 signal: exec.signal,
+                ...args.name === undefined ? {} : { name: args.name },
               })
-              return { kind: 'continuable' as const, subagentId: started.childId }
+              return { kind: 'continuable' as const, subagentId: started.childId, name: started.name }
             }
             const jobs = runtimeCtx.get('jobs')
             if (jobs === undefined) {

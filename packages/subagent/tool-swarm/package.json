@@ -31,6 +31,7 @@
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-brand": "workspace:^",
     "@mutantcat/dsh-commands": "workspace:^",
+    "@mutantcat/dsh-collaboration-mode": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-scope": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
@@ -43,6 +44,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@mutantcat/cordis": "workspace:^"
+    "@mutantcat/cordis": "workspace:^",
+    "@mutantcat/dsh-collaboration-mode": "workspace:^"
   }
 }

@@ -83,6 +83,7 @@ export type {} from './catalog.ts'
 export * from './out-of-process.ts'
 export { AssistantOutputFold, finalAssistantOutput } from './assistant-output.ts'
 export { SubagentRunId } from './types.ts'
+export { ROOT_AGENT_NAME, isAgentName } from './names.ts'
 export type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,
@@ -261,6 +262,41 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   async startContinuable(spec: ContinuableStartSpec): Promise<ContinuableStart> {
     return this.requireContinuations().startContinuable(spec)
+  }
+
+  /**
+   * Resolve the live subagent-tree root owning one exact live Agent. A normal
+   * root resolves to itself, a resident continuable descendant inherits its
+   * Activation's root even when an intermediate ancestor has left, and an
+   * independently restored delegated Agent is rejected.
+   * @param caller - exact live Agent selecting its subagent tree.
+   * @returns the exact live root Agent.
+   * @throws {SubagentError} `UNAUTHORIZED` when the caller is stale, has no
+   *   active runtime owner, or its retained root is no longer live, or
+   *   `CONTINUATION_UNAVAILABLE` when the continuation runtime is not bound.
+   */
+  rootOf(caller: Agent): Agent {
+    return this.requireContinuations().rootOf(caller)
+  }
+
+  /**
+   * Return model-facing names for one exact live subagent-tree member.
+   * @param agent - exact live root or resident descendant.
+   * @returns the member name and its direct creator's name.
+   */
+  namesOf(agent: Agent): { self: string; parent?: string } {
+    return this.requireContinuations().namesOf(agent)
+  }
+
+  /**
+   * Resolve a tree name, root name, or durable Session id.
+   * @param caller - exact live Agent selecting within its tree.
+   * @param target - root name, descendant path, or Session id.
+   * @param signal - cancellation for durable descendant discovery.
+   * @returns the matching durable Session id.
+   */
+  async resolveName(caller: Agent, target: string, signal?: AbortSignal): Promise<SessionId> {
+    return await this.requireContinuations().resolveName(caller, target, signal)
   }
 
   /**

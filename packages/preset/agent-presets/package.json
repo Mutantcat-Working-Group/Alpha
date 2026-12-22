@@ -57,6 +57,7 @@
     "@mutantcat/cordis-plugin-include": "workspace:^",
     "@mutantcat/cordis-plugin-loader": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
+    "@mutantcat/dsh-agent-team": "workspace:^",
     "@mutantcat/dsh-atomic-write": "workspace:^",
     "@mutantcat/dsh-invariants": "workspace:^",
     "@mutantcat/dsh-home-paths": "workspace:^",
@@ -66,6 +67,7 @@
     "@mutantcat/dsh-settings": "workspace:^",
     "@mutantcat/dsh-system-prompt": "workspace:^",
     "@mutantcat/dsh-tools": "workspace:^",
+    "@mutantcat/dsh-tool-agent-team": "workspace:^",
     "@mutantcat/dsh-typert-protocol": "workspace:^",
     "@mutantcat/cordis": "workspace:^"
   },
@@ -80,6 +82,7 @@
     "@mutantcat/cordis-plugin-include": "workspace:^",
     "@mutantcat/cordis-plugin-loader": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
+    "@mutantcat/dsh-agent-team": "workspace:^",
     "@mutantcat/dsh-agent-loop": "workspace:^",
     "@mutantcat/dsh-atomic-write": "workspace:^",
     "@mutantcat/dsh-invariants": "workspace:^",
@@ -92,6 +95,7 @@
     "@mutantcat/dsh-settings-file": "workspace:^",
     "@mutantcat/dsh-system-prompt": "workspace:^",
     "@mutantcat/dsh-tools": "workspace:^",
+    "@mutantcat/dsh-tool-agent-team": "workspace:^",
     "@mutantcat/dsh-typert-protocol": "workspace:^",
     "@mutantcat/cordis": "workspace:^"
   }

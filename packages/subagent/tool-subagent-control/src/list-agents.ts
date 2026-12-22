@@ -31,6 +31,8 @@ type ListAgentsEntry =
   | {
     readonly kind: 'child'
     readonly id: SessionId
+    readonly name?: string
+    readonly path?: string
     readonly label: string
     readonly status: 'running' | 'idle' | 'ready'
     readonly parent?: SessionId
@@ -66,9 +68,11 @@ function statusOf(agents: { get(id: SessionId): Agent | undefined }, id: Session
 function project(
   agents: { get(id: SessionId): Agent | undefined },
   entry: SubagentListEntry,
-  position?: Pick<SubagentDescendantListEntry, 'parentId' | 'depth'>,
+  position?: Pick<SubagentDescendantListEntry, 'parentId' | 'depth' | 'path'>,
 ): ListAgentsEntry | undefined {
-  const at = position === undefined ? {} : { parent: position.parentId, depth: position.depth }
+  const at = position === undefined
+    ? {}
+    : { parent: position.parentId, depth: position.depth, ...position.path === undefined ? {} : { path: position.path } }
   if (entry.kind === 'diagnostic') {
     return { kind: 'diagnostic', id: entry.id, reason: entry.reason, ...at }
   }
@@ -78,6 +82,7 @@ function project(
   return {
     kind: 'child',
     id: entry.id,
+    ...entry.name === undefined ? {} : { name: entry.name },
     label: entry.label,
     status: statusOf(agents, entry.id),
     ...at,
@@ -122,6 +127,8 @@ export function apply(ctx: Context): void {
               properties: {
                 kind: { type: 'string', required: true, enum: ['child'] },
                 id: { type: 'string', required: true },
+                name: { type: 'string' },
+                path: { type: 'string' },
                 label: { type: 'string', required: true },
                 status: { type: 'string', required: true, enum: ['running', 'idle', 'ready'] },
                 parent: { type: 'string' },
@@ -134,6 +141,8 @@ export function apply(ctx: Context): void {
               properties: {
                 kind: { type: 'string', required: true, enum: ['diagnostic'] },
                 id: { type: 'string', required: true },
+                name: { type: 'string' },
+                path: { type: 'string' },
                 reason: { type: 'string', required: true, enum: ['corrupt', 'unsupported', 'unavailable'] },
                 parent: { type: 'string' },
                 depth: { type: 'number' },
@@ -152,11 +161,12 @@ export function apply(ctx: Context): void {
               // A descendants row always carries its position; children rows
               // never render it. String() spans the schema-optional shape
               // without a dead fallback branch.
+              const address = entry.name === undefined ? entry.id : `${entry.name} (${entry.id})`
               const at = request.scope === 'descendants'
                 ? ` parent=${String(entry.parent)} depth=${String(entry.depth)}`
                 : ''
               return entry.kind === 'child'
-                ? `${entry.id} [${entry.status}]${at} — ${entry.label}`
+                ? `${address} [${entry.status}]${at} — ${entry.label}`
                 : `${entry.id} [diagnostic: ${entry.reason}]${at}`
             }).join('\n'),
         }]
@@ -181,7 +191,11 @@ export function apply(ctx: Context): void {
         case 'descendants': {
           const entries = await ctx.subagents.listDescendants(parent.id, exec.signal)
           return entries
-            .map(entry => project(ctx.agents, entry, entry))
+            .map(entry => project(ctx.agents, entry, {
+              parentId: entry.parentId,
+              depth: entry.depth,
+              ...entry.path === undefined ? {} : { path: entry.path },
+            }))
             .filter(entry => entry !== undefined)
         }
         /* v8 ignore next 2 -- the resolver normalizes the schema-validated closed scope before dispatch. */

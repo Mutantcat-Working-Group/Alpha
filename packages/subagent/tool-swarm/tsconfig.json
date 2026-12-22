@@ -15,6 +15,7 @@
     { "path": "../../core/tools" },
     { "path": "../../interaction/commands" },
     { "path": "../../session/session-projection" },
+    { "path": "../../settings/collaboration-mode" },
     { "path": "../subagent" },
     { "path": "../../util/brand" }
   ]

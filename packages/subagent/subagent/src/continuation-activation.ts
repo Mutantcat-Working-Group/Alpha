@@ -71,12 +71,21 @@ export interface Activation {
   /** The durable child this Activation is an epoch of. */
   readonly childId: SessionId
   /**
+   * Exact live root of this Activation's subagent tree. A root is inherited
+   * from the resident parent Activation, or is the parent itself when a normal
+   * root delegates; descendant Activations keep this reference even after an
+   * intermediate ancestor leaves the registry.
+   */
+  readonly root: Agent
+  /**
    * The durable direct parent, stored because settlement delivery must resolve
    * that parent after the child handle is gone. {@link ancestry} cannot answer
    * it: a `WeakSet` is not enumerable, and the child's own header is only
    * reachable through a handle disposal has already released.
    */
   readonly parentSession: SessionId
+  /** Complete root-relative name path; absent only for unnamed historical children. */
+  readonly path?: string
   /** The provider name recorded in the durable descriptor. */
   readonly provider: string
   /** The retained live Agent handle, disposed exactly once at settlement. */
@@ -110,6 +119,8 @@ export interface Activation {
 /** Inputs shared by fresh and resumed Activation materialization. */
 export interface MaterializeInputs {
   childId: SessionId
+  /** Reserved name path for a fresh child or recovered durable path on resume. */
+  path?: string
   provider: string
   parent: Agent
   /**
@@ -252,6 +263,43 @@ export class ContinuableActivationRegistry {
    */
   get(childId: SessionId): Activation | undefined {
     return this.resident.get(childId)
+  }
+
+  /**
+   * Resolve the live subagent-tree root for an exact live Agent. A resident
+   * Activation answers with its retained root even when its creator is no
+   * longer resident; an independently restored delegated Agent has no active
+   * runtime owner and is rejected.
+   * @param caller - exact live Agent selecting its subagent tree.
+   * @returns the exact live tree root.
+   * @throws {SubagentError} `UNAUTHORIZED` when the caller is stale, has no
+   *   active runtime owner, or its retained root is no longer live.
+   */
+  rootOf(caller: Agent): Agent {
+    if (this.ctx.agents.get(caller.id) !== caller) {
+      throw new SubagentError(
+        'subagent tree access requires the exact live caller',
+        'UNAUTHORIZED',
+      )
+    }
+    const delegated = this.isDelegated(caller)
+    const activation = this.resident.get(caller.id)
+    if (activation !== undefined && activation.handle.agent === caller) {
+      if (this.ctx.agents.get(activation.root.id) !== activation.root) {
+        throw new SubagentError(
+          `subagent tree root for "${caller.id}" is not live`,
+          'UNAUTHORIZED',
+        )
+      }
+      return activation.root
+    }
+    if (delegated || activation !== undefined) {
+      throw new SubagentError(
+        `agent "${caller.id}" has no active runtime owner`,
+        'UNAUTHORIZED',
+      )
+    }
+    return caller
   }
 
   /**
@@ -573,6 +621,12 @@ export class ContinuableActivationRegistry {
   materialize(inputs: MaterializeInputs): Promise<Activation> {
     this.assertAdmitting(inputs.parent)
     inputs.signal.throwIfAborted()
+    if (this.ctx.agents.get(inputs.parent.id) !== inputs.parent) {
+      throw new SubagentError(
+        `subagent tree access requires the exact live parent agent "${inputs.parent.id}"`,
+        'UNAUTHORIZED',
+      )
+    }
     const lineage = this.liveLineage(inputs.parent)
     const pool = this.resident.get(inputs.parent.id)?.pool ?? this.rootPool(inputs.parent)
     const releaseSlot = pool.reserve(this.maxActiveSubagents())
@@ -689,6 +743,32 @@ export class ContinuableActivationRegistry {
     return lineage
   }
 
+  /**
+   * Whether an Agent is delegated by its durable origin or by its own
+   * `subagent` descriptor, excluding a fork seed's inherited ancestor
+   * descriptor through `isOwnSeq`.
+   */
+  private isDelegated(agent: Agent): boolean {
+    if (agent.session.header.origin === 'subagent') return true
+    const identity = this.ctx.get('sessionProjections')?.stateOf(agent.session, 'subagent')?.identity
+    return identity !== undefined && agent.session.isOwnSeq(identity.seq)
+  }
+
+  /** Resolve the root inherited by one new or resumed Activation. */
+  private rootForMaterialization(parent: Agent): Agent {
+    const parentActivation = this.resident.get(parent.id)
+    if (parentActivation !== undefined && parentActivation.handle.agent === parent) {
+      return parentActivation.root
+    }
+    if (this.isDelegated(parent) || parentActivation !== undefined) {
+      throw new SubagentError(
+        `subagent parent "${parent.id}" has no active runtime owner`,
+        'UNAUTHORIZED',
+      )
+    }
+    return parent
+  }
+
   /** Return the teardown that closed continuable admission for this agent's lineage. */
   private closingTeardownFor(agent: Agent): Agent | 'manager' | undefined {
     if (this.draining) return 'manager'
@@ -774,6 +854,7 @@ export class ContinuableActivationRegistry {
     const { childId, provider, parent, create } = inputs
     const parentLineage = materialization.lineage
     inputs.signal.throwIfAborted()
+    const root = this.rootForMaterialization(parent)
     const setup = (childCtx: Context, child: Agent): void => {
       // Only fresh creation appends the descriptor and delegated policy after
       // the inherited marker; a cold resume replays those persisted events.
@@ -810,7 +891,9 @@ export class ContinuableActivationRegistry {
       pool,
       releaseSlot,
       childId,
+      root,
       parentSession: parent.id,
+      ...inputs.path === undefined ? {} : { path: inputs.path },
       provider,
       handle,
       inbox: new SubagentInbox(handle.agent),

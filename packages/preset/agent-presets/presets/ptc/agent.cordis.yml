@@ -186,6 +186,9 @@
         maxConcurrency: 5
         maxItems: 128
 
+    - id: tool-agent-team
+      name: '@mutantcat/dsh-tool-agent-team'
+
     - id: tool-subagent-control
       name: '@mutantcat/dsh-tool-subagent-control'
 

@@ -148,7 +148,7 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     await ctx.fiber.dispose()
   })
 
-  it.each(['aborted', 'error', 'completed'] as const)('restores follow-up priority from a %s turn', async (kind) => {
+  it.each(['aborted', 'error', 'max-tokens', 'completed'] as const)('restores follow-up priority from a %s turn', async (kind) => {
     const adapter = new MockAdapter([textResponse('first reply'), textResponse('second reply'), textResponse('third reply')])
     const { ctx } = await persistentHarness(adapter)
     try {
@@ -163,7 +163,9 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
         ? { kind: 'aborted', reason: { kind: 'user' } }
         : kind === 'error'
           ? { kind: 'error', error: { message: 'failed', code: 'SERVER' } }
-          : { kind: 'completed' } })
+          : kind === 'max-tokens'
+            ? { kind: 'max-tokens' }
+            : { kind: 'completed' } })
       await seedStoredSession(ctx, id, session.snapshotEvents())
       const { agent } = await ctx.agents.resume({
         resumeSessionId: id, agentOptions: { provider: 'mock', model: 'mock' },

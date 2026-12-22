@@ -15,6 +15,7 @@
     { "path": "../../core/agent" },
     { "path": "../../typert/protocol" },
     { "path": "../../subagent/subagent" },
+    { "path": "../../subagent/agent-team" },
     { "path": "../../session/session-persistence" },
     { "path": "../../session/session-projection" },
     { "path": "../../runtime-diagnostics/invariants" }

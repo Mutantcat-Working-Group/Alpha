@@ -161,6 +161,22 @@ export type PresetTrust = 'system' | 'user'
 
 来源：[`packages/preset/agent-presets/src/preset.ts:52`](../packages/preset/agent-presets/src/preset.ts)
 
+<a id="mutantcatdsh-agent-team"></a>
+
+## `@mutantcat/dsh-agent-team`
+
+需要：`agents` · `sessions` · `sessionProjections` · `subagents`
+
+```ts config-catalog
+/** Team-service deployment limits. */
+export interface Config {
+  /** Maximum non-deleted tasks retained by one Team. */
+  readonly maxTasks?: number
+}
+```
+
+来源：[`packages/subagent/agent-team/src/types.ts:121`](../packages/subagent/agent-team/src/types.ts)
+
 <a id="mutantcatdsh-agent-tool-presentation"></a>
 
 ## `@mutantcat/dsh-agent-tool-presentation`
@@ -222,7 +238,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/api/session-controller/src/index.ts:86`](../packages/api/session-controller/src/index.ts)
+来源：[`packages/api/session-controller/src/index.ts:87`](../packages/api/session-controller/src/index.ts)
 
 <a id="mutantcatdsh-api-settings-controller"></a>
 
@@ -859,7 +875,7 @@ export interface Config {
 
 ## `@mutantcat/dsh-experimental-tool-agent-team`
 
-需要：`agents` · `agentTeams` · `tools` · `systemPrompt`
+需要：`agents` · `experimentalAgentTeams` · `tools` · `systemPrompt`
 
 ```ts config-catalog
 /** Tool routing configuration. */
@@ -2778,7 +2794,7 @@ export interface Config {
 }
 ```
 
-来源： [`packages/subagent/subagent/src/index.ts:190`](../packages/subagent/subagent/src/index.ts)
+来源： [`packages/subagent/subagent/src/index.ts:191`](../packages/subagent/subagent/src/index.ts)
 
 <a id="mutantcatdsh-subagent-acp"></a>
 
@@ -3117,6 +3133,19 @@ export type TokenMeterConfig = Record<string, never>
 ```
 
 来源：[`packages/llm/token-meter/src/types.ts:13`](../packages/llm/token-meter/src/types.ts)
+
+<a id="mutantcatdsh-tool-agent-team"></a>
+
+## `@mutantcat/dsh-tool-agent-team`
+
+需要：`agentTeams` · `subagents` · `sessionProjections` · `tools` · `systemPrompt` · `agents`
+
+```ts config-catalog
+/** The Team tool plugin takes no configuration. */
+export type Config = Record<never, never>
+```
+
+来源：[`packages/subagent/tool-agent-team/src/index.ts:37`](../packages/subagent/tool-agent-team/src/index.ts)
 
 <a id="mutantcatdsh-tool-bash"></a>
 
@@ -3486,7 +3515,7 @@ Depends on: [`AgentOptions`](subsystems/core.zh.md)
 
 ## `@mutantcat/dsh-tool-swarm`
 
-需要：`tools` · `subagents` · `sessionProjections` · `agents`
+需要：`tools` · `subagents` · `sessionProjections` · `agents` · `sessions`
 
 ```ts config-catalog
 /** Deployment-owned swarm limits. */
@@ -3500,7 +3529,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/subagent/tool-swarm/src/index.ts:29`](../packages/subagent/tool-swarm/src/index.ts)
+来源：[`packages/subagent/tool-swarm/src/index.ts:34`](../packages/subagent/tool-swarm/src/index.ts)
 
 <a id="mutantcatdsh-tool-terminal"></a>
 
@@ -3986,7 +4015,7 @@ export interface Config {
 - `@mutantcat/dsh-tool-ask-user` — 需要 `tools` · `userInteraction`（[`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts)）
 - `@mutantcat/dsh-tool-call-timeout-policy` — 需要 `tools`（[`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts)）
 - `@mutantcat/dsh-tool-cordis` — 需要 `tools` · `systemPrompt` · `cordisInspect`（[`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts)）
-- `@mutantcat/dsh-tool-subagent-control` — 需要 `tools` · `subagents`（[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)）
+- `@mutantcat/dsh-tool-subagent-control` — 需要 `tools` · `subagents` · `agents`（[`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)）
 - `@mutantcat/dsh-user-questions`（[`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts)）
 - `@mutantcat/dsh-webhook` — 需要 `agents` · `agentDefaultModel` · `agentPresets` · `llm` · `permissionPresets` · `sessionTitle` · `workspaceRegistry`（[`packages/webhook/webhook/src/index.ts`](../packages/webhook/webhook/src/index.ts)）
 - `@mutantcat/dsh-workspace` — 需要 `storageDomain` · `sessionPersistence`（[`packages/workspace/workspace/src/index.ts`](../packages/workspace/workspace/src/index.ts)）
@@ -4030,6 +4059,7 @@ export interface Config {
 - `@mutantcat/dsh-client-ui-slots`（[`packages/client/ui-slots/src/index.ts`](../packages/client/ui-slots/src/index.ts)）
 - `@mutantcat/dsh-client-web`（[`packages/client/web/src/index.ts`](../packages/client/web/src/index.ts)）
 - `@mutantcat/dsh-cmdline`（[`packages/boot/cmdline/src/index.ts`](../packages/boot/cmdline/src/index.ts)）
+- `@mutantcat/dsh-collaboration-mode`（[`packages/settings/collaboration-mode/src/index.ts`](../packages/settings/collaboration-mode/src/index.ts)）
 - `@mutantcat/dsh-deque`（[`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts)）
 - `@mutantcat/dsh-experimental-agent-team-profile`（[`packages/experimental/agent-team-profile/src/index.ts`](../packages/experimental/agent-team-profile/src/index.ts)）
 - `@mutantcat/dsh-experimental-agent-team-web-profile`（[`packages/experimental/agent-team-web-profile/src/index.ts`](../packages/experimental/agent-team-web-profile/src/index.ts)）

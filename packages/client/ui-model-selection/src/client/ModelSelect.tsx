@@ -26,12 +26,13 @@ import clsx from 'clsx'
 import type { ModelReasoningEffort, ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import {
   IconCheckOutline16, IconChevronDownOutline14, IconChevronRightOutline14,
-  IconDataOutline16, IconWarningOutline16, Toast,
+  IconDataOutline16, IconWarningOutline16, Switch, Toast, Tooltip,
 } from '@mutantcat/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, TranslateNS } from '@mutantcat/dsh-client-ui-slots'
 import { remoteErrorOf } from '@mutantcat/dsh-typert-protocol'
 import type { ModelSelectInjected, ModelSelectSeat } from './slots.ts'
 import type { ModelDirectoryState } from './directory.ts'
+import type { CollaborationMode } from '@mutantcat/dsh-collaboration-mode/types'
 import css from './ModelSelect.module.css'
 
 /** Which pane the dropdown shows: the two-row root or one drilled-in list. */
@@ -66,7 +67,7 @@ const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
  */
 export function ModelSelect(
   {
-    locked, useAvailable, directory, load, select, setAdvisorModel, t,
+    locked, useAvailable, directory, load, select, setAdvisorModel, setCollaborationMode, t,
   }:
   InjectFace<ModelSelectInjected> & { locked: boolean } & PropsLocale<'model'>,
 ) {
@@ -158,6 +159,7 @@ export function ModelSelect(
       })),
     ], [advisorReasoning, t])
   const busy = state.status === 'selecting'
+  const collaborationPending = state.collaborationPending
 
   const reload = (): void => {
     lastActionRef.current = 'load'
@@ -188,7 +190,7 @@ export function ModelSelect(
   // the pane left.
   const paneFocus = useRef<'drill' | 'model' | 'effort' | null>(null)
   const menuItems = (): HTMLButtonElement[] => Array.from(
-    menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled])') ?? [],
+    menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled]), [role="menuitemradio"]:not([disabled]), [role="switch"]:not([disabled])') ?? [],
   )
   useEffect(() => {
     const intent = paneFocus.current
@@ -408,6 +410,25 @@ export function ModelSelect(
     })
   }
 
+  const settleCollaboration = (error: unknown): void => {
+    if (error === undefined) return
+    const remote = remoteErrorOf(error)
+    const message = remote === undefined
+      ? error instanceof Error ? error.message : JSON.stringify(error)
+      : remote.code === 'session/writer-held'
+        ? t('error.sessionInUse')
+        : `${remote.code}: ${remote.message}`
+    toastSeq.current += 1
+    setToast({
+      seq: toastSeq.current,
+      text: t('collaboration.error', { message }),
+    })
+  }
+
+  const chooseCollaboration = (mode: CollaborationMode): void => {
+    void setCollaborationMode(mode).then(() => undefined, settleCollaboration)
+  }
+
   const chooseExecutor = (selection: ModelSelection): void => {
     if (state.current?.provider === selection.provider && state.current.model === selection.model) {
       close(true)
@@ -566,14 +587,14 @@ export function ModelSelect(
         <div
           ref={menuRef}
           id={`${id}-menu`}
-          className={css.menu}
+          className={clsx(css.menu, pane === 'root' && css.menuWide)}
           style={menuPos ?? MEASURE_STYLE}
           role="menu"
           aria-label={t('menu.aria')}
-          aria-busy={state.status === 'loading' || activeBusy}
+          aria-busy={state.status === 'loading' || activeBusy || collaborationPending}
         >
           {pane === 'root' && (
-            <>
+            <div className={css.rootScroll}>
               <button type="button" role="menuitem" className={css.cell} onClick={() => { drill('model') }}>
                 <span className={css.cellLabel}>{t('menu.model')}</span>
                 <span className={css.cellValue}>{activeModelLabel}</span>
@@ -586,7 +607,46 @@ export function ModelSelect(
                   <IconChevronRightOutline14 className={css.cellChevron} />
                 </button>
               )}
-            </>
+              <div className={css.collaborationDivider} aria-hidden="true" />
+              <div
+                role="group"
+                aria-labelledby={`${id}-collaboration`}
+                className={css.collaborationGroup}
+              >
+                <div id={`${id}-collaboration`} className={css.collaborationHeading}>
+                  {t('collaboration.heading')}
+                </div>
+                <div className={css.collaborationRow}>
+                  <Tooltip label={t('collaboration.team.description')} side="top" maxWidth={280}>
+                    <div className={css.collaborationOption}>
+                      <span className={css.collaborationTitle}>{t('collaboration.team.title')}</span>
+                      <Switch
+                        label={t('collaboration.team.title')}
+                        checked={state.collaboration.mode === 'team'}
+                        disabled={collaborationPending}
+                        className={css.collaborationSwitch}
+                        onChange={(next) => { chooseCollaboration(next ? 'team' : 'off') }}
+                      />
+                    </div>
+                  </Tooltip>
+                </div>
+                <div className={css.collaborationRowDivider} aria-hidden="true" />
+                <div className={css.collaborationRow}>
+                  <Tooltip label={t('collaboration.swarm.description')} side="top" maxWidth={280}>
+                    <div className={css.collaborationOption}>
+                      <span className={css.collaborationTitle}>{t('collaboration.swarm.title')}</span>
+                      <Switch
+                        label={t('collaboration.swarm.title')}
+                        checked={state.collaboration.mode === 'swarm'}
+                        disabled={collaborationPending}
+                        className={css.collaborationSwitch}
+                        onChange={(next) => { chooseCollaboration(next ? 'swarm' : 'off') }}
+                      />
+                    </div>
+                  </Tooltip>
+                </div>
+              </div>
+            </div>
           )}
 
           {pane === 'model' && (

@@ -117,7 +117,7 @@ describe('dsh-tool-subagent-control', () => {
     expect(schemas[0]!.description).toContain('direct continuable child')
     expect(schemas[0]!.description).toContain('If you are a resident continuable child')
     expect(props.agent_id).toMatchObject({
-      description: 'The agent id of your direct continuable child, or your direct parent when you are a resident continuable child.',
+      description: 'The name or agent id of your direct continuable child, or your direct parent when you are a resident continuable child.',
     })
   })
 
@@ -298,7 +298,7 @@ describe('dsh-tool-subagent-control', () => {
       message: 'hello?',
     }, parent)
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('unavailable')
+    expect(text(result)).toContain('not in this subagent tree')
   })
 
   it('rejects a caller that is not the child\'s durable direct parent', async () => {
@@ -317,7 +317,7 @@ describe('dsh-tool-subagent-control', () => {
       message: 'mine now',
     }, stranger)
     expect(result.isError).toBe(true)
-    expect(text(result)).toContain('another parent session')
+    expect(text(result)).toContain('not in this subagent tree')
   })
 
   it('fails loud when invoked without a calling agent', async () => {
@@ -335,15 +335,17 @@ describe('dsh-tool-subagent-control', () => {
     const fiber = await ctx.plugin(tool)
     expect(ctx.tools.schemas().some(schema => schema.name === 'send_message')).toBe(true)
     expect(ctx.tools.schemas().some(schema => schema.name === 'interrupt_agent')).toBe(true)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'wait_agent')).toBe(true)
     await fiber.dispose()
     expect(ctx.tools.schemas().some(schema => schema.name === 'send_message')).toBe(false)
     expect(ctx.tools.schemas().some(schema => schema.name === 'interrupt_agent')).toBe(false)
+    expect(ctx.tools.schemas().some(schema => schema.name === 'wait_agent')).toBe(false)
   })
 
   it('has the namespace-plugin export shape (no stray default)', () => {
     expect('default' in tool).toBe(false)
     expect(tool.name).toBe('tool-subagent-control')
-    expect(tool.inject).toEqual(['tools', 'subagents'])
+    expect(tool.inject).toEqual(['tools', 'subagents', 'agents'])
     expect(typeof tool.apply).toBe('function')
   })
 })

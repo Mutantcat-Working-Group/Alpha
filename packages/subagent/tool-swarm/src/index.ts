@@ -16,6 +16,11 @@ import type { Session } from '@mutantcat/dsh-session'
 import type { ProjectionDefinition } from '@mutantcat/dsh-session-projection'
 import { defineTool, type ToolDefinition } from '@mutantcat/dsh-tools'
 import type { SubagentRun } from '@mutantcat/dsh-subagent'
+import {
+  collaborationModeProjectionDefinition,
+  type CollaborationMode,
+} from '@mutantcat/dsh-collaboration-mode'
+import { writeCollaborationMode } from '@mutantcat/dsh-collaboration-mode/write'
 
 export type * from './types.ts'
 
@@ -23,7 +28,7 @@ export type * from './types.ts'
 export const name = 'tool-swarm'
 
 /** Required services for mode state, commands, and child runs. */
-export const inject = ['tools', 'subagents', 'sessionProjections', 'agents']
+export const inject = ['tools', 'subagents', 'sessionProjections', 'agents', 'sessions']
 
 /** Deployment-owned swarm limits. */
 export interface Config {
@@ -45,29 +50,37 @@ export const Config: z<Config> = z.object({
 /** Exact model-facing tool name. */
 export const AGENT_SWARM = 'AgentSwarm'
 
-const stateSchema = zod.object({ active: zod.boolean() }).strict()
+const wireStateSchema = zod.object({ active: zod.boolean() }).strict()
+const stateSchema = zod.object({
+  active: zod.boolean(),
+  inheritedEventCount: zod.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+}).strict()
 
-declare module '@mutantcat/dsh-session/types' {
-  interface SessionEventMap {
-    /** Whole-value replacement of this Session's swarm mode. */
-    'swarm/mode': { active: boolean }
-  }
+/** Whether the shared durable collaboration mode selects Swarm. */
+function sharedSwarmMode(ctx: Context, session: Session): boolean {
+  return ctx.sessionProjections.stateOf(session, 'collaborationMode')?.mode === 'swarm'
 }
 
 /** Fold logged swarm state; sessions without a mode event start inactive. */
 export const swarmProjectionDefinition = {
   key: 'swarm',
   stateSchema,
-  init: () => ({ active: false }),
-  apply: (state, event) => event.type === 'swarm/mode'
-    ? { active: event.data.active }
-    : state,
+  init: (_header, inheritedEventCount) => ({ active: false, inheritedEventCount }),
+  apply: (state, event) => {
+    if (event.seq < state.inheritedEventCount) return state
+    if (event.type === 'swarm/mode') return state.active === event.data.active ? state : { ...state, active: event.data.active }
+    if (event.type === 'collaboration/mode') {
+      const active = event.data.mode === 'swarm'
+      return state.active === active ? state : { ...state, active }
+    }
+    return state
+  },
   wire: {
-    viewSchema: stateSchema,
+    viewSchema: wireStateSchema,
     view: state => state.active ? { active: true } : { active: false },
   },
-  stateVersion: 1,
-} satisfies ProjectionDefinition<'swarm', { active: boolean }>
+  stateVersion: 3,
+} satisfies ProjectionDefinition<'swarm', { active: boolean; inheritedEventCount: number }>
 
 /** One member's aggregate result, retained in original item order. */
 export interface MemberResult {
@@ -222,6 +235,7 @@ async function executeItem(
       if (!owner.controller.signal.aborted) throw settledStartup.reason
       return {
         index, item, prompt, status: 'aborted', output: '',
+        /* v8 ignore next 3 -- waitForStart normalizes every provider rejection to Error. */
         diagnostic: settledStartup.reason instanceof Error
           ? settledStartup.reason.message
           : String(settledStartup.reason),
@@ -395,7 +409,7 @@ export function createSwarmTool(
       const agent = exec.agent
       if (agent === undefined || agent.id !== parent.id) throw new Error('AgentSwarm requires its owning agent')
       if (owner.disposed || owner.controller.signal.aborted) throw new Error('AgentSwarm owner is disposed')
-      if (ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active !== true) {
+      if (!sharedSwarmMode(ctx, agent.session)) {
         throw new Error('AgentSwarm is only available while swarm mode is active')
       }
       if (!args.prompt_template.includes('{{item}}')) {
@@ -467,12 +481,15 @@ export function createSwarmTool(
  */
 export function apply(ctx: Context, config: Config, session?: Session): void {
   const limits = resolveLimits(config)
+  ctx.effect(
+    () => ctx.sessionProjections.register(collaborationModeProjectionDefinition),
+    'tool-swarm: collaboration projection',
+  )
   ctx.effect(() => ctx.sessionProjections.register(swarmProjectionDefinition), 'tool-swarm: projection')
   const compositionScope: ScopeKey | undefined = scopeOf(ctx)
   const installs = new WeakMap<Agent, ReturnType<Context['inject']>>()
   const owners = new WeakMap<Agent, SwarmOwner>()
   const reconciling = new WeakMap<Agent, Promise<void>>()
-  const uninstalls = new WeakMap<Agent, Map<ReturnType<Context['inject']>, Promise<void>>>()
   const ownerCleanups = new WeakMap<Agent, Promise<void>>()
   const pendingUninstalls = new Set<Promise<void>>()
   const pendingOwnerCleanups = new Set<Promise<void>>()
@@ -488,27 +505,8 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
   const active = (agent: Agent): boolean =>
     agent.session.header.origin !== 'subagent'
     && ctx.subagents.getProvider(limits.provider) !== undefined
-    && ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
+    && sharedSwarmMode(ctx, agent.session)
   const stopped = (agent: Agent): boolean => disposed || removed.has(agent) || !belongs(agent)
-  /** Remove one completed disposal from its per-Agent bookkeeping. */
-  const finishUninstall = (
-    agent: Agent,
-    byFiber: Map<ReturnType<Context['inject']>, Promise<void>>,
-    fiber: ReturnType<Context['inject']>,
-    operation: Promise<void>,
-  ): void => {
-    byFiber.delete(fiber)
-    if (byFiber.size === 0) uninstalls.delete(agent)
-    pendingUninstalls.delete(operation)
-  }
-  /** Reuse one disposal map for an Agent's tool fibers. */
-  const getUninstallMap = (agent: Agent): Map<ReturnType<Context['inject']>, Promise<void>> => {
-    const existing = uninstalls.get(agent)
-    if (existing !== undefined) return existing
-    const created = new Map<ReturnType<Context['inject']>, Promise<void>>()
-    uninstalls.set(agent, created)
-    return created
-  }
   const cleanupOwner = (agent: Agent): Promise<void> => {
     const pending = ownerCleanups.get(agent)
     if (pending !== undefined) return pending
@@ -516,23 +514,19 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
     if (owner === undefined) return Promise.resolve()
     owners.delete(agent)
     const operation = owner.cleanup().finally(() => {
-      if (ownerCleanups.get(agent) === operation) ownerCleanups.delete(agent)
+      ownerCleanups.delete(agent)
       pendingOwnerCleanups.delete(operation)
     })
     ownerCleanups.set(agent, operation)
     pendingOwnerCleanups.add(operation)
     return operation
   }
-  const uninstall = (agent: Agent, fiber: ReturnType<Context['inject']>): Promise<void> => {
-    const byFiber = getUninstallMap(agent)
-    const pending = byFiber.get(fiber)
-    if (pending !== undefined) return pending
+  const uninstall = (_agent: Agent, fiber: ReturnType<Context['inject']>): Promise<void> => {
     const operation = Promise.resolve()
       .then(() => fiber.dispose())
       .finally(() => {
-        finishUninstall(agent, byFiber, fiber, operation)
+        pendingUninstalls.delete(operation)
       })
-    byFiber.set(fiber, operation)
     pendingUninstalls.add(operation)
     return operation
   }
@@ -606,11 +600,11 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
     return operation
   }
   ctx.on('session/event', (changed, event) => {
-    if (event.type !== 'swarm/mode') return
+    if (event.type !== 'swarm/mode' && event.type !== 'collaboration/mode') return
     for (const agent of ctx.agents.list()) {
       if (agent.session === changed) void reconcile(agent)
     }
-  })
+  }, { global: true })
   ctx.on('subagent/provider-added', (provider) => {
     if (provider.name === limits.provider) {
       for (const agent of ctx.agents.list()) void reconcile(agent)
@@ -618,7 +612,7 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
   })
   /** Dispose a failed install before propagating its original error. */
   async function disposeFailedInstall(agent: Agent, fiber: ReturnType<Context['inject']>): Promise<void> {
-    if (installs.get(agent) === fiber) installs.delete(agent)
+    installs.delete(agent)
     await uninstall(agent, fiber).catch((disposeError: unknown) => {
       ctx.logger.warn(`tool-swarm: failed to dispose AgentSwarm after install error: ${String(disposeError)}`)
     })
@@ -630,8 +624,6 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
   })
   ctx.on('agent/created', async ({ agent }) => {
     removed.delete(agent)
-    const pendingRemovals = uninstalls.get(agent)
-    if (pendingRemovals !== undefined) await Promise.allSettled([...pendingRemovals.values()])
     await reconcile(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {
@@ -661,22 +653,20 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
     await Promise.allSettled([...pendingReconciles])
     const liveAgents = ctx.agents.list()
     const entries: { agent: Agent; fiber: ReturnType<Context['inject']> }[] = []
-    const ownedAgents: Agent[] = []
     for (const agent of liveAgents) {
       const entry = installs.get(agent)
       if (entry !== undefined) entries.push({ agent, fiber: entry })
-      if (owners.has(agent)) ownedAgents.push(agent)
     }
-    const owned = ownedAgents.flatMap((agent) => {
+    const owned = liveAgents.flatMap((agent) => {
       const owner = owners.get(agent)
-      return owner === undefined ? [] : [{ agent, owner }]
+      return owner === undefined ? [] : [owner]
     })
     await Promise.allSettled([
       ...pendingUninstalls,
       ...pendingOwnerCleanups,
       ...pendingCleanups,
       ...entries.map(({ agent, fiber }) => uninstall(agent, fiber)),
-      ...owned.map(owner => owner.owner.cleanup()),
+      ...owned.map(owner => owner.cleanup()),
     ])
   }, 'tool-swarm: dynamic tools')
   for (const agent of ctx.agents.list()) void reconcile(agent)
@@ -688,16 +678,46 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
       description: 'Turn swarm mode on or off',
       input: { hint: '[on|off]' },
       handler: async ({ agent, rawInput }) => {
+        if (agent.session.header.origin === 'subagent') {
+          return { kind: 'error', text: 'Switch collaboration mode from the root session.' }
+        }
         const argument = rawInput.trim()
         if (argument !== '' && argument !== 'on' && argument !== 'off') {
           return { kind: 'error', text: 'Usage: /swarm [on|off]' }
         }
-        const current = ctx.sessionProjections.stateOf(agent.session, 'swarm')?.active === true
-        if (argument === '') return { kind: 'success', text: `Swarm mode is ${current ? 'on' : 'off'}.` }
-        const target = argument === 'on'
-        if (target !== current) agent.session.appendIgnorable('swarm/mode', { active: target })
+        const mode = ctx.sessionProjections.stateOf(agent.session, 'collaborationMode')?.mode ?? 'off'
+        if (argument === '') {
+          return {
+            kind: 'success',
+            text: mode === 'swarm'
+              ? 'Swarm mode is on.'
+              : mode === 'team'
+                ? 'Swarm mode is off (Agent Teams is on).'
+                : 'Swarm mode is off.',
+          }
+        }
+        const selected = (current: CollaborationMode): CollaborationMode =>
+          argument === 'on' ? 'swarm' : current === 'swarm' ? 'off' : current
+        let targetMode: CollaborationMode = mode
+        let persistenceError: string | undefined
+        try {
+          const result = await writeCollaborationMode(
+            agent.session,
+            ctx.sessions,
+            ctx.sessionProjections,
+            selected,
+          )
+          targetMode = result.mode
+          if (!result.participated) {
+            persistenceError = 'Swarm mode changed, but persistence was not confirmed.'
+          }
+        }
+        catch (error: unknown) {
+          persistenceError = `Swarm mode changed, but persistence was not confirmed: ${String(error)}`
+        }
         await reconcile(agent)
-        return { kind: 'success', text: `Swarm mode ${target ? 'on' : 'off'}.` }
+        if (persistenceError !== undefined) return { kind: 'error', text: persistenceError }
+        return { kind: 'success', text: `Swarm mode ${targetMode === 'swarm' ? 'on' : 'off'}.` }
       },
     })
   })
@@ -705,10 +725,8 @@ export function apply(ctx: Context, config: Config, session?: Session): void {
 
 /** Abort and dispose every started member, then wait for owned settlement. */
 async function disposeOwner(owner: SwarmOwner): Promise<void> {
-  if (!owner.disposed) {
-    owner.disposed = true
-    owner.controller.abort()
-  }
+  owner.disposed = true
+  owner.controller.abort()
   const starting = [...owner.starting]
   const runs = [...owner.runs.values()]
   await Promise.allSettled([

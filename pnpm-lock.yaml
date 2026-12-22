@@ -187,6 +187,9 @@ importers:
       '@mutantcat/dsh-agent-instructions':
         specifier: workspace:^
         version: link:../../packages/context/agent-instructions
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../../packages/subagent/agent-team
       '@mutantcat/dsh-agent-tool-presentation':
         specifier: workspace:^
         version: link:../../packages/core/agent-tool-presentation
@@ -319,6 +322,9 @@ importers:
       '@mutantcat/dsh-token-meter':
         specifier: workspace:^
         version: link:../../packages/llm/token-meter
+      '@mutantcat/dsh-tool-agent-team':
+        specifier: workspace:^
+        version: link:../../packages/subagent/tool-agent-team
       '@mutantcat/dsh-tool-ask-user':
         specifier: workspace:^
         version: link:../../packages/interaction/tool-ask-user
@@ -1052,6 +1058,9 @@ importers:
       '@mutantcat/dsh-brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../settings/collaboration-mode
       '@mutantcat/dsh-deque':
         specifier: workspace:^
         version: link:../../util/deque
@@ -1647,6 +1656,9 @@ importers:
       '@mutantcat/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../core/agent-loop
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../../subagent/agent-team
       '@mutantcat/dsh-api-gateway':
         specifier: workspace:^
         version: link:../../api/gateway
@@ -3540,6 +3552,9 @@ importers:
       '@mutantcat/dsh-client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../settings/collaboration-mode
       '@mutantcat/dsh-session':
         specifier: workspace:^
         version: link:../../core/session
@@ -6367,6 +6382,9 @@ importers:
 
   packages/experimental/agent-team:
     dependencies:
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../../subagent/agent-team
       '@mutantcat/dsh-brand':
         specifier: workspace:^
         version: link:../../util/brand
@@ -8932,6 +8950,9 @@ importers:
       '@mutantcat/dsh-agent-loop':
         specifier: workspace:^
         version: link:../../core/agent-loop
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../../subagent/agent-team
       '@mutantcat/dsh-app-boot':
         specifier: workspace:^
         version: link:../../boot/app-boot
@@ -8965,6 +8986,9 @@ importers:
       '@mutantcat/dsh-system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
+      '@mutantcat/dsh-tool-agent-team':
+        specifier: workspace:^
+        version: link:../../subagent/tool-agent-team
       '@mutantcat/dsh-tools':
         specifier: workspace:^
         version: link:../../core/tools
@@ -10085,6 +10109,22 @@ importers:
         specifier: workspace:^
         version: link:../../session/session-projection
 
+  packages/settings/collaboration-mode:
+    dependencies:
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@mutantcat/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../session/session-projection
+
   packages/settings/settings:
     dependencies:
       '@mutantcat/dsh-util-values':
@@ -10942,6 +10982,40 @@ importers:
         specifier: workspace:^
         version: link:../../core/tools
 
+  packages/subagent/agent-team:
+    dependencies:
+      '@mutantcat/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@mutantcat/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../settings/collaboration-mode
+      '@mutantcat/dsh-llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@mutantcat/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../session/session-projection
+      '@mutantcat/dsh-subagent':
+        specifier: workspace:^
+        version: link:../subagent
+      '@mutantcat/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/subagent/subagent:
     dependencies:
       '@mutantcat/dsh-brand':
@@ -11466,6 +11540,46 @@ importers:
         specifier: workspace:^
         version: link:../tool-subagent
 
+  packages/subagent/tool-agent-team:
+    dependencies:
+      '@mutantcat/dsh-agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../agent-team
+      '@mutantcat/dsh-brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../settings/collaboration-mode
+      '@mutantcat/dsh-scope':
+        specifier: workspace:^
+        version: link:../../core/scope
+      '@mutantcat/dsh-session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@mutantcat/dsh-session-projection':
+        specifier: workspace:^
+        version: link:../../session/session-projection
+      '@mutantcat/dsh-subagent':
+        specifier: workspace:^
+        version: link:../subagent
+      '@mutantcat/dsh-system-prompt':
+        specifier: workspace:^
+        version: link:../../core/system-prompt
+      '@mutantcat/dsh-tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@mutantcat/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@mutantcat/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/subagent/tool-subagent:
     dependencies:
       '@mutantcat/schemastery':
@@ -11621,6 +11735,9 @@ importers:
       '@mutantcat/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../settings/collaboration-mode
 
   packages/subprocess/subprocess:
     devDependencies:
@@ -12833,6 +12950,9 @@ importers:
       '@mutantcat/dsh-agent-presets':
         specifier: workspace:^
         version: link:../../packages/preset/agent-presets
+      '@mutantcat/dsh-agent-team':
+        specifier: workspace:^
+        version: link:../../packages/subagent/agent-team
       '@mutantcat/dsh-agent-tool-presentation':
         specifier: workspace:^
         version: link:../../packages/core/agent-tool-presentation
@@ -12887,6 +13007,9 @@ importers:
       '@mutantcat/dsh-cmdline':
         specifier: workspace:^
         version: link:../../packages/boot/cmdline
+      '@mutantcat/dsh-collaboration-mode':
+        specifier: workspace:^
+        version: link:../../packages/settings/collaboration-mode
       '@mutantcat/dsh-command-compact':
         specifier: workspace:^
         version: link:../../packages/compaction/command-compact
@@ -13160,6 +13283,9 @@ importers:
       '@mutantcat/dsh-token-meter':
         specifier: workspace:^
         version: link:../../packages/llm/token-meter
+      '@mutantcat/dsh-tool-agent-team':
+        specifier: workspace:^
+        version: link:../../packages/subagent/tool-agent-team
       '@mutantcat/dsh-tool-ask-user':
         specifier: workspace:^
         version: link:../../packages/interaction/tool-ask-user

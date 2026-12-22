@@ -311,6 +311,17 @@ export interface SessionSetAdvisorModeValue {
   readonly settings: AdvisorSettings
 }
 
+/** Session-local Team/Swarm collaboration request. */
+export interface SessionSetCollaborationModeRequest {
+  readonly sessionId: SessionId
+  readonly mode: 'off' | 'team' | 'swarm'
+}
+
+/** Accepted Session-local Team/Swarm collaboration state. */
+export interface SessionSetCollaborationModeValue {
+  readonly mode: 'off' | 'team' | 'swarm'
+}
+
 /** Accepted model selection after Host resolution. */
 export interface SessionSelectModelValue {
   readonly selected: ModelSelection

@@ -665,11 +665,19 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'agentTeams',
-    pkg: 'experimental-agent-team',
+    pkg: 'agent-team',
     title: 'Agent Teams coordination domain',
     mode: 'core',
+    consumers: ['tool-agent-team', 'tool-swarm'],
+    note: 'Owns the durable shared task DAG over named continuable subagents; tool-agent-team contributes model controls and tool-swarm shares the mutually exclusive Session collaboration mode.',
+  },
+  {
+    key: 'experimentalAgentTeams',
+    pkg: 'experimental-agent-team',
+    title: 'Historical Agent Teams coordination domain',
+    mode: 'core',
     consumers: ['experimental-tool-agent-team', 'experimental-client-ui-agent-team'],
-    note: 'Owns the implicit-root roster, durable peer mailbox, shared task DAG, continuable-child lifecycle, and generated Team Remote methods; tool-agent-team contributes model controls and client-ui-agent-team mounts the browser contribution.',
+    note: 'Retains the historical implicit-root roster, peer mailbox, shared task DAG, continuable-child lifecycle, and generated Team Remote methods for replay compatibility.',
   },
   {
     key: 'inspector',

@@ -35,6 +35,8 @@ export type SubagentListEntry =
     readonly kind: 'child'
     /** The durable child session id, stable across Activations. */
     readonly id: SessionId
+    /** Optional sibling name recorded by the direct parent. */
+    readonly name?: string
     /**
      * Whether the child is live at the moment its reader sampled it: the
      * durable listing reads the Session store (`running` means the logical

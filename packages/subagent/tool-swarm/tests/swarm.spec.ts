@@ -4,7 +4,7 @@ import { Context } from '@mutantcat/cordis'
 import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
 import CommandRuntime from '@mutantcat/dsh-commands'
 import { ToolCallId } from '@mutantcat/dsh-llm'
-import { createScope, scopeOf } from '@mutantcat/dsh-scope'
+import { createScope, scopeOf, scopeTarget } from '@mutantcat/dsh-scope'
 import SessionStore, { Session, SessionId } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
 import SubagentRuntime, {
@@ -102,22 +102,25 @@ async function setup(config = { maxConcurrency: 2, maxItems: 8 }) {
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(AgentRegistry)
   const provider = new SwarmProvider()
-  ctx.subagents.registerProvider(provider)
+  const disposeProvider = ctx.subagents.registerProvider(provider)
   const session = ctx.sessions.create(SessionId(`parent-${nextId++}`))
+  ctx.on('session/flush', () => {})
   const agent = { id: session.id, session, options: {} } as unknown as Agent
   const scope = createScope(ctx, agent)
   ;(agent as { ctx?: Context }).ctx = scope.ctx
   const fiber = await ctx.plugin({
     name: 'tool-swarm',
     inject,
-    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) =>{  apply(pluginCtx, pluginConfig, session) },
+    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) => {
+      apply(pluginCtx, pluginConfig, session)
+    },
   }, {
     provider: provider.name,
     ...config,
   })
   const detach = ctx.agents.enter(agent, undefined)
   await ctx.agents.announce(agent, 'startup')
-  return { ctx, provider, fiber, agent, session, detach }
+  return { ctx, provider, fiber, agent, session, detach, disposeProvider }
 }
 
 async function setupWithoutAgent(config = { maxConcurrency: 2, maxItems: 8 }, scoped = true) {
@@ -133,6 +136,7 @@ async function setupWithoutAgent(config = { maxConcurrency: 2, maxItems: 8 }, sc
   const provider = new SwarmProvider()
   ctx.subagents.registerProvider(provider)
   let composition: ReturnType<typeof createScope> | undefined
+  ctx.on('session/flush', () => {})
   if (scoped) {
     await ctx.plugin(Object.assign((pluginCtx: Context) => {
       composition = createScope(pluginCtx, {})
@@ -142,7 +146,9 @@ async function setupWithoutAgent(config = { maxConcurrency: 2, maxItems: 8 }, sc
   const fiber = await pluginCtx.plugin({
     name: 'tool-swarm',
     inject,
-    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) =>{  apply(pluginCtx, pluginConfig) },
+    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) => {
+      apply(pluginCtx, pluginConfig)
+    },
   }, { provider: provider.name, ...config })
   return { ctx, pluginCtx, composition, provider, fiber }
 }
@@ -157,6 +163,7 @@ async function setupWithoutProvider(scoped = true) {
   await ctx.plugin(CommandRuntime)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(AgentRegistry)
+  ctx.on('session/flush', () => {})
   let composition: ReturnType<typeof createScope> | undefined
   if (scoped) {
     await ctx.plugin(Object.assign((pluginCtx: Context) => {
@@ -167,7 +174,9 @@ async function setupWithoutProvider(scoped = true) {
   const fiber = await pluginCtx.plugin({
     name: 'tool-swarm',
     inject,
-    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) => { apply(pluginCtx, pluginConfig) },
+    apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) => {
+      apply(pluginCtx, pluginConfig)
+    },
   }, { provider: 'swarm-test', maxConcurrency: 2, maxItems: 8 })
   return { ctx, pluginCtx, composition, fiber }
 }
@@ -223,9 +232,26 @@ function directExecution(agent: Agent | undefined, signal = new AbortController(
   }
 }
 
+function projectionState(key: string, active = true): unknown {
+  return key === 'collaborationMode'
+    ? { mode: active ? 'swarm' : 'off' }
+    : key === 'swarm'
+      ? { active }
+      : undefined
+}
+
 function runWith(result: Promise<SubagentResult>, dispose = vi.fn(async () => {})): SubagentRun {
   const id = SessionId(`direct-child-${++nextId}`)
   return { id, localAgent: undefined, result, dispose }
+}
+
+/** Inject failure only into owner disposal, which includes member cleanup callbacks. */
+function rejectOwnerDisposal(error: Error) {
+  const original = Promise.allSettled.bind(Promise)
+  return vi.spyOn(Promise, 'allSettled').mockImplementation((promises) => {
+    if (new Error().stack?.includes('disposeOwner')) throw error
+    return original(promises)
+  })
 }
 
 /** Assert on the provider's disposal mock without binding its method. */
@@ -251,7 +277,7 @@ async function directHarness(owner = createSwarmOwner()) {
     provider: 'swarm-test', maxConcurrency: 2, maxItems: 8,
   }, agent, owner)
   ctx.sessionProjections = {
-    stateOf: () => ({ active: true }),
+    stateOf: (_session: unknown, key: string) => projectionState(key),
   } as unknown as Context['sessionProjections']
   return { ctx, agent, owner, tool, start }
 }
@@ -311,7 +337,7 @@ describe('tool-swarm', () => {
       'AgentSwarm is only available while swarm mode is active',
     )
     directCtx.sessionProjections = {
-      stateOf: () => ({ active: true }),
+      stateOf: (_session: unknown, key: string) => projectionState(key),
     } as unknown as Context['sessionProjections']
     owner.disposed = true
     await expect(directTool.execute(args(), directExecution(directAgent))).rejects.toThrow('AgentSwarm owner is disposed')
@@ -428,6 +454,30 @@ describe('tool-swarm', () => {
     })
   })
 
+  it.each([
+    new Error('owner cancelled startup'),
+    'owner cancelled startup',
+  ])('retains a startup rejection observed after owner cancellation: %s', async (reason) => {
+    const { agent, owner, tool, start } = await directHarness()
+    const startup = deferred<SubagentRun>()
+    start.mockReturnValue(startup.promise)
+    const pending = tool.execute(args(['a', 'b'], { max_concurrency: 1 }), directExecution(agent))
+    await vi.waitFor(() => { expect(start).toHaveBeenCalledOnce() })
+    const request = start.mock.calls[0]?.[0]
+    if (request === undefined) throw new Error('expected provider start request')
+    Object.defineProperty(owner, 'controller', { value: new AbortController() })
+    startup.reject(reason)
+    queueMicrotask(() => { owner.controller.abort() })
+    await expect(pending).resolves.toMatchObject({
+      total: 2, completed: 0, failed: 0, aborted: 2,
+      results: [
+        { index: 0, status: 'aborted', diagnostic: 'owner cancelled startup' },
+        { index: 1, status: 'aborted', diagnostic: 'This operation was aborted' },
+      ],
+    })
+    await owner.cleanup()
+  })
+
   it('cancels an already-aborted call before startup and disposes a returned run', async () => {
     const { agent } = await directHarness()
     const startup = deferred<SubagentRun>()
@@ -440,7 +490,7 @@ describe('tool-swarm', () => {
       owner.controller.abort()
       return startup.promise
     } })
-    const projections = { stateOf: () => ({ active: true }) }
+    const projections = { stateOf: (_session: unknown, key: string) => projectionState(key) }
     ctx.provide('sessionProjections', projections)
     const abortedTool = createSwarmTool(ctx, {
       provider: 'swarm-test', maxConcurrency: 2, maxItems: 8,
@@ -468,7 +518,7 @@ describe('tool-swarm', () => {
         } }
       },
     })
-    ctx.provide('sessionProjections', { stateOf: () => ({ active: true }) })
+    ctx.provide('sessionProjections', { stateOf: (_session: unknown, key: string) => projectionState(key) })
     const tool = createSwarmTool(ctx, {
       provider: 'swarm-test', maxConcurrency: 2, maxItems: 8,
     }, agent, createSwarmOwner())
@@ -714,15 +764,23 @@ describe('tool-swarm', () => {
   })
 
   it('folds only whole swarm mode replacements, including replay', () => {
-    const state = swarmProjectionDefinition.init()
-    expect(state).toEqual({ active: false })
+    const state = swarmProjectionDefinition.init({} as never, 0 as never)
+    expect(state).toMatchObject({ active: false })
     const on = { type: 'swarm/mode' as const, seq: 0 as never, time: 0, data: { active: true } }
     const active = swarmProjectionDefinition.apply(state, on)
-    expect(active).toEqual({ active: true })
+    expect(active).toMatchObject({ active: true })
     expect(swarmProjectionDefinition.apply(active, { type: 'turn/start', seq: 1 as never, time: 1, data: { turn: 1 } })).toBe(active)
-    expect(swarmProjectionDefinition.apply(active, { ...on, seq: 2 as never, data: { active: false } })).toEqual({ active: false })
-    expect(swarmProjectionDefinition.wire.viewSchema.parse(swarmProjectionDefinition.wire.view(active))).toEqual(active)
-    expect(swarmProjectionDefinition.wire.view(swarmProjectionDefinition.init())).toEqual({ active: false })
+    expect(swarmProjectionDefinition.apply(active, { ...on, seq: 2 as never, data: { active: false } })).toMatchObject({ active: false })
+    expect(swarmProjectionDefinition.wire.viewSchema.parse(swarmProjectionDefinition.wire.view(active))).toEqual({ active: true })
+    expect(swarmProjectionDefinition.wire.view(swarmProjectionDefinition.init({} as never, 0 as never))).toEqual({ active: false })
+    expect(swarmProjectionDefinition.apply(state, { ...on, seq: -1 as never })).toBe(state)
+    expect(swarmProjectionDefinition.apply(active, { ...on, seq: 3 as never })).toBe(active)
+    expect(swarmProjectionDefinition.apply(active, {
+      type: 'collaboration/mode', seq: 4 as never, time: 4, data: { mode: 'off' },
+    })).toMatchObject({ active: false })
+    expect(swarmProjectionDefinition.apply(swarmProjectionDefinition.apply(active, {
+      type: 'collaboration/mode', seq: 4 as never, time: 4, data: { mode: 'off' },
+    }), { type: 'collaboration/mode', seq: 5 as never, time: 5, data: { mode: 'team' } })).toMatchObject({ active: false })
   })
 
   it('persists command switches, installs only in the active session, and treats repeated commands as no-ops', async () => {
@@ -733,16 +791,73 @@ describe('tool-swarm', () => {
     await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
     await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
     await vi.waitFor(() => { expect(toolNames(ctx, agent)).toContain(AGENT_SWARM) })
-    expect(session.snapshotEvents().filter(event => event.type === 'swarm/mode')).toHaveLength(1)
-    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toEqual({ active: true })
+    expect(session.snapshotEvents().filter(event => event.type === 'collaboration/mode')).toHaveLength(1)
+    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toMatchObject({ active: true })
     expect(toolNames(ctx, agent)).toContain(AGENT_SWARM)
     await ctx.commands.execute(agent, '/swarm off', [], new AbortController().signal)
     expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
     await ctx.commands.execute(agent, '/swarm invalid', [], new AbortController().signal)
-    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toEqual({ active: false })
+    expect(ctx.sessionProjections.stateOf(session, 'swarm')).toMatchObject({ active: false })
     await activate(ctx, agent)
     expect((await ctx.commands.execute(agent, '/swarm', [], new AbortController().signal))?.result.text)
       .toBe('Swarm mode is on.')
+  })
+
+  it('keeps Team mode when Swarm is queried or switched off and rejects subagent control', async () => {
+    const { ctx, agent, session } = await setup()
+    session.append('collaboration/mode', { mode: 'team' })
+    expect(await ctx.commands.execute(agent, '/swarm', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'success', text: 'Swarm mode is off (Agent Teams is on).' } })
+    expect(await ctx.commands.execute(agent, '/swarm off', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'success', text: 'Swarm mode off.' } })
+    expect(ctx.sessionProjections.stateOf(session, 'collaborationMode')).toMatchObject({ mode: 'team' })
+    expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+
+    const child = makeAgent(ctx, 'swarm-command-child')
+    Object.defineProperty(child.session, 'header', {
+      value: { ...child.session.header, origin: 'subagent' },
+    })
+    expect(await ctx.commands.execute(child, '/swarm on', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'error', text: 'Switch collaboration mode from the root session.' } })
+  })
+
+  it('uses off when the command has no readable collaboration projection', async () => {
+    const { ctx, agent } = await setup()
+    const stateOf = vi.spyOn(ctx.sessionProjections, 'stateOf').mockReturnValueOnce(undefined)
+    try {
+      expect(await ctx.commands.execute(agent, '/swarm', [], new AbortController().signal))
+        .toMatchObject({ result: { kind: 'success', text: 'Swarm mode is off.' } })
+    }
+    finally {
+      stateOf.mockRestore()
+    }
+  })
+
+  it('ignores lifecycle events for other providers', async () => {
+    const { ctx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'unrelated-provider-events', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    try {
+      const unrelated: SubagentProvider = {
+        name: 'other-provider',
+        inheritsParentContext: false,
+        capabilities: { ...provider.capabilities },
+        start: provider.start.bind(provider),
+      }
+      ctx.emit('subagent/provider-added', unrelated)
+      ctx.emit('subagent/provider-removed', unrelated.name)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(inject).not.toHaveBeenCalled()
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    }
+    finally {
+      inject.mockRestore()
+      detach()
+      await fiber.dispose()
+    }
   })
 
   it('reconciles scoped agents, ignores unrelated agents, and cleans up disposed agents', async () => {
@@ -756,7 +871,7 @@ describe('tool-swarm', () => {
     await ctx.agents.announce(outside, 'startup')
     await activate(ctx, inside)
     outside.session.append('swarm/mode', { active: true })
-    await vi.waitFor(() => { expect(ctx.sessionProjections.stateOf(outside.session, 'swarm')).toEqual({ active: true }) })
+    await vi.waitFor(() => { expect(ctx.sessionProjections.stateOf(outside.session, 'swarm')).toMatchObject({ active: true }) })
     expect(toolNames(ctx, outside)).not.toContain(AGENT_SWARM)
 
     await ctx.commands.execute(inside, '/swarm off', [], new AbortController().signal)
@@ -791,7 +906,7 @@ describe('tool-swarm', () => {
     const secondFiber = vi.spyOn(second.ctx, 'inject')
     try {
       const mode = first.session.append('swarm/mode', { active: true })
-      expect(ctx.sessionProjections.stateOf(first.session, 'swarm')).toEqual({ active: true })
+      expect(ctx.sessionProjections.stateOf(first.session, 'swarm')).toMatchObject({ active: true })
       await vi.waitFor(() => { expect(firstFiber).toHaveBeenCalledOnce() })
       await vi.waitFor(() => { expect(toolNames(ctx, first)).toContain(AGENT_SWARM) })
       expect(secondFiber).not.toHaveBeenCalled()
@@ -816,7 +931,7 @@ describe('tool-swarm', () => {
     await ctx.agents.announce(agent, 'startup')
     try {
       await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
-      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toEqual({ active: true })
+      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toMatchObject({ active: true })
       expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
 
       const provider = new SwarmProvider()
@@ -825,11 +940,11 @@ describe('tool-swarm', () => {
 
       removeProvider()
       await vi.waitFor(() => { expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM) })
-      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toEqual({ active: true })
+      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toMatchObject({ active: true })
 
       ctx.subagents.registerProvider(provider)
       await vi.waitFor(() => { expect(toolNames(ctx, agent)).toContain(AGENT_SWARM) })
-      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toEqual({ active: true })
+      expect(ctx.sessionProjections.stateOf(agent.session, 'swarm')).toMatchObject({ active: true })
     }
     finally {
       detach()
@@ -1031,6 +1146,106 @@ describe('tool-swarm', () => {
     await fiber.dispose()
   })
 
+  it('warns when owner cleanup fails without hiding failed tool-fiber removal', async () => {
+    const { ctx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'independent-cleanup-failures', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    const detachSession = composition.ctx.sessions.enter(agent.session)
+    composition.ctx.sessions.announce(agent.session)
+    await ctx.agents.announce(agent, 'startup')
+    const gate = Promise.withResolvers<undefined>()
+    provider.gate = () => gate.promise
+    const originalStart = provider.start.bind(provider)
+    provider.start = async (request) => {
+      const run = await originalStart(request)
+      const dispose = run.dispose
+      run.dispose = vi.fn(async () => {
+        await dispose()
+        // The injected owner-disposal failure covers this teardown path.
+      })
+      return run
+    }
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await dispose()
+        throw new Error('tool fiber cleanup failed')
+      })
+      return installed
+    })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    let allSettled: ReturnType<typeof rejectOwnerDisposal> | undefined
+    try {
+      await activate(ctx, agent)
+      const pending = call(ctx, agent, args(['a', 'b'], { max_concurrency: 1 }))
+      await vi.waitFor(() => { expect(provider.starts).toHaveLength(1) })
+      const liveTool = ctx.tools.get(AGENT_SWARM, scopeOf(agent.ctx))
+      expect(liveTool).toBeDefined()
+      allSettled = rejectOwnerDisposal(new Error('owned member cleanup failed'))
+      detach()
+      expect(ctx.agents.get(agent.id)).toBeUndefined()
+      gate.resolve(undefined)
+      await pending
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledWith('tool-swarm: failed to clean up AgentSwarm: Error: tool fiber cleanup failed')
+        expect(warn).toHaveBeenCalledWith('tool-swarm: failed to clean up AgentSwarm: Error: owned member cleanup failed')
+      })
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    }
+    finally {
+      gate.resolve(undefined)
+      provider.gate = undefined
+      allSettled?.mockRestore()
+      inject.mockRestore()
+      warn.mockRestore()
+      detachSession()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
+  it('handles owners removed from their map while teardown is being assembled', async () => {
+    const { ctx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'teardown-owner-absence', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const originalStart = provider.start.bind(provider)
+    const providerGate = Promise.withResolvers<undefined>()
+    provider.gate = () => providerGate.promise
+    provider.start = async (request) => {
+      const run = await originalStart(request)
+      const dispose = run.dispose
+      run.dispose = vi.fn(async () => {
+        ctx.agents.list = () => []
+        await dispose()
+      })
+      return run
+    }
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      await activate(ctx, agent)
+      const pending = call(ctx, agent, args(['a', 'b'], { max_concurrency: 1 }))
+      await vi.waitFor(() => { expect(provider.starts).toHaveLength(1) })
+      await fiber.dispose()
+      providerGate.resolve(undefined)
+      await pending
+      expect(provider.starts[0]?.dispose).toHaveBeenCalledTimes(2)
+      expect(warn).not.toHaveBeenCalled()
+    }
+    finally {
+      providerGate.resolve(undefined)
+      provider.gate = undefined
+      warn.mockRestore()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
   it('does not reinstall swarm tools for an agent disposed during reconciliation', async () => {
     const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
     if (composition === undefined) throw new Error('expected scoped composition')
@@ -1058,6 +1273,226 @@ describe('tool-swarm', () => {
     detachSession()
     detach()
     await fiber.dispose()
+  })
+
+  it('removes an existing install when its mode changes while installation is awaited', async () => {
+    const { ctx, pluginCtx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'existing-install-invalidated', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    const detachSession = composition.ctx.sessions.enter(agent.session)
+    composition.ctx.sessions.announce(agent.session)
+    await ctx.agents.announce(agent, 'startup')
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const installReady = Promise.withResolvers<undefined>()
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const awaitInstall = installed.await.bind(installed)
+      vi.spyOn(installed, 'await').mockImplementation(function () {
+        const pending = installReady.promise.then(() => awaitInstall())
+        return Object.assign(pending, installed)
+      })
+      return installed
+    })
+    try {
+      agent.session.append('swarm/mode', { active: true })
+      await vi.waitFor(() => { expect(inject).toHaveBeenCalledOnce() })
+      agent.session.append('swarm/mode', { active: false })
+      pluginCtx.emit('subagent/provider-removed', provider.name)
+      installReady.resolve(undefined)
+      await vi.waitFor(() => { expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM) })
+      expect(inject).toHaveBeenCalledOnce()
+    }
+    finally {
+      installReady.resolve(undefined)
+      inject.mockRestore()
+      detachSession()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
+  it('rechecks a still-active existing install after awaiting it', async () => {
+    const { ctx, pluginCtx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'existing-install-active', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, callback)
+      const awaitInstall = installed.await.bind(installed)
+      vi.spyOn(installed, 'await').mockImplementation(function () {
+        const pending = gate.then(() => awaitInstall())
+        return Object.assign(pending, installed)
+      })
+      return installed
+    })
+    try {
+      const activating = ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
+      await vi.waitFor(() => { expect(inject).toHaveBeenCalledOnce() })
+      agent.session.append('swarm/mode', { active: true })
+      pluginCtx.emit('subagent/provider-added', provider)
+      release()
+      await activating
+      expect(toolNames(ctx, agent)).toContain(AGENT_SWARM)
+      expect(inject).toHaveBeenCalledOnce()
+    }
+    finally {
+      release()
+      inject.mockRestore()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
+  it('cleans up a failed replacement install without discarding its existing owner', async () => {
+    const { ctx, composition, fiber } = await setupWithoutProvider()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'failed-replacement-install', composition.ctx)
+    const provider = new SwarmProvider()
+    const detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    const removeProvider = ctx.subagents.registerProvider(provider)
+    try {
+      await activate(ctx, agent)
+      removeProvider()
+      await vi.waitFor(() => { expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM) })
+      inject.mockImplementationOnce((dependencies, callback) => {
+        const installed = originalInject(dependencies, (runtimeCtx) => {
+          callback(runtimeCtx)
+          throw new Error('replacement mount failed')
+        })
+        return installed
+      })
+      ctx.subagents.registerProvider(provider)
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+      try {
+        await vi.waitFor(() => {
+          expect(warn).toHaveBeenCalledWith(expect.stringContaining('replacement mount failed') as never)
+        })
+        expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+      }
+      finally {
+        warn.mockRestore()
+      }
+    }
+    finally {
+      inject.mockRestore()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
+  it('reports failed-install disposal and owner cleanup independently', async () => {
+    const { ctx, composition, provider, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'failed-install-cleanup-errors', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    const detachSession = composition.ctx.sessions.enter(agent.session)
+    composition.ctx.sessions.announce(agent.session)
+    await ctx.agents.announce(agent, 'startup')
+    const gate = Promise.withResolvers<undefined>()
+    provider.gate = () => gate.promise
+    const originalStart = provider.start.bind(provider)
+    provider.start = async (request) => {
+      const run = await originalStart(request)
+      const dispose = run.dispose
+      run.dispose = vi.fn(async () => {
+        await dispose()
+        // The injected owner-disposal failure covers this teardown path.
+      })
+      return run
+    }
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    let mountTool: ReturnType<Context['tools']['get']>
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, (runtimeCtx) => {
+        callback(runtimeCtx)
+        mountTool = ctx.tools.get(AGENT_SWARM, scopeOf(agent.ctx))
+        void mountTool?.execute(args(['a', 'b'], { max_concurrency: 1 }), directExecution(agent))
+        throw new Error('install with running member failed')
+      })
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await dispose()
+        throw new Error('fiber cleanup failed')
+      })
+      return installed
+    })
+    const allSettled = rejectOwnerDisposal(new Error('member cleanup failed'))
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      await expect(ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal))
+        .rejects.toThrow('install with running member failed')
+      await vi.waitFor(() => { expect(provider.starts).toHaveLength(1) })
+      gate.resolve(undefined)
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('fiber cleanup failed'))
+        expect(warn).toHaveBeenCalledWith('tool-swarm: failed to clean up AgentSwarm owner: Error: member cleanup failed')
+      })
+    }
+    finally {
+      gate.resolve(undefined)
+      provider.gate = undefined
+      allSettled.mockRestore()
+      inject.mockRestore()
+      warn.mockRestore()
+      detachSession()
+      detach()
+      await fiber.dispose()
+    }
+  })
+
+  it('suppresses reconciliation warnings when a failed install outlives its Agent', async () => {
+    const { ctx, composition, fiber } = await setupWithoutAgent()
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'removed-failed-install', composition.ctx)
+    const detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const originalInject = agent.ctx.inject.bind(agent.ctx)
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    inject.mockImplementationOnce((dependencies, callback) => {
+      const installed = originalInject(dependencies, (runtimeCtx) => {
+        callback(runtimeCtx)
+        throw new Error('removed during failed install')
+      })
+      const awaitInstall = installed.await.bind(installed)
+      vi.spyOn(installed, 'await').mockImplementation(function () {
+        const pending = awaitInstall()
+        void pending.catch(() => { queueMicrotask(() => { detach() }) })
+        return Object.assign(pending, installed)
+      })
+      const dispose = installed.dispose.bind(installed)
+      vi.spyOn(installed, 'dispose').mockImplementation(async () => {
+        await dispose()
+        throw new Error('removed fiber cleanup failed')
+      })
+      return installed
+    })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    try {
+      await expect(ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal))
+        .rejects.toThrow('removed during failed install')
+      await vi.waitFor(() => {
+        expect(warn).toHaveBeenCalledWith('tool-swarm: failed to dispose AgentSwarm after install error: Error: removed fiber cleanup failed')
+      })
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('failed to reconcile AgentSwarm') as never)
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    }
+    finally {
+      inject.mockRestore()
+      warn.mockRestore()
+      detach()
+      await fiber.dispose()
+    }
   })
 
   it('does not share pending uninstalls between distinct tool fibers for one Agent', async () => {
@@ -1162,6 +1597,46 @@ describe('tool-swarm', () => {
     await fiber.dispose()
   })
 
+  it('installs a replacement after pending owner cleanup rejects', async () => {
+    const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
+    if (composition === undefined) throw new Error('expected scoped composition')
+    const agent = makeAgent(ctx, 'rejected-owner-cleanup', composition.ctx)
+    let detach = ctx.agents.enter(agent, undefined)
+    await ctx.agents.announce(agent, 'startup')
+    const cleanupStarted = Promise.withResolvers<undefined>()
+    const cleanupResult = Promise.withResolvers<never>()
+    const originalAllSettled = Promise.allSettled.bind(Promise)
+    const allSettled = vi.spyOn(Promise, 'allSettled').mockImplementation((promises) => {
+      if (!new Error().stack?.includes('disposeOwner')) return originalAllSettled(promises)
+      cleanupStarted.resolve(undefined)
+      return cleanupResult.promise
+    })
+    const inject = vi.spyOn(agent.ctx, 'inject')
+    try {
+      await activate(ctx, agent)
+      detach()
+      await cleanupStarted.promise
+      detach = ctx.agents.enter(agent, undefined)
+      const reenter = ctx.agents.announce(agent, 'startup')
+      const reactivating = ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+
+      cleanupResult.reject(new Error('owner cleanup rejected'))
+      await Promise.all([reenter, reactivating])
+      await vi.waitFor(() => { expect(toolNames(ctx, agent)).toContain(AGENT_SWARM) })
+      expect(inject).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      cleanupResult.reject(new Error('owner cleanup rejected'))
+      allSettled.mockRestore()
+      inject.mockRestore()
+      detach()
+    }
+    await fiber.dispose()
+  })
+
   it('waits for in-flight reconciliation before unloading dynamic tools', async () => {
     const { ctx, composition, fiber } = await setupWithoutAgent({ maxConcurrency: 2, maxItems: 8 })
     if (composition === undefined) throw new Error('expected scoped composition')
@@ -1232,9 +1707,11 @@ describe('tool-swarm', () => {
     await liveCtx.agents.announce(live, 'startup')
     const fiber = await liveCtx.plugin({
       name: 'tool-swarm', inject,
-      apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) =>{  apply(pluginCtx, pluginConfig) },
+      apply: (pluginCtx: Context, pluginConfig: Parameters<typeof apply>[1]) => {
+        apply(pluginCtx, pluginConfig)
+      },
     }, { provider: provider.name, maxConcurrency: 2, maxItems: 8 })
-    await vi.waitFor(() => { expect(liveCtx.sessionProjections.stateOf(live.session, 'swarm')).toEqual({ active: true }) })
+    await vi.waitFor(() => { expect(liveCtx.sessionProjections.stateOf(live.session, 'swarm')).toMatchObject({ active: true }) })
     expect(toolNames(liveCtx, live)).not.toContain(AGENT_SWARM)
     liveDetach()
     await fiber.dispose()
@@ -1257,7 +1734,7 @@ describe('tool-swarm', () => {
     const childDetach = ctx.agents.enter(child, undefined)
     await ctx.agents.announce(child, 'startup')
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(ctx.sessionProjections.stateOf(child.session, 'swarm')).toEqual({ active: true })
+    expect(ctx.sessionProjections.stateOf(child.session, 'swarm')).toMatchObject({ active: true })
     expect(toolNames(ctx, child)).not.toContain(AGENT_SWARM)
     parentSessionDetach()
     parentDetach()
@@ -1325,6 +1802,40 @@ describe('tool-swarm', () => {
     expect(owner.disposed).toBe(true)
   })
 
+  it('shares an in-flight owner cleanup across repeated disposal notifications', async () => {
+    const { ctx, provider, agent, detach } = await setup({ maxConcurrency: 1, maxItems: 8 })
+    const entered = ctx.agents.get(agent.id)
+    if (entered === undefined) throw new Error('expected entered agent')
+    await activate(ctx, agent)
+    const gate = Promise.withResolvers<undefined>()
+    provider.gate = () => gate.promise
+    const originalStart = provider.start.bind(provider)
+    provider.start = async (request) => {
+      const run = await originalStart(request)
+      const dispose = run.dispose
+      run.dispose = vi.fn(async () => {
+        await Promise.resolve()
+        ctx.emit(scopeTarget(agent, agent), 'agent/disposed', { agent })
+        await dispose()
+      })
+      return run
+    }
+    try {
+      const pending = call(ctx, agent, args(['a', 'b'], { max_concurrency: 1 }))
+      await vi.waitFor(() => { expect(provider.starts).toHaveLength(1) })
+      detach()
+      gate.resolve(undefined)
+      await pending
+      await vi.waitFor(() => { expect(provider.starts[0]?.dispose).toHaveBeenCalled() })
+      expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    }
+    finally {
+      gate.resolve(undefined)
+      provider.gate = undefined
+      detach()
+    }
+  })
+
   it('retains partial output and failures while other members complete', async () => {
     const { ctx, provider, agent } = await setup({ maxConcurrency: 3, maxItems: 8 })
     await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal)
@@ -1379,6 +1890,22 @@ describe('tool-swarm', () => {
     expect(provider.starts[0]?.dispose).toHaveBeenCalled()
     expect(ctx.sessionProjections.stateOf(session, 'swarm')).toBeUndefined()
     expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+  })
+
+  it('reconciles provider removal and keeps the command usable when persistence is unconfirmed', async () => {
+    const { ctx, fiber, agent, disposeProvider } = await setup()
+    await activate(ctx, agent)
+    disposeProvider()
+    await vi.waitFor(() => { expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM) })
+    expect(await ctx.commands.execute(agent, '/swarm on', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'success', text: 'Swarm mode on.' } })
+    expect(toolNames(ctx, agent)).not.toContain(AGENT_SWARM)
+    vi.spyOn(ctx.sessions, 'flush').mockResolvedValueOnce(false)
+    expect(await ctx.commands.execute(agent, '/swarm off', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'error', text: 'Swarm mode changed, but persistence was not confirmed.' } })
+    expect(await ctx.commands.execute(agent, '/swarm', [], new AbortController().signal))
+      .toMatchObject({ result: { kind: 'success', text: 'Swarm mode is off.' } })
+    await fiber.dispose()
   })
 
   it('stops waiting for startup on cancellation and disposes a late run', async () => {

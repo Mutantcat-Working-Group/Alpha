@@ -60,6 +60,9 @@
       "path": "../../settings/advisor-mode"
     },
     {
+      "path": "../../settings/collaboration-mode"
+    },
+    {
       "path": "../../util/values"
     }
   ]

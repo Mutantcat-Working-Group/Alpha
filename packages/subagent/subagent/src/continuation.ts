@@ -43,6 +43,7 @@ import { establishCatalogChild } from './catalog.ts'
 import { SubagentError } from './error.ts'
 import { isAdjacentAgentSendMessageTool } from './internal.ts'
 import type { ActivationObserver } from './lifecycle.ts'
+import { agentAddress, joinAgentPath, SiblingNameReservations, ROOT_AGENT_NAME } from './names.ts'
 import type {
   ContinuableCreateRequest,
   ContinuableCreateSpec,
@@ -87,6 +88,7 @@ interface ContinuationHost {
  */
 export class SubagentContinuationManager {
   private readonly activations: ContinuableActivationRegistry
+  private readonly names = new SiblingNameReservations()
 
   constructor(
     private readonly ctx: Context,
@@ -98,6 +100,20 @@ export class SubagentContinuationManager {
       (provider, childId, parent) => host.observeActivation(provider, childId, parent),
       maxActiveSubagents,
     )
+  }
+
+  /**
+   * Resolve the exact live subagent-tree root for one exact live Agent.
+   * Resident continuable Activations retain their root across intermediate
+   * ancestor release; independently restored delegated Agents without an
+   * active runtime owner are rejected.
+   * @param caller - exact live Agent selecting the tree.
+   * @returns the exact live root Agent.
+   * @throws {SubagentError} `UNAUTHORIZED` when the caller has no active
+   *   runtime owner or its retained root is no longer live.
+   */
+  rootOf(caller: Agent): Agent {
+    return this.activations.rootOf(caller)
   }
 
   /**
@@ -116,31 +132,47 @@ export class SubagentContinuationManager {
     const childId = spec.childId ?? brandString<SessionId>(randomUUID())
     this.activations.assertChildIdAvailable(childId)
     const childDepth = resolveChildDepth(parent, request.maxDepth)
-    // Snapshot before any await: invalid descriptor JSON rejects the call
-    // before a child exists, and the detached value is what reaches the log.
-    const agentOptions = resolveChildAgentOptions(parent, request.agentOptions, childDepth)
-    const agentProvider = agentOptions.provider
-    const agentModel = agentOptions.model
-    const agentReasoningEffort = agentOptions.reasoningEffort
-    const descriptor = snapshotSubagentDescriptor({
-      mode: 'continuable',
-      provider: spec.provider,
-      label: spec.label,
-      ...agentProvider !== undefined ? { agentProvider } : {},
-      ...agentModel !== undefined ? { agentModel } : {},
-      ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
-      ...request.persona !== undefined ? { persona: request.persona } : {},
-      ...request.toolFilter !== undefined ? { toolFilter: request.toolFilter } : {},
-    })
-    // Capture before the first await: a later parent switch belongs to the
-    // parent's future, not to this child.
-    const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
-
+    const projections = this.ctx.get('sessionProjections')
+    if (projections === undefined) {
+      throw new SubagentError('named subagents require session projections', 'CONTINUATION_UNAVAILABLE')
+    }
+    const committedCatalog = projections.snapshot(parent.session, ['subagentCatalog'])
+      .values.subagentCatalog as { readonly name?: string }[] | undefined
     // An idle continuation-managed parent must not settle while a caller is
     // still creating its child. A turn-scoped delegation does not need this,
     // but the service is also callable outside a turn.
     const releaseHold = this.activations.holdOwnership(parent, childId)
+    let admitted = false
+    let nameReservation: ReturnType<SiblingNameReservations['reserve']> | undefined
     try {
+      const committedNames = new Set((committedCatalog ?? [])
+        .flatMap(entry => entry.name === undefined ? [] : [entry.name]))
+      nameReservation = this.names.reserve(parent, committedNames, spec.name)
+      const reservation = nameReservation
+      const parentAddress = this.namesOf(parent).self
+      const parentPath = parentAddress === ROOT_AGENT_NAME
+        ? ''
+        : parentAddress === parent.id ? undefined : parentAddress
+      const childPath = joinAgentPath(parentPath, reservation.name)
+      // Snapshot before any await: invalid descriptor JSON rejects the call
+      // before a child exists, and the detached value is what reaches the log.
+      const agentOptions = resolveChildAgentOptions(parent, request.agentOptions, childDepth)
+      const agentProvider = agentOptions.provider
+      const agentModel = agentOptions.model
+      const agentReasoningEffort = agentOptions.reasoningEffort
+      const descriptor = snapshotSubagentDescriptor({
+        mode: 'continuable',
+        provider: spec.provider,
+        label: spec.label,
+        ...agentProvider !== undefined ? { agentProvider } : {},
+        ...agentModel !== undefined ? { agentModel } : {},
+        ...agentReasoningEffort !== undefined ? { agentReasoningEffort } : {},
+        ...request.persona !== undefined ? { persona: request.persona } : {},
+        ...request.toolFilter !== undefined ? { toolFilter: request.toolFilter } : {},
+      })
+      // Capture before the first await: a later parent switch belongs to the
+      // parent's future, not to this child.
+      const delegatedPolicies = captureDelegatedPolicyOverrides(parent)
       const prepared = await this.host.prepareContinuable(spec.provider, {
         sessionId: childId,
         parent,
@@ -168,6 +200,7 @@ export class SubagentContinuationManager {
           childId,
           provider: spec.provider,
           parent,
+          ...childPath === undefined ? {} : { path: childPath },
           create: {
             seed,
             ...prepared.seed !== undefined && prepared.forkSeedEventState !== undefined
@@ -190,14 +223,59 @@ export class SubagentContinuationManager {
             : request.prompt,
           { source: { kind: 'user' }, signal: spec.signal, delivery: 'queue' },
           parent,
-          () => { establishCatalogChild(parent.session, childHeader, descriptor) },
+          () => { establishCatalogChild(parent.session, childHeader, descriptor, undefined, reservation.name) },
         )
       })
-      return { childId, messageId }
+      admitted = true
+      return { childId, messageId, name: reservation.name }
     } catch (error: unknown) {
       releaseHold()
       throw error
+    } finally {
+      if (!admitted) nameReservation?.release()
     }
+  }
+
+  /**
+   * Resolve one exact live Agent's model-facing tree name.
+   * @param agent - exact live root or resident continuable descendant.
+   * @returns its name and, for a descendant, its direct creator's name.
+   */
+  namesOf(agent: Agent): { self: string; parent?: string } {
+    const root = this.activations.rootOf(agent)
+    if (agent === root) return { self: ROOT_AGENT_NAME }
+    const activation = this.activations.get(agent.id)
+    if (activation === undefined || activation.handle.agent !== agent) {
+      throw new SubagentError('subagent names require an active runtime owner', 'UNAUTHORIZED')
+    }
+    const parent = this.ctx.agents.get(activation.parentSession)
+    return {
+      self: agentAddress(activation.path, agent.id),
+      ...activation.path === undefined || parent === undefined
+        ? {}
+        : { parent: this.namesOf(parent).self },
+    }
+  }
+
+  /**
+   * Resolve a model-facing tree name, root name, or durable id.
+   * @param caller - exact live Agent selecting within its tree.
+   * @param target - root name, descendant path, or Session id.
+   * @param signal - cancellation for durable descendant discovery.
+   * @returns the matching durable Session id.
+   */
+  async resolveName(caller: Agent, target: string, signal?: AbortSignal): Promise<SessionId> {
+    const root = this.activations.rootOf(caller)
+    if (target === ROOT_AGENT_NAME || target === root.id) return root.id
+    if (target === caller.id) return caller.id
+    const descendants = await this.ctx.subagents.listDescendants(root.id, signal)
+    const match = descendants.find(entry => entry.kind === 'child'
+      && entry.mode === 'continuable'
+      && (entry.id === target || entry.path === target))
+    if (match === undefined || match.kind !== 'child') {
+      throw new SubagentError(`agent ${JSON.stringify(target)} is not in this subagent tree`, 'NOT_RESUMABLE')
+    }
+    return match.id
   }
 
   /**

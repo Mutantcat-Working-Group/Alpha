@@ -16,6 +16,8 @@ export type SubagentCatalogEntry =
   & {
     readonly id: SessionId
     readonly createdAt: number
+    /** Optional sibling name recorded by the direct parent. */
+    readonly name?: string
     /** Optional parent-owned marker for a specialized delegation. */
     readonly tag?: 'swarm'
   }

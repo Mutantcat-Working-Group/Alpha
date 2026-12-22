@@ -10,6 +10,7 @@ import type {
   ModelSelectionProjectionState,
 } from './types.ts'
 import { advisorModeProjectionDefinition } from '@mutantcat/dsh-advisor-mode'
+import { collaborationModeProjectionDefinition } from '@mutantcat/dsh-collaboration-mode'
 
 const modelSelectionSchema = z.object({
   provider: z.string().min(1),
@@ -76,6 +77,7 @@ function sameSelection(left: ModelSelection | null, right: ModelSelection | null
 }
 
 export { advisorModeProjectionDefinition } from '@mutantcat/dsh-advisor-mode'
+export { collaborationModeProjectionDefinition } from '@mutantcat/dsh-collaboration-mode'
 
 /**
  * Register the durable model-selection projection when the registry is present.
@@ -84,4 +86,5 @@ export { advisorModeProjectionDefinition } from '@mutantcat/dsh-advisor-mode'
 export function installModelSelectionProjection(ctx: Context): void {
   ctx.sessionProjections.register(modelSelectionProjection)
   ctx.sessionProjections.register(advisorModeProjectionDefinition)
+  ctx.sessionProjections.register(collaborationModeProjectionDefinition)
 }

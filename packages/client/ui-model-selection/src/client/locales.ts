@@ -44,6 +44,12 @@ export const zh = {
   'advisor.separator': '顾问',
   'executor.separator': '执行',
   'advisor.error': '顾问模型操作失败：{message}',
+  'collaboration.heading': '协作模式',
+  'collaboration.team.title': '开启智能体团队协作',
+  'collaboration.team.description': '通过共享任务板协调多个智能体的分工与进度，复杂任务表现更佳，token 开销也相应更高。',
+  'collaboration.swarm.title': '蜂群模式',
+  'collaboration.swarm.description': '并行处理多个独立子任务；与智能体团队协作互斥，只能开启一个。',
+  'collaboration.error': '协作模式操作失败：{message}',
 } satisfies Record<string, string>
 
 /** The model namespace key union. */
@@ -85,4 +91,10 @@ export const en = {
   'advisor.separator': 'Advisor',
   'executor.separator': 'Executor',
   'advisor.error': 'Advisor model operation failed: {message}',
+  'collaboration.heading': 'Collaboration',
+  'collaboration.team.title': 'Enable Agent Teams',
+  'collaboration.team.description': 'Coordinate multiple agents through a shared task board. Complex tasks work better, with correspondingly higher token use.',
+  'collaboration.swarm.title': 'Swarm mode',
+  'collaboration.swarm.description': 'Run independent subtasks in parallel. Mutually exclusive with Agent Teams; only one can be enabled.',
+  'collaboration.error': 'Collaboration mode operation failed: {message}',
 } satisfies Record<ModelKey, string>

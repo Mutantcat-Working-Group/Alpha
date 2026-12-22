@@ -1236,9 +1236,9 @@ describe('dsh-tool-subagent continuable background mode', () => {
       { agent: parent },
     )
     expect(started.isError).toBe(false)
-    const match = /^started subagent (\S+)$/.exec(text(started))
+    const match = /^started subagent (\S+) \(([^)]+)\)$/.exec(text(started))
     expect(match).not.toBeNull()
-    const [, childId] = match!
+    const [, , childId] = match!
     // No Task was created for the continuable child.
     expect(ctx.jobs.list(parent)).toEqual([])
 
@@ -1327,6 +1327,7 @@ describe('dsh-tool-subagent continuable background mode', () => {
 
     expect(succeeded.isError ? undefined : succeeded.value).toEqual({
       kind: 'continuable',
+      name: 'agent-2',
       subagentId: survivingChildId,
     })
     await vi.waitFor(() => {

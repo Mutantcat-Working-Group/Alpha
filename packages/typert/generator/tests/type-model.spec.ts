@@ -206,6 +206,65 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     expect(batched).toEqual(direct)
   })
 
+  it('resolves cross-face exports loaded only as package declarations', () => {
+    const root = copyFixture('typert-declaration-export-')
+    const sharedRoot = join(root, 'packages/shared')
+    mkdirSync(join(sharedRoot, 'src'), { recursive: true })
+    mkdirSync(join(sharedRoot, 'lib/types'), { recursive: true })
+    writeFileSync(join(sharedRoot, 'src/models.ts'), 'export interface SharedView { readonly value: string }\n')
+    writeFileSync(join(sharedRoot, 'lib/types/models.d.ts'), 'export interface SharedView { readonly value: string }\n')
+    writeFileSync(join(sharedRoot, 'tsconfig.json'), `${JSON.stringify({
+      extends: '../../tsconfig.base.json',
+      compilerOptions: { rootDir: 'src', outDir: 'lib/types' },
+      include: ['src'],
+    }, null, 2)}\n`)
+    writeFileSync(join(sharedRoot, 'package.json'), `${JSON.stringify({
+      name: '@fixture/shared',
+      private: true,
+      type: 'module',
+      exports: {
+        '.': { types: './lib/types/models.d.ts', default: './lib/index.js' },
+        './models': { types: './lib/types/models.d.ts', default: './lib/models.js' },
+      },
+    }, null, 2)}\n`)
+    const hostConfigPath = join(root, 'tsconfig.host.json')
+    const hostConfig = JSON.parse(readFileSync(hostConfigPath, 'utf8')) as { references: { path: string }[] }
+    hostConfig.references.push({ path: './packages/shared' })
+    writeFileSync(hostConfigPath, `${JSON.stringify(hostConfig, null, 2)}\n`)
+    const baseConfigPath = join(root, 'tsconfig.base.json')
+    const baseConfig = JSON.parse(readFileSync(baseConfigPath, 'utf8')) as {
+      compilerOptions: { paths: Record<string, string[]> }
+    }
+    baseConfig.compilerOptions.paths['@fixture/shared/models'] = ['./packages/shared/lib/types/models.d.ts']
+    writeFileSync(baseConfigPath, `${JSON.stringify(baseConfig, null, 2)}\n`)
+    const clientPath = join(root, 'packages/client/src/index.ts')
+    writeFileSync(clientPath, `${readFileSync(clientPath, 'utf8')}
+      \nimport type { SharedView } from '@fixture/shared/models'
+      \nexport interface SharedClientView extends SharedView { readonly shared: SharedView }
+      \nexport class SharedBridge extends Service { reflectShared(view: SharedClientView): SharedClientView { return view } }
+      \ndeclare module '@mutantcat/cordis' { interface Context { sharedBridge: SharedBridge } }
+      `)
+    writeFileSync(join(root, 'packages/client/src/models.ts'), 'export interface ModelsMarker { readonly value: string }\n')
+    const clientProjectPath = join(root, 'packages/client/tsconfig.json')
+    const clientProject = JSON.parse(readFileSync(clientProjectPath, 'utf8')) as {
+      include: string[]
+      references: { path: string }[]
+    }
+    clientProject.include.push('src/models.ts')
+    clientProject.references.push({ path: '../shared' })
+    writeFileSync(clientProjectPath, `${JSON.stringify(clientProject, null, 2)}\n`)
+
+    const model = new WorkspaceAnalyzer({ root, packages: ['@fixture/client'], faces: ['client'] }).analyze()
+    expect(model.crossFaceLinks).toContainEqual({
+      fromFace: 'client',
+      fromPackage: '@fixture/client',
+      toFace: 'host',
+      toPackage: '@fixture/shared',
+      subpath: './models',
+      name: 'SharedView',
+    })
+  })
+
   it('discovers an explicitly keyed service implementation without a Context merge', () => {
     const root = copyFixture('explicit-service-')
     addExplicitServicePackage(root, 'service detached')

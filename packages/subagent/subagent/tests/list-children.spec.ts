@@ -295,7 +295,7 @@ describe('SubagentRuntime.listChildren', () => {
     const entries = await ctx.subagents.listChildren(parent.id)
     expect(entries).toEqual([
       {
-        kind: 'child', id: childId, label: 'summarize the doc', mode: 'continuable',
+        kind: 'child', id: childId, label: 'summarize the doc', mode: 'continuable', name: 'agent-1',
         activity: 'inactive', hasChildren: false,
       },
     ])
@@ -327,6 +327,7 @@ describe('SubagentRuntime.listChildren', () => {
       id: continuableId,
       label: 'continuable child',
       mode: 'continuable',
+      name: 'agent-1',
       activity: 'inactive',
       hasChildren: false,
     })
@@ -590,7 +591,7 @@ describe('SubagentRuntime.listChildren', () => {
     live.append('subagent/descriptor', descriptorPayload('live child'))
     const entries = await ctx.subagents.listChildren(parent.id)
     expect(entries).toContainEqual({
-      kind: 'child', id: settled, label: 'settled child', mode: 'continuable',
+      kind: 'child', id: settled, label: 'settled child', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
     expect(entries).toContainEqual({
@@ -622,7 +623,7 @@ describe('SubagentRuntime.listChildren', () => {
       activity: 'inactive', hasChildren: false,
     })
     expect(entries).toContainEqual({
-      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
   })
@@ -740,7 +741,7 @@ describe('SubagentRuntime.listChildren', () => {
     const entries = await ctx.subagents.listChildren(parent.id)
     expect(entries).toContainEqual({ kind: 'diagnostic', id: reborn, reason: 'corrupt' })
     expect(entries).toContainEqual({
-      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
   })
@@ -777,7 +778,7 @@ describe('SubagentRuntime.listChildren', () => {
 
     expect(entries).toContainEqual({ kind: 'diagnostic', id: reborn, reason: 'corrupt' })
     expect(entries).toContainEqual({
-      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
   })
@@ -889,7 +890,7 @@ describe('SubagentRuntime.listChildren', () => {
     const entries = await ctx.subagents.listChildren(parent.id)
     expect(entries).toContainEqual({ kind: 'diagnostic', id: poisoned, reason: 'corrupt' })
     expect(entries).toContainEqual({
-      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
   })
@@ -948,7 +949,7 @@ describe('SubagentRuntime.listChildren', () => {
     const degraded = await ctx.subagents.listChildren(parent.id)
     expect(degraded).toContainEqual({ kind: 'diagnostic', id: flaky, reason: 'unavailable' })
     expect(degraded).toContainEqual({
-      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable',
+      kind: 'child', id: healthy, label: 'healthy sibling', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     })
     // Nothing is memoized: with the backend healthy again, the next listing
@@ -1045,7 +1046,7 @@ describe('SubagentRuntime.listChildren', () => {
     const entries = await ctx.subagents.listChildren(parent.id)
     expect(entries).toEqual([
       {
-        kind: 'child', id: childId, label: 'direct child', mode: 'continuable',
+        kind: 'child', id: childId, label: 'direct child', mode: 'continuable', name: 'agent-1',
         activity: 'inactive', hasChildren: true,
       },
     ])
@@ -1094,7 +1095,7 @@ describe('SubagentRuntime.listChildren', () => {
     }, { timeout: 5_000 })
     const inspect = vi.spyOn(ctx.sessionPersistence, 'open')
     await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual([{
-      kind: 'child', id: childId, label: 'cached child', mode: 'continuable',
+      kind: 'child', id: childId, label: 'cached child', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     }])
     expect(inspect).not.toHaveBeenCalled()
@@ -1166,7 +1167,7 @@ describe('SubagentRuntime.listChildren', () => {
     ] as SessionEvent[])
 
     await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual([{
-      kind: 'child', id: childId, label: 'direct child', mode: 'continuable',
+      kind: 'child', id: childId, label: 'direct child', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: false,
     }])
   })
@@ -1183,7 +1184,7 @@ describe('SubagentRuntime.listChildren', () => {
       { kind: 'diagnostic', id: diagnosticId, reason: 'corrupt' },
     ])
     await expect(ctx.subagents.listChildren(parent.id)).resolves.toEqual([{
-      kind: 'child', id: childId, label: 'direct child', mode: 'continuable',
+      kind: 'child', id: childId, label: 'direct child', mode: 'continuable', name: 'agent-1',
       activity: 'inactive', hasChildren: true,
     }])
   })

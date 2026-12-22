@@ -235,7 +235,7 @@ describe('dsh-tool-team', () => {
     expect(childRequest.messages.at(-1)?.content).toBe('Continue independently')
     expect(JSON.stringify(childRequest.messages)).not.toContain('system-reminder')
     expect(handle.agent.session.snapshotEvents().slice(0, seed.length)).toEqual(seed)
-    expect(ctx.agentTeams.listMembers(handle.agent).map(member => member.name)).toEqual(['lead'])
+    expect(ctx.experimentalAgentTeams.listMembers(handle.agent).map(member => member.name)).toEqual(['lead'])
     await handle.dispose()
   })
 
@@ -324,7 +324,7 @@ describe('dsh-tool-team', () => {
     await execute(ctx, lead, 'spawn_teammate', {
       name: 'reviewer', description: 'review', prompt: 'Review the work',
     })
-    const childId = SessionId(ctx.agentTeams.listMembers(lead).find(member => member.name === 'reviewer')!.id)
+    const childId = SessionId(ctx.experimentalAgentTeams.listMembers(lead).find(member => member.name === 'reviewer')!.id)
     await waitNoAgent(ctx, childId)
     expect(adapter.requests.filter(request => request.sessionId === childId)).toEqual([])
     await using persisted = await ctx.sessionPersistence.open(childId, 'read')
@@ -601,7 +601,7 @@ describe('dsh-tool-team', () => {
     const childId = spawnedChildId(spawned)
     await vi.waitFor(() => { expect(ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
 
-    await ctx.agentTeams.sendMessage(lead, {
+    await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'cold-worker',
       content: [{ type: 'text', text: 'resume with Team scope' }],
       signal: SIGNAL,
@@ -628,7 +628,7 @@ describe('dsh-tool-team', () => {
     expect(text(result)).toContain('unknown tool "list_agents"')
     expect('default' in toolTeam).toBe(false)
     expect(toolTeam.name).toBe('tool-agent-team')
-    expect(toolTeam.inject).toEqual(['agents', 'agentTeams', 'tools', 'systemPrompt'])
+    expect(toolTeam.inject).toEqual(['agents', 'experimentalAgentTeams', 'tools', 'systemPrompt'])
   })
 
   it('uses configured fresh and fork provider names', async () => {
@@ -642,6 +642,6 @@ describe('dsh-tool-team', () => {
     expect(result.isError).toBe(false)
     const childId = spawnedChildId(result)
     await vi.waitFor(() => { expect(ctx.agents.get(childId)).toBeUndefined() }, { timeout: 5_000 })
-    expect(ctx.agentTeams.listMembers(lead)[1]).toMatchObject({ provider: 'team-fresh' })
+    expect(ctx.experimentalAgentTeams.listMembers(lead)[1]).toMatchObject({ provider: 'team-fresh' })
   })
 })

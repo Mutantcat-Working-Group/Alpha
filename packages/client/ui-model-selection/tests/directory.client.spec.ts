@@ -42,7 +42,11 @@ function directory(
   },
 ): ModelDirectory {
   return new ModelDirectory(
-    sessions, SESSION, () => true, readyCatalog(), projected, advisor,
+    {
+      ...sessions,
+      setCollaborationMode: vi.fn(async () => ({ ok: true as const, value: { mode: 'off' as const } })),
+    },
+    SESSION, () => true, readyCatalog(), projected, advisor,
   )
 }
 
@@ -202,7 +206,10 @@ describe('ModelDirectory', () => {
       ? pending.promise
       : Promise.resolve({ ok: true as const, value: { settings: payload.settings } }))
     const dir = new ModelDirectory(
-      { selectModel: vi.fn(), setAdvisorMode },
+      {
+        selectModel: vi.fn(), setAdvisorMode,
+        setCollaborationMode: vi.fn(async () => ({ ok: true as const, value: { mode: 'team' as const } })),
+      },
       SESSION,
       () => available,
       readyCatalog(),

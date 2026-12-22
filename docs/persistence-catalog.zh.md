@@ -30,6 +30,7 @@
 | `event:approval/policy` | event | `26718e15e7e395bce9642dba5bbe09b3b1a4ce2213d20d566cd9207d7fc5fb78` | [`event:approval/policy`](#persistence-type-eventapprovalpolicy) |
 | `event:assistant/attempt` | event | `15d5dfdd822aa35e115afd74a8982825a493880457774e6850bc1520b50875e4` | [`event:assistant/attempt`](#persistence-type-eventassistantattempt) |
 | `event:assistant/message` | event | `1033093edd0db80ff410e00830b523405e00bb0c7684948e531ff65095799625` | [`event:assistant/message`](#persistence-type-eventassistantmessage) |
+| `event:collaboration/mode` | event | `5f020aec092c3c863d03b015d9903214bcc2bbc42151286c4ec5e2be4920bca2` | [`event:collaboration/mode`](#persistence-type-eventcollaborationmode) |
 | `event:command/done` | event | `15196447222782e773eb943c92b18316ce96b9af0f0cfddb6e57ba8274ecc5ff` | [`event:command/done`](#persistence-type-eventcommanddone) |
 | `event:command/run` | event | `37184378c6439257d105c4e2022d80fc9c3a3f7c7f6ac661b00bc9f18d871006` | [`event:command/run`](#persistence-type-eventcommandrun) |
 | `event:compaction/end` | event | `b0127044ab31a702bddfd785d345f5abd7a70876746e895ce443afa3e60ddf2d` | [`event:compaction/end`](#persistence-type-eventcompactionend) |
@@ -60,7 +61,7 @@
 | `event:session/title-llm-request` | event | `fa8f7d3ebf08a76c7f7a8b0781873c4d819b964da5dbb52cd3cdfa5da34f452d` | [`event:session/title-llm-request`](#persistence-type-eventsessiontitle-llm-request) |
 | `event:step/end` | event | `e0a787e6ec76c7c94fecbc501b489164ab0293db05bc947914077ad01e674f05` | [`event:step/end`](#persistence-type-eventstepend) |
 | `event:step/start` | event | `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986` | [`event:step/start`](#persistence-type-eventstepstart) |
-| `event:subagent/catalog` | event | `b64b7162868b23efdbe46d876d17e8f2a50b69eef3707c6fba9857939c31b900` | [`event:subagent/catalog`](#persistence-type-eventsubagentcatalog) |
+| `event:subagent/catalog` | event | `3a29dd82ab84b9f012c5a0c67d3c032e6a8583927ac8f44cc6f917de2fe7c17d` | [`event:subagent/catalog`](#persistence-type-eventsubagentcatalog) |
 | `event:subagent/descriptor` | event | `b79ada42962cad0190a9d465805260567621fa3a4abd757eb31e6016b52d5ab5` | [`event:subagent/descriptor`](#persistence-type-eventsubagentdescriptor) |
 | `event:subagent/model-selection-policy` | event | `a6567ccb2e530606b775371eb4fa31468d72084339968e8b0440a516a23b39dc` | [`event:subagent/model-selection-policy`](#persistence-type-eventsubagentmodel-selection-policy) |
 | `event:swarm/mode` | event | `70367f7ae12fd2d426082c4f78b496eca596d79b623a946a8c86368f850d3aaf` | [`event:swarm/mode`](#persistence-type-eventswarmmode) |
@@ -68,7 +69,7 @@
 | `event:team/member` | event | `4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc` | [`event:team/member`](#persistence-type-eventteammember) |
 | `event:team/message/delivered` | event | `48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb` | [`event:team/message/delivered`](#persistence-type-eventteammessagedelivered) |
 | `event:team/message/queued` | event | `21fb6a90d5068f6a0003b7ab316ed2f56342477146a65c00db0f13c4d8df667d` | [`event:team/message/queued`](#persistence-type-eventteammessagequeued) |
-| `event:team/task` | event | `d595ec73b32b016a6055333c67a5d646032b22e672da1d4a09c5b1ae398a093a` | [`event:team/task`](#persistence-type-eventteamtask) |
+| `event:team/task` | event | `bca0f9cb63d8620b6954bb045b07bb07cb557513a7f0e2e177f5e87f704e7ba7` | [`event:team/task`](#persistence-type-eventteamtask) |
 | `event:todo/write` | event | `b978cff734e62143eb56c9125423ec275405eda969802d42aaf73ecb987d3b26` | [`event:todo/write`](#persistence-type-eventtodowrite) |
 | `event:tool-workflow/agent-end` | event | `babf9ee4d1af62bf6c3a8103737f7a5e4e78ce179be835ce05a38803e15884b7` | [`event:tool-workflow/agent-end`](#persistence-type-eventtool-workflowagent-end) |
 | `event:tool-workflow/agent-start` | event | `5f26a6c20b37632f8f57729d171c671def4683d994ac6257a8dffcd855101627` | [`event:tool-workflow/agent-start`](#persistence-type-eventtool-workflowagent-start) |
@@ -330,6 +331,19 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 类型：[TokenUsage](subsystems/llm-streaming.zh.md)
 
 来源：[`packages/core/session/src/types.ts:352`](../packages/core/session/src/types.ts)
+
+### `collaboration/*`
+
+<a id="collaborationmode--log-only"></a>
+
+#### `collaboration/mode` — log-only
+
+```ts persistence-catalog
+/** Complete replacement of this Session's collaboration mode. */
+'collaboration/mode': { readonly mode: CollaborationMode }
+```
+
+来源：[`packages/settings/collaboration-mode/src/types.ts:15`](../packages/settings/collaboration-mode/src/types.ts)
 
 ### `command/*`
 
@@ -915,7 +929,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'subagent/catalog': SubagentCatalogEvent
 ```
 
-来源：[`packages/subagent/subagent/src/catalog.ts:54`](../packages/subagent/subagent/src/catalog.ts)
+来源：[`packages/subagent/subagent/src/catalog.ts:57`](../packages/subagent/subagent/src/catalog.ts)
 
 <a id="subagentdescriptor--log-only"></a>
 
@@ -960,11 +974,11 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 #### `swarm/mode` — log-only
 
 ```ts persistence-catalog
-/** Whole-value replacement of this Session's swarm mode. */
+/** Legacy Swarm-only switch retained for existing Session logs. */
 'swarm/mode': { active: boolean }
 ```
 
-来源：[`packages/subagent/tool-swarm/src/index.ts:53`](../packages/subagent/tool-swarm/src/index.ts)
+来源：[`packages/settings/collaboration-mode/src/types.ts:17`](../packages/settings/collaboration-mode/src/types.ts)
 
 ### `system/*`
 
@@ -997,20 +1011,20 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 #### `team/member` — log-only
 
 ```ts persistence-catalog
-/** Whole teammate lifecycle value, stored only in the Team Lead Session. */
+/** Historical teammate lifecycle value. */
 'team/member': { version: 2; teamId: TeamId; member: TeamMemberSnapshot }
 ```
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMemberSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:221`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:160`](../packages/subagent/agent-team/src/types.ts)
 
 <a id="teammessagedelivered--log-only"></a>
 
 #### `team/message/delivered` — log-only
 
 ```ts persistence-catalog
-/** Durable acknowledgement that the target Session recorded the message. */
+/** Historical mailbox acknowledgement. */
 'team/message/delivered': {
   version: 2
   teamId: TeamId
@@ -1021,20 +1035,20 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMessageId](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:227`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:166`](../packages/subagent/agent-team/src/types.ts)
 
 <a id="teammessagequeued--log-only"></a>
 
 #### `team/message/queued` — log-only
 
 ```ts persistence-catalog
-/** Durable mailbox enqueue, stored before delivery is attempted. */
+/** Historical mailbox enqueue. */
 'team/message/queued': { version: 2; teamId: TeamId; message: TeamMessageSnapshot }
 ```
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamMessageSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:225`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:164`](../packages/subagent/agent-team/src/types.ts)
 
 <a id="teamtask--log-only"></a>
 
@@ -1047,7 +1061,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[TeamId](subsystems/agent-team.zh.md) · [TeamTaskSnapshot](subsystems/agent-team.zh.md)
 
-来源：[`packages/experimental/agent-team/src/types.ts:223`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:162`](../packages/subagent/agent-team/src/types.ts)
 
 ### `todo/*`
 
@@ -1608,6 +1622,14 @@ SHA-256: `e7e154d47d5fbc5366330fb4dade1f108c6dfe4335044d21ded14b7bf1dce084`
 SHA-256: `15495614ccfa9cbdeefb0ec2abd76406435f4c6ff3dae42acae8e09ef42025c9`
 
 `"codex"`
+
+<a id="persistence-type-collaborationmode"></a>
+
+### `"collaboration/mode"`
+
+SHA-256: `bdd372c43ec871d573999c4ef8ac0b4cb704edada55959cf6577b951ad770cef`
+
+`"collaboration/mode"`
 
 <a id="persistence-type-commanddone"></a>
 
@@ -2809,7 +2831,7 @@ SHA-256: `f6605d6c57933aeaaf10911b5fbd6c61e655baa181af7192d3240f49d255b90d`
 
 SHA-256: `6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7`
 
-来源：[`packages/api/session-controller/src/types.ts:519`](../packages/api/session-controller/src/types.ts)
+来源：[`packages/api/session-controller/src/types.ts:530`](../packages/api/session-controller/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -3453,6 +3475,32 @@ SHA-256: `1ccb56061942f5ccb0d30c9e4f2883b9d115ff906560029de637b61d3cde896d`
 | `turn` | 必需 | `number` |
 | `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
 
+<a id="persistence-type-eventcollaborationmode"></a>
+
+### `event:collaboration/mode`
+
+SHA-256: `5f020aec092c3c863d03b015d9903214bcc2bbc42151286c4ec5e2be4920bca2`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`event:collaboration/mode.data`](#persistence-type-eventcollaborationmodedata) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"collaboration/mode"` |
+
+<a id="persistence-type-eventcollaborationmodedata"></a>
+
+### `event:collaboration/mode.data`
+
+SHA-256: `2ad8512070e49263ca1157150ccc0629b6f33ea0b712ab8481c0c996501217bd`
+
+来源：[`packages/settings/collaboration-mode/lib/types/types.d.ts:12`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `mode` | 必需 | [`packages/settings/collaboration-mode/lib/types/types.d.ts#CollaborationMode`](#persistence-type-packagessettingscollaboration-modelibtypestypesdtscollaborationmode) |
+
 <a id="persistence-type-eventcommanddone"></a>
 
 ### `event:command/done`
@@ -4065,7 +4113,7 @@ SHA-256: `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f`
 
 SHA-256: `20a57544bbf204dacd1ae6beb2ab29444365c3c869f2afdf489dcdcbc3d9c8c5`
 
-来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts) · [`packages/subagent/tool-swarm/src/index.ts:53`](../packages/subagent/tool-swarm/src/index.ts)
+来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts) · [`packages/settings/collaboration-mode/lib/types/types.d.ts:16`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4333,7 +4381,7 @@ SHA-256: `4513e088d43e6c68425be30451b9f961cc264fe7318ca62681c41d4d78615986`
 
 ### `event:subagent/catalog`
 
-SHA-256: `b64b7162868b23efdbe46d876d17e8f2a50b69eef3707c6fba9857939c31b900`
+SHA-256: `3a29dd82ab84b9f012c5a0c67d3c032e6a8583927ac8f44cc6f917de2fe7c17d`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4347,6 +4395,49 @@ SHA-256: `b64b7162868b23efdbe46d876d17e8f2a50b69eef3707c6fba9857939c31b900`
 
 ### `event:subagent/catalog.data.variant-0`
 
+SHA-256: `b6896938660a1dfe4ddd100fb3164d9f8fa57feeabfe37441a80106c9942697a`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `childCreatedAt` | 必需 | `number` |
+| `childId` | 必需 | `string` |
+| `label` | 可选 | `string` |
+| `mode` | 必需 | `"one-shot"` |
+| `version` | 必需 | `1` |
+
+<a id="persistence-type-eventsubagentcatalogdatavariant-1"></a>
+
+### `event:subagent/catalog.data.variant-1`
+
+SHA-256: `a0f25b5aeeebf2bf1542ce67726b095e3b139a39c71861d57e827f12dea1f499`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `childCreatedAt` | 必需 | `number` |
+| `childId` | 必需 | `string` |
+| `label` | 可选 | `string` |
+| `mode` | 必需 | `"unknown"` |
+| `version` | 必需 | `1` |
+
+<a id="persistence-type-eventsubagentcatalogdatavariant-2"></a>
+
+### `event:subagent/catalog.data.variant-2`
+
+SHA-256: `e14922ab16252ae9e629a21ecb431060c31a49cc91fe2156a2dc026a2d58dc7e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `childCreatedAt` | 必需 | `number` |
+| `childId` | 必需 | `string` |
+| `label` | 必需 | `string` |
+| `mode` | 必需 | `"continuable"` |
+| `name` | 必需 | `string` |
+| `version` | 必需 | `4` |
+
+<a id="persistence-type-eventsubagentcatalogdatavariant-3"></a>
+
+### `event:subagent/catalog.data.variant-3`
+
 SHA-256: `0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd`
 
 | 属性 | 存在性 | 类型 |
@@ -4357,9 +4448,9 @@ SHA-256: `0e10d7c096b47e61defe372a5fc8bd37d835199410eac44367f95c45082498bd`
 | `mode` | 必需 | `"continuable"` |
 | `version` | 必需 | `0` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-1"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-4"></a>
 
-### `event:subagent/catalog.data.variant-1`
+### `event:subagent/catalog.data.variant-4`
 
 SHA-256: `e2ad8f5bcd813f268ffef1b10a12d7ddd2b8ced8b9b6d0275b3f6b7ed094a187`
 
@@ -4371,9 +4462,9 @@ SHA-256: `e2ad8f5bcd813f268ffef1b10a12d7ddd2b8ced8b9b6d0275b3f6b7ed094a187`
 | `mode` | 必需 | `"continuable"` |
 | `version` | 必需 | `1` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-2"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-5"></a>
 
-### `event:subagent/catalog.data.variant-2`
+### `event:subagent/catalog.data.variant-5`
 
 SHA-256: `49d86ae15cf2bb63f7e232968db5ac30430dd0d04955ffdc4c7fea19e9bc20f1`
 
@@ -4386,9 +4477,9 @@ SHA-256: `49d86ae15cf2bb63f7e232968db5ac30430dd0d04955ffdc4c7fea19e9bc20f1`
 | `tag` | 必需 | `"swarm"` |
 | `version` | 必需 | `3` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-3"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-6"></a>
 
-### `event:subagent/catalog.data.variant-3`
+### `event:subagent/catalog.data.variant-6`
 
 SHA-256: `cbbe8377ee744964537dbafd83607219e58ba79a13f6db0d0645c7ad3d5e8a09`
 
@@ -4400,9 +4491,9 @@ SHA-256: `cbbe8377ee744964537dbafd83607219e58ba79a13f6db0d0645c7ad3d5e8a09`
 | `mode` | 必需 | `"external"` |
 | `version` | 必需 | `2` |
 
-<a id="persistence-type-eventsubagentcatalogdatavariant-4"></a>
+<a id="persistence-type-eventsubagentcatalogdatavariant-7"></a>
 
-### `event:subagent/catalog.data.variant-4`
+### `event:subagent/catalog.data.variant-7`
 
 SHA-256: `5d542ac7bdf13310c46e1a884dec9fb18ad8c6e153cff207e639cd7bf9d7e694`
 
@@ -4413,34 +4504,6 @@ SHA-256: `5d542ac7bdf13310c46e1a884dec9fb18ad8c6e153cff207e639cd7bf9d7e694`
 | `label` | 可选 | `string` |
 | `mode` | 必需 | `"one-shot"` |
 | `version` | 必需 | `0` |
-
-<a id="persistence-type-eventsubagentcatalogdatavariant-5"></a>
-
-### `event:subagent/catalog.data.variant-5`
-
-SHA-256: `b6896938660a1dfe4ddd100fb3164d9f8fa57feeabfe37441a80106c9942697a`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `childCreatedAt` | 必需 | `number` |
-| `childId` | 必需 | `string` |
-| `label` | 可选 | `string` |
-| `mode` | 必需 | `"one-shot"` |
-| `version` | 必需 | `1` |
-
-<a id="persistence-type-eventsubagentcatalogdatavariant-6"></a>
-
-### `event:subagent/catalog.data.variant-6`
-
-SHA-256: `a0f25b5aeeebf2bf1542ce67726b095e3b139a39c71861d57e827f12dea1f499`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `childCreatedAt` | 必需 | `number` |
-| `childId` | 必需 | `string` |
-| `label` | 可选 | `string` |
-| `mode` | 必需 | `"unknown"` |
-| `version` | 必需 | `1` |
 
 <a id="persistence-type-eventsubagentdescriptor"></a>
 
@@ -4554,11 +4617,11 @@ SHA-256: `4fb59762612c3e3ac3a3bd4f84c9c148d3c3893bd422ba2b201cc039fabd49bc`
 
 SHA-256: `b1ebd5cda47d90d980bb05bffc3f970c51537b9aff15b3bc3d639811727741b1`
 
-来源：[`packages/experimental/agent-team/src/types.ts:221`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:160`](../packages/subagent/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `member` | 必需 | [`packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot`](#persistence-type-packagesexperimentalagent-teamsrctypeststeammembersnapshot) |
+| `member` | 必需 | [`packages/subagent/agent-team/src/types.ts#TeamMemberSnapshot`](#persistence-type-packagessubagentagent-teamsrctypeststeammembersnapshot) |
 | `teamId` | 必需 | `string` |
 | `version` | 必需 | `2` |
 
@@ -4593,7 +4656,7 @@ SHA-256: `48f9c19417a1abbedfa59f4667bba36b93ac2db407adf5e84cb3ba0de30942cb`
 
 SHA-256: `0bcfaf5566d271028429ac7b562cb59053c9d78b8ae14708c35fac835108d1b1`
 
-来源：[`packages/experimental/agent-team/src/types.ts:227`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:166`](../packages/subagent/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4622,11 +4685,11 @@ SHA-256: `21fb6a90d5068f6a0003b7ab316ed2f56342477146a65c00db0f13c4d8df667d`
 
 SHA-256: `ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403`
 
-来源：[`packages/experimental/agent-team/src/types.ts:225`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:164`](../packages/subagent/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `message` | 必需 | [`packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot`](#persistence-type-packagesexperimentalagent-teamsrctypeststeammessagesnapshot) |
+| `message` | 必需 | [`packages/subagent/agent-team/src/types.ts#TeamMessageSnapshot`](#persistence-type-packagessubagentagent-teamsrctypeststeammessagesnapshot) |
 | `teamId` | 必需 | `string` |
 | `version` | 必需 | `2` |
 
@@ -4634,7 +4697,7 @@ SHA-256: `ea08ec1df0c33108fd03345b9af199cf04dea450aa045d3c683f216311403403`
 
 ### `event:team/task`
 
-SHA-256: `d595ec73b32b016a6055333c67a5d646032b22e672da1d4a09c5b1ae398a093a`
+SHA-256: `bca0f9cb63d8620b6954bb045b07bb07cb557513a7f0e2e177f5e87f704e7ba7`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -4648,13 +4711,13 @@ SHA-256: `d595ec73b32b016a6055333c67a5d646032b22e672da1d4a09c5b1ae398a093a`
 
 ### `event:team/task.data`
 
-SHA-256: `a40d12070f6f4a124f32fb3cc86e7857554702e32f0eda3080a25c4b9ac9b18c`
+SHA-256: `a9427866376b691aace0ce25aa0e1bdec2a14156a05152947a467da3f7967cb9`
 
-来源：[`packages/experimental/agent-team/src/types.ts:223`](../packages/experimental/agent-team/src/types.ts)
+来源：[`packages/subagent/agent-team/src/types.ts:162`](../packages/subagent/agent-team/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `task` | 必需 | [`packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot`](#persistence-type-packagesexperimentalagent-teamsrctypeststeamtasksnapshot) |
+| `task` | 必需 | [`packages/subagent/agent-team/src/types.ts#TeamTaskSnapshot`](#persistence-type-packagessubagentagent-teamsrctypeststeamtasksnapshot) |
 | `teamId` | 必需 | `string` |
 | `version` | 必需 | `2` |
 
@@ -5564,6 +5627,14 @@ SHA-256: `0657d3ca5ac4e7bf79b00bcf860b1c7159d01a9da137497221ec2f1776e365f7`
 
 `number`
 
+<a id="persistence-type-off"></a>
+
+### `"off"`
+
+SHA-256: `48afb9ebc9ec5fe87592a70caa35fb7da4adb05cada0eb9dabeb3a7dce35e421`
+
+`"off"`
+
 <a id="persistence-type-one-shot"></a>
 
 ### `"one-shot"`
@@ -5911,104 +5982,6 @@ SHA-256: `b8fc636a2121df9d8423c242e03c9d23b7ab7c6fdce00e45746932c60b730f97`
 |---|---|---|
 | `description` | 可选 | `string` |
 | `path` | 必需 | `string` |
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeammemberphase"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamMemberPhase`
-
-SHA-256: `dfce5db4aa42b7ebe0bb79eca92553587287e18c06b9eba85cbfb9d332e26acd`
-
-来源：[`packages/experimental/agent-team/src/types.ts:44`](../packages/experimental/agent-team/src/types.ts)
-
-以下类型之一：
-
-- `"active"`
-- `"failed"`
-- `"provisioning"`
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeammembersnapshot"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamMemberSnapshot`
-
-SHA-256: `6598cd6da253948d6b207c6374a45335804c79b576866d6215649c2d1bc85e25`
-
-来源：[`packages/experimental/agent-team/src/types.ts:47`](../packages/experimental/agent-team/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `context` | 必需 | [`event:team/member.data.member.context`](#persistence-type-eventteammemberdatamembercontext) |
-| `description` | 必需 | `string` |
-| `error` | 可选 | `string` |
-| `id` | 必需 | `string` |
-| `name` | 必需 | `string` |
-| `phase` | 必需 | [`packages/experimental/agent-team/src/types.ts#TeamMemberPhase`](#persistence-type-packagesexperimentalagent-teamsrctypeststeammemberphase) |
-| `provider` | 必需 | `string` |
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeammessagesnapshot"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamMessageSnapshot`
-
-SHA-256: `2eafefdc6f79a4922d68a787a09eaf4dd2b2369c3777fba4c05e800b5678ac8e`
-
-来源：[`packages/experimental/agent-team/src/types.ts:106`](../packages/experimental/agent-team/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
-| `id` | 必需 | `string` |
-| `senderId` | 必需 | `string` |
-| `senderName` | 必需 | `string` |
-| `targetId` | 必需 | `string` |
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeammessagesource"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamMessageSource`
-
-SHA-256: `2152caf1a71e588e4df2358a806dea24936c1c47131134f01a12939d12cdc0c0`
-
-来源：[`packages/experimental/agent-team/src/types.ts:115`](../packages/experimental/agent-team/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"team-message"` |
-| `messageId` | 必需 | `string` |
-| `senderId` | 必需 | `string` |
-| `senderName` | 必需 | `string` |
-| `teamId` | 必需 | `string` |
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeamtasksnapshot"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamTaskSnapshot`
-
-SHA-256: `51edec100659da3a9bd9c3f6ba1180f5e64ec9a1585e5057080df45c180bd357`
-
-来源：[`packages/experimental/agent-team/src/types.ts:74`](../packages/experimental/agent-team/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `blockedBy` | 必需 | [`event:assistant/attempt.data.stream.item.variant-0.args`](#persistence-type-eventassistantattemptdatastreamitemvariant-0args) |
-| `description` | 必需 | `string` |
-| `id` | 必需 | `string` |
-| `ownerId` | 可选 | `string` |
-| `revision` | 必需 | `number` |
-| `status` | 必需 | [`packages/experimental/agent-team/src/types.ts#TeamTaskStatus`](#persistence-type-packagesexperimentalagent-teamsrctypeststeamtaskstatus) |
-| `subject` | 必需 | `string` |
-| `writeScopes` | 必需 | [`event:assistant/attempt.data.stream.item.variant-0.args`](#persistence-type-eventassistantattemptdatastreamitemvariant-0args) |
-
-<a id="persistence-type-packagesexperimentalagent-teamsrctypeststeamtaskstatus"></a>
-
-### `packages/experimental/agent-team/src/types.ts#TeamTaskStatus`
-
-SHA-256: `b2d2a01e51341a3bfec809198952c8c830a7899f4cb6ecd3c1dc0b5d9a2af943`
-
-来源：[`packages/experimental/agent-team/src/types.ts:71`](../packages/experimental/agent-team/src/types.ts)
-
-以下类型之一：
-
-- `"completed"`
-- `"deleted"`
-- `"in_progress"`
-- `"pending"`
 
 <a id="persistence-type-packagesfeedbackcommand-feedbacksrctypestsfeedbackrecord"></a>
 
@@ -6428,7 +6401,7 @@ SHA-256: `40e314bd88730b4bff04a2083cc540ef8659ee2240eeaae0132cac974784b945`
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-45`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-46`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46)
 - [`packages/goal/goal/src/domain.ts#GoalMessageSource`](#persistence-type-packagesgoalgoalsrcdomaintsgoalmessagesource)
-- [`packages/experimental/agent-team/src/types.ts#TeamMessageSource`](#persistence-type-packagesexperimentalagent-teamsrctypeststeammessagesource)
+- [`packages/subagent/agent-team/src/types.ts#TeamMessageSource`](#persistence-type-packagessubagentagent-teamsrctypeststeammessagesource)
 - [`packages/llm/llm/src/message.ts#ModelMessageSource`](#persistence-type-packagesllmllmsrcmessagetsmodelmessagesource)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-63`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63)
 - [`event:agent/inbox/spliced.data.inserted.item.source.variant-64`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64)
@@ -7061,6 +7034,20 @@ SHA-256: `683dc683c007753148510717714a84c950451cf544ea5326a7ac53c593d8f772`
 | `enabled` | 必需 | `boolean` |
 | `model` | 可选 | [`packages/api/session-controller/src/types.ts#ModelSelection`](#persistence-type-packagesapisession-controllersrctypestsmodelselection) |
 
+<a id="persistence-type-packagessettingscollaboration-modelibtypestypesdtscollaborationmode"></a>
+
+### `packages/settings/collaboration-mode/lib/types/types.d.ts#CollaborationMode`
+
+SHA-256: `ba4c41a023b2febdd841f97029f72ab43effad9c205949817b6268c22297a077`
+
+来源：[`packages/settings/collaboration-mode/lib/types/types.d.ts:3`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
+
+以下类型之一：
+
+- `"off"`
+- `"swarm"`
+- `"team"`
+
 <a id="persistence-type-packagesskillskillsrcindextsskillinvocationsource"></a>
 
 ### `packages/skill/skill/src/index.ts#SkillInvocationSource`
@@ -7090,23 +7077,123 @@ SHA-256: `fc2ae6962f9f8801c2b1e414668e1e17cbb7544c4f39381198977a38bd10c093`
 | `kind` | 必需 | `"skill-catalog"` |
 | `update` | 可选 | `true` |
 
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeammemberphase"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamMemberPhase`
+
+SHA-256: `dfce5db4aa42b7ebe0bb79eca92553587287e18c06b9eba85cbfb9d332e26acd`
+
+来源：[`packages/subagent/agent-team/src/types.ts:44`](../packages/subagent/agent-team/src/types.ts)
+
+以下类型之一：
+
+- `"active"`
+- `"failed"`
+- `"provisioning"`
+
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeammembersnapshot"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamMemberSnapshot`
+
+SHA-256: `6598cd6da253948d6b207c6374a45335804c79b576866d6215649c2d1bc85e25`
+
+来源：[`packages/subagent/agent-team/src/types.ts:47`](../packages/subagent/agent-team/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `context` | 必需 | [`event:team/member.data.member.context`](#persistence-type-eventteammemberdatamembercontext) |
+| `description` | 必需 | `string` |
+| `error` | 可选 | `string` |
+| `id` | 必需 | `string` |
+| `name` | 必需 | `string` |
+| `phase` | 必需 | [`packages/subagent/agent-team/src/types.ts#TeamMemberPhase`](#persistence-type-packagessubagentagent-teamsrctypeststeammemberphase) |
+| `provider` | 必需 | `string` |
+
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeammessagesnapshot"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamMessageSnapshot`
+
+SHA-256: `2eafefdc6f79a4922d68a787a09eaf4dd2b2369c3777fba4c05e800b5678ac8e`
+
+来源：[`packages/subagent/agent-team/src/types.ts:97`](../packages/subagent/agent-team/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `id` | 必需 | `string` |
+| `senderId` | 必需 | `string` |
+| `senderName` | 必需 | `string` |
+| `targetId` | 必需 | `string` |
+
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeammessagesource"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamMessageSource`
+
+SHA-256: `2152caf1a71e588e4df2358a806dea24936c1c47131134f01a12939d12cdc0c0`
+
+来源：[`packages/subagent/agent-team/src/types.ts:106`](../packages/subagent/agent-team/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"team-message"` |
+| `messageId` | 必需 | `string` |
+| `senderId` | 必需 | `string` |
+| `senderName` | 必需 | `string` |
+| `teamId` | 必需 | `string` |
+
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeamtasksnapshot"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamTaskSnapshot`
+
+SHA-256: `4018a00144474b6c60dc1aa6e5c1f03611c66bd739833779a7d20a511df6d082`
+
+来源：[`packages/subagent/agent-team/src/types.ts:61`](../packages/subagent/agent-team/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `blockedBy` | 必需 | [`event:assistant/attempt.data.stream.item.variant-0.args`](#persistence-type-eventassistantattemptdatastreamitemvariant-0args) |
+| `description` | 必需 | `string` |
+| `id` | 必需 | `string` |
+| `ownerId` | 可选 | `string` |
+| `ownerName` | 可选 | `string` |
+| `revision` | 必需 | `number` |
+| `status` | 必需 | [`packages/subagent/agent-team/src/types.ts#TeamTaskStatus`](#persistence-type-packagessubagentagent-teamsrctypeststeamtaskstatus) |
+| `subject` | 必需 | `string` |
+| `writeScopes` | 必需 | [`event:assistant/attempt.data.stream.item.variant-0.args`](#persistence-type-eventassistantattemptdatastreamitemvariant-0args) |
+
+<a id="persistence-type-packagessubagentagent-teamsrctypeststeamtaskstatus"></a>
+
+### `packages/subagent/agent-team/src/types.ts#TeamTaskStatus`
+
+SHA-256: `b2d2a01e51341a3bfec809198952c8c830a7899f4cb6ecd3c1dc0b5d9a2af943`
+
+来源：[`packages/subagent/agent-team/src/types.ts:58`](../packages/subagent/agent-team/src/types.ts)
+
+以下类型之一：
+
+- `"completed"`
+- `"deleted"`
+- `"in_progress"`
+- `"pending"`
+
 <a id="persistence-type-packagessubagentsubagentsrccatalogtssubagentcatalogevent"></a>
 
 ### `packages/subagent/subagent/src/catalog.ts#SubagentCatalogEvent`
 
-SHA-256: `2eaf3de0b1944e6a10c9f4a02e3302a1ac44a43f05bb88be1948cdc5649bcb54`
+SHA-256: `45eed18c3810dc1558937d9fa53b1a3260a59add3d95abb4295a57a2e7a9528b`
 
-来源：[`packages/subagent/subagent/src/catalog.ts:37`](../packages/subagent/subagent/src/catalog.ts)
+来源：[`packages/subagent/subagent/src/catalog.ts:39`](../packages/subagent/subagent/src/catalog.ts)
 
 以下类型之一：
 
-- [`event:subagent/catalog.data.variant-0`](#persistence-type-eventsubagentcatalogdatavariant-0)
-- [`event:subagent/catalog.data.variant-1`](#persistence-type-eventsubagentcatalogdatavariant-1)
 - [`event:subagent/catalog.data.variant-2`](#persistence-type-eventsubagentcatalogdatavariant-2)
 - [`event:subagent/catalog.data.variant-3`](#persistence-type-eventsubagentcatalogdatavariant-3)
 - [`event:subagent/catalog.data.variant-4`](#persistence-type-eventsubagentcatalogdatavariant-4)
 - [`event:subagent/catalog.data.variant-5`](#persistence-type-eventsubagentcatalogdatavariant-5)
 - [`event:subagent/catalog.data.variant-6`](#persistence-type-eventsubagentcatalogdatavariant-6)
+- [`event:subagent/catalog.data.variant-7`](#persistence-type-eventsubagentcatalogdatavariant-7)
+- [`event:subagent/catalog.data.variant-0`](#persistence-type-eventsubagentcatalogdatavariant-0)
+- [`event:subagent/catalog.data.variant-1`](#persistence-type-eventsubagentcatalogdatavariant-1)
 
 <a id="persistence-type-packagessubagentsubagentsrccontinuation-messagestsagentmessagesource"></a>
 
@@ -7763,7 +7850,7 @@ SHA-256: `57f3f606ff8b6c84d9c443faace9d1dd10cca0354f37a4f515ef075f7c351b90`
 
 SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
 
-来源：[`packages/api/session-controller/src/types.ts:514`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:20`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:32`](../packages/experimental/agent-team/src/types.ts) · [`packages/experimental/agent-team/src/types.ts:8`](../packages/experimental/agent-team/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+来源：[`packages/api/session-controller/src/types.ts:525`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:20`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:32`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:8`](../packages/subagent/agent-team/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
 
 `string`
 
@@ -7862,6 +7949,14 @@ SHA-256: `1c5a58f4599bd4a9711712551ffe2442a5e5fcd0758bafe630cc4ead850bdaa7`
 SHA-256: `f05fb85e715af4ab4de0b6ba111166dd0435bd8bb74a0fa0f32b9d174113fc7c`
 
 `"task-result"`
+
+<a id="persistence-type-team"></a>
+
+### `"team"`
+
+SHA-256: `3adb70cff680b279ea5154e612b34308852fd73985638ad341958881bef61b32`
+
+`"team"`
 
 <a id="persistence-type-team-message"></a>
 

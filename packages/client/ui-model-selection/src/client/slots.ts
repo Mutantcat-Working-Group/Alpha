@@ -9,6 +9,7 @@ import type { ModelSelection } from '@mutantcat/dsh-api-remotes/client'
 import type { SnapshotStore } from '@mutantcat/dsh-client-store'
 import type { HostObservable } from '@mutantcat/dsh-client-ui-slots'
 import type { ModelDirectoryState } from './directory.ts'
+import type { CollaborationMode } from '@mutantcat/dsh-collaboration-mode/types'
 
 /** One independently open model picker in advisor mode. */
 export type ModelSelectSeat = 'advisor' | 'executor'
@@ -35,4 +36,6 @@ export interface ModelSelectInjected {
   select: (selection: ModelSelection) => Promise<RemoteResult<void> | undefined>
   /** Persist this Session's advisor switch and model without changing its executor. */
   setAdvisorModel: (selection: ModelSelection) => Promise<void>
+  /** Persist this Session's mutually exclusive Team/Swarm collaboration mode. */
+  setCollaborationMode: (mode: CollaborationMode) => Promise<void>
 }

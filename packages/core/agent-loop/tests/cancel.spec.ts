@@ -1804,6 +1804,53 @@ describe('failed-turn queue priority', () => {
   })
 })
 
+describe('max-tokens queue priority', () => {
+  it('parks queued work after a truncated turn and lets the next follow-up lead it', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('truncated reply'),
+      textResponse('continued reply'),
+      textResponse('queued reply'),
+    ])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('max-tokens-priority'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    let queued = false
+    ctx.on('agent/pre-step', ({ agent: subject, turn, step }, next) => {
+      if (subject === agent && turn === 1 && step === 1 && !queued) {
+        queued = true
+        send(agent, 'old queued work')
+      }
+      return next()
+    })
+
+    try {
+      send(agent, 'active')
+      await expect.poll(() => adapter.requests).toHaveLength(1)
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active'])
+      expect(agent.inbox.nextTurn.flatMap(textOf)).toEqual(['old queued work'])
+      expect(adapter.requests).toHaveLength(1)
+
+      send(agent, 'continue')
+      await agent.whenIdle()
+
+      expect(userTexts(agent)).toEqual(['active', 'continue', 'old queued work'])
+      expect(adapter.requests.map(request => request.messages
+        .filter(message => message.role === 'user').at(-1)?.content
+        .flatMap(block => block.type === 'text' ? [block.text] : [])))
+        .toEqual([['active'], ['continue'], ['old queued work']])
+      expect(agent.inbox.nextTurn).toEqual([])
+    } finally {
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('Agent.wake()', () => {
   it('drains existing idle input without adding a message', async () => {
     const adapter = new MockAdapter([textResponse('pending reply')])

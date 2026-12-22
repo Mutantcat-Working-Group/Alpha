@@ -63,6 +63,7 @@
     "@mutantcat/dsh-invariants": "workspace:^",
     "@mutantcat/dsh-llm": "workspace:^",
     "@mutantcat/dsh-session": "workspace:^",
+    "@mutantcat/dsh-agent-team": "workspace:^",
     "@mutantcat/dsh-session-persistence": "workspace:^",
     "@mutantcat/dsh-session-projection": "workspace:^",
     "@mutantcat/dsh-subagent": "workspace:^",

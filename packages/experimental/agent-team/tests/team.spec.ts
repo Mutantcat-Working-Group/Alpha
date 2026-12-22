@@ -102,7 +102,7 @@ interface TeamServiceInternals {
 
 /** White-box access follows the runtime owners so coverage does not widen the service API. */
 function teamInternals(ctx: Context): TeamServiceInternals {
-  return ctx.agentTeams as unknown as TeamServiceInternals
+  return ctx.experimentalAgentTeams as unknown as TeamServiceInternals
 }
 
 function spawn(
@@ -112,7 +112,7 @@ function spawn(
   options: { context?: 'fresh' | 'fork'; provider?: string } = {},
 ) {
   const context = options.context ?? 'fresh'
-  return ctx.agentTeams.spawnTeammate(lead, {
+  return ctx.experimentalAgentTeams.spawnTeammate(lead, {
     name,
     description: `${name} responsibility`,
     prompt: content(`${name} initial`),
@@ -140,10 +140,10 @@ describe('Team identity and provisioning', () => {
     const journal = teamInternals(first.ctx).journal
     const stateOf = first.ctx.sessionProjections.stateOf.bind(first.ctx.sessionProjections)
     const stateOfSpy = vi.spyOn(first.ctx.sessionProjections, 'stateOf').mockImplementation((session, key) => (
-      key === 'agentTeam' ? undefined : stateOf(session, key)
+      key === 'experimentalAgentTeam' ? undefined : stateOf(session, key)
     ))
     expect(() => journal.state(first.lead)).toThrow('Agent Teams projection is not registered')
-    stateOfSpy.mockImplementation((session, key) => key === 'agentTeam'
+    stateOfSpy.mockImplementation((session, key) => key === 'experimentalAgentTeam'
       ? { ...teamProjectionDefinition.init(session.header), failure: 'failed Team projection' }
       : stateOf(session, key))
     expect(() => journal.state(first.lead)).toThrow('failed Team projection')
@@ -219,7 +219,7 @@ describe('Team identity and provisioning', () => {
 
     expect((await ctx.sessionPersistence.stat(forked.member.id))?.header.isSeeded).toBe(true)
     expect((await ctx.sessionPersistence.stat(fresh.member.id))?.header.isSeeded).toBe(false)
-    expect(ctx.agentTeams.listMembers(lead).map(row => [row.name, row.context, row.status])).toEqual([
+    expect(ctx.experimentalAgentTeams.listMembers(lead).map(row => [row.name, row.context, row.status])).toEqual([
       ['lead', undefined, 'idle'],
       ['fork-worker', 'fork', 'inactive'],
       ['fresh-worker', 'fresh', 'inactive'],
@@ -325,7 +325,7 @@ describe('Team identity and provisioning', () => {
     const { ctx, lead } = await setup([], { maxMembers: 1 })
     await expect(spawn(ctx, lead, 'failed-worker', { provider: 'missing' })).rejects.toThrow()
 
-    expect(ctx.agentTeams.listMembers(lead)[1]).toMatchObject({
+    expect(ctx.experimentalAgentTeams.listMembers(lead)[1]).toMatchObject({
       name: 'failed-worker',
       status: 'failed',
       provider: 'missing',
@@ -338,11 +338,11 @@ describe('Team identity and provisioning', () => {
     const first = await setup([])
     vi.spyOn(first.ctx.subagents, 'startContinuable').mockRejectedValueOnce('string provider failure')
     await expect(spawn(first.ctx, first.lead, 'string-failure')).rejects.toBe('string provider failure')
-    expect(first.ctx.agentTeams.listMembers(first.lead)[1]).toMatchObject({
+    expect(first.ctx.experimentalAgentTeams.listMembers(first.lead)[1]).toMatchObject({
       status: 'failed',
       diagnostics: ['string provider failure'],
     })
-    await expect(first.ctx.agentTeams.sendMessage(first.lead, {
+    await expect(first.ctx.experimentalAgentTeams.sendMessage(first.lead, {
       target: 'string-failure', content: content('cannot deliver'), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
 
@@ -393,6 +393,7 @@ describe('Team identity and provisioning', () => {
     vi.spyOn(first.ctx.subagents, 'startContinuable').mockImplementationOnce(async spec => ({
       childId: spec.childId!,
       messageId: createUserMessage({ content: content('accepted'), source: { kind: 'user' } }).id,
+      name: 'instant-worker',
     }))
     const inactive = await spawn(first.ctx, first.lead, 'instant-worker')
     expect(inactive.member).toMatchObject({ status: 'inactive', diagnostics: [] })
@@ -408,6 +409,7 @@ describe('Team identity and provisioning', () => {
       return {
         childId: spec.childId!,
         messageId: createUserMessage({ content: content('accepted'), source: { kind: 'user' } }).id,
+        name: 'instant-conflict',
       }
     })
     const spawning = spawn(second.ctx, second.lead, 'instant-conflict')
@@ -426,16 +428,16 @@ describe('Team identity and provisioning', () => {
     const started = await spawn(ctx, lead, 'worker')
     const worker = await waitRunning(ctx, started.member.id)
     await expect(spawn(ctx, worker, 'nested')).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
-    expect(() => ctx.agentTeams.interrupt(worker, 'worker')).toThrow(expect.objectContaining({ code: 'TEAM_LEAD_REQUIRED' }))
-    expect(ctx.agentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'running' })
+    expect(() => ctx.experimentalAgentTeams.interrupt(worker, 'worker')).toThrow(expect.objectContaining({ code: 'TEAM_LEAD_REQUIRED' }))
+    expect(ctx.experimentalAgentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'running' })
     await waitNoAgent(ctx, worker.id)
-    expect(ctx.agentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'inactive' })
-    expect(() => ctx.agentTeams.interrupt(lead, 'lead')).toThrow(expect.objectContaining({ code: 'TEAM_INVALID_TARGET' }))
+    expect(ctx.experimentalAgentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'inactive' })
+    expect(() => ctx.experimentalAgentTeams.interrupt(lead, 'lead')).toThrow(expect.objectContaining({ code: 'TEAM_INVALID_TARGET' }))
   })
 
   it('validates teammate text fields and pre-provisioning cancellation', async () => {
     const { ctx, lead } = await setup([])
-    await expect(ctx.agentTeams.spawnTeammate(lead, {
+    await expect(ctx.experimentalAgentTeams.spawnTeammate(lead, {
       name: 'empty-description',
       description: ' ',
       prompt: content('unused'),
@@ -443,7 +445,7 @@ describe('Team identity and provisioning', () => {
       provider: 'spawn',
       signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    await expect(ctx.agentTeams.spawnTeammate(lead, {
+    await expect(ctx.experimentalAgentTeams.spawnTeammate(lead, {
       name: 'empty-provider',
       description: 'valid description',
       prompt: content('unused'),
@@ -453,7 +455,7 @@ describe('Team identity and provisioning', () => {
     })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
     const controller = new AbortController()
     controller.abort(new TeamError('cancelled before provisioning', 'TEST_CANCELLED'))
-    await expect(ctx.agentTeams.spawnTeammate(lead, {
+    await expect(ctx.experimentalAgentTeams.spawnTeammate(lead, {
       name: 'cancelled-worker',
       description: 'never provisioned',
       prompt: content('unused'),
@@ -466,7 +468,7 @@ describe('Team identity and provisioning', () => {
 
   it('treats an ordinary fork as a new Root Team and filters inherited Team state', async () => {
     const { ctx, lead } = await setup([])
-    await ctx.agentTeams.createTask(lead, { subject: 'parent task', description: 'belongs to parent' })
+    await ctx.experimentalAgentTeams.createTask(lead, { subject: 'parent task', description: 'belongs to parent' })
     const handle = await ctx.agents.create({
       sessionId: SessionId('ordinary-fork'),
       seed: lead.session.snapshotEvents(),
@@ -475,7 +477,7 @@ describe('Team identity and provisioning', () => {
       agentOptions: { provider: 'mock', model: 'mock' },
     })
 
-    expect(ctx.agentTeams.membership(handle.agent)).toMatchObject({
+    expect(ctx.experimentalAgentTeams.membership(handle.agent)).toMatchObject({
       id: TeamId(handle.agent.id),
       role: 'lead',
       name: 'lead',
@@ -493,20 +495,20 @@ describe('Team identity and provisioning', () => {
       signal: SIGNAL,
     })
     const live = ctx.agents.get(started.childId)
-    if (live !== undefined) expect(ctx.agentTeams.tryMembership(live)).toBeUndefined()
+    if (live !== undefined) expect(ctx.experimentalAgentTeams.tryMembership(live)).toBeUndefined()
     await waitNoAgent(ctx, started.childId)
-    expect(() => ctx.agentTeams.membership(lead)).not.toThrow()
+    expect(() => ctx.experimentalAgentTeams.membership(lead)).not.toThrow()
 
     const impostor = { ...lead } as Agent
-    expect(ctx.agentTeams.tryMembership(impostor)).toBeUndefined()
-    expect(() => ctx.agentTeams.membership(impostor)).toThrow(expect.objectContaining({ code: 'TEAM_NOT_MEMBER' }))
+    expect(ctx.experimentalAgentTeams.tryMembership(impostor)).toBeUndefined()
+    expect(() => ctx.experimentalAgentTeams.membership(impostor)).toThrow(expect.objectContaining({ code: 'TEAM_NOT_MEMBER' }))
 
     const orphanRoot = await ctx.agents.create({
       sessionId: SessionId('orphan-ordinary-root'),
       meta: { parentSession: SessionId('absent-parent') },
       agentOptions: { provider: 'mock', model: 'mock' },
     })
-    expect(ctx.agentTeams.membership(orphanRoot.agent)).toMatchObject({ role: 'lead', name: 'lead' })
+    expect(ctx.experimentalAgentTeams.membership(orphanRoot.agent)).toMatchObject({ role: 'lead', name: 'lead' })
     await orphanRoot.dispose()
   })
 
@@ -528,7 +530,7 @@ describe('Team identity and provisioning', () => {
       resumeSessionId: started.childId,
       agentOptions: { provider: 'mock', model: 'mock' },
     })
-    expect(first.ctx.agentTeams.tryMembership(orphan.agent)).toBeUndefined()
+    expect(first.ctx.experimentalAgentTeams.tryMembership(orphan.agent)).toBeUndefined()
     expect(teamInternals(first.ctx).roster.liveChildrenByRoot()).toEqual(new Map())
     await orphan.dispose()
 
@@ -541,7 +543,7 @@ describe('Team identity and provisioning', () => {
     const journal = teamInternals(second.ctx).journal
     const state = journal.state.bind(journal)
     journal.state = () => { throw new Error('malformed Team stream') }
-    expect(second.ctx.agentTeams.tryMembership(child.agent)).toBeUndefined()
+    expect(second.ctx.experimentalAgentTeams.tryMembership(child.agent)).toBeUndefined()
     journal.state = state
     await child.dispose()
   })
@@ -566,7 +568,7 @@ describe('Team shared task DAG', () => {
     })
     await ctx.sessions.flush(lead.session)
 
-    await expect(ctx.agentTeams.createTask(lead, {
+    await expect(ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'cannot allocate',
       description: 'no safe numeric task id remains',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_LIMIT' })
@@ -574,20 +576,20 @@ describe('Team shared task DAG', () => {
 
   it('bounds non-deleted tasks while retaining deleted task ids as tombstones', async () => {
     const { ctx, lead } = await setup([], { maxTasks: 1 })
-    const first = await ctx.agentTeams.createTask(lead, { subject: 'first', description: 'first task' })
-    await expect(ctx.agentTeams.createTask(lead, { subject: 'overflow', description: 'overflow task' }))
+    const first = await ctx.experimentalAgentTeams.createTask(lead, { subject: 'first', description: 'first task' })
+    await expect(ctx.experimentalAgentTeams.createTask(lead, { subject: 'overflow', description: 'overflow task' }))
       .rejects.toMatchObject({ code: 'TEAM_TASK_LIMIT' })
 
-    const deleted = await ctx.agentTeams.updateTask(lead, {
+    const deleted = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'delete',
     })
-    const second = await ctx.agentTeams.createTask(lead, { subject: 'second', description: 'second task' })
+    const second = await ctx.experimentalAgentTeams.createTask(lead, { subject: 'second', description: 'second task' })
     expect(deleted.status).toBe('deleted')
     expect(second.id).toBe(TeamTaskId('task-2'))
-    expect(ctx.agentTeams.getTask(lead, first.id).status).toBe('deleted')
-    expect(ctx.agentTeams.listTasks(lead).map(task => task.id)).toEqual([second.id])
+    expect(ctx.experimentalAgentTeams.getTask(lead, first.id).status).toBe('deleted')
+    expect(ctx.experimentalAgentTeams.listTasks(lead).map(task => task.id)).toEqual([second.id])
   })
 
   it('enforces CAS, ownership, dependencies, transitions, and write-scope warnings', async () => {
@@ -597,63 +599,63 @@ describe('Team shared task DAG', () => {
     const secondMember = await spawn(ctx, lead, 'beta')
     const beta = await waitRunning(ctx, secondMember.member.id)
 
-    const first = await ctx.agentTeams.createTask(alpha, {
+    const first = await ctx.experimentalAgentTeams.createTask(alpha, {
       subject: 'first',
       description: 'first task',
       writeScopes: ['src', './src/', 'src'],
     })
-    const second = await ctx.agentTeams.createTask(beta, {
+    const second = await ctx.experimentalAgentTeams.createTask(beta, {
       subject: 'second',
       description: 'second task',
       blockedBy: [first.id],
       writeScopes: ['src/feature'],
     })
     expect(first.writeScopes).toEqual(['src'])
-    await expect(ctx.agentTeams.updateTask(beta, {
+    await expect(ctx.experimentalAgentTeams.updateTask(beta, {
       taskId: second.id,
       expectedRevision: second.revision,
       action: 'claim',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_BLOCKED' })
 
-    const claimed = await ctx.agentTeams.updateTask(alpha, {
+    const claimed = await ctx.experimentalAgentTeams.updateTask(alpha, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'claim',
     })
-    await expect(ctx.agentTeams.updateTask(beta, {
+    await expect(ctx.experimentalAgentTeams.updateTask(beta, {
       taskId: first.id,
       expectedRevision: claimed.revision,
       action: 'claim',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_ALREADY_CLAIMED' })
-    expect(ctx.agentTeams.getTask(beta, second.id)).toMatchObject({
+    expect(ctx.experimentalAgentTeams.getTask(beta, second.id)).toMatchObject({
       ready: false,
       writeScopeWarnings: [`write scopes overlap with ${first.id}`],
     })
-    await expect(ctx.agentTeams.updateTask(beta, {
+    await expect(ctx.experimentalAgentTeams.updateTask(beta, {
       taskId: first.id,
       expectedRevision: claimed.revision,
       action: 'edit',
       subject: 'stolen',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_UNAUTHORIZED' })
-    await expect(ctx.agentTeams.updateTask(alpha, {
+    await expect(ctx.experimentalAgentTeams.updateTask(alpha, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'complete',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_STALE_REVISION' })
 
-    const completed = await ctx.agentTeams.updateTask(alpha, {
+    const completed = await ctx.experimentalAgentTeams.updateTask(alpha, {
       taskId: first.id,
       expectedRevision: claimed.revision,
       action: 'complete',
     })
     expect(completed.status).toBe('completed')
-    expect(ctx.agentTeams.getTask(beta, second.id).ready).toBe(true)
-    const secondClaim = await ctx.agentTeams.updateTask(beta, {
+    expect(ctx.experimentalAgentTeams.getTask(beta, second.id).ready).toBe(true)
+    const secondClaim = await ctx.experimentalAgentTeams.updateTask(beta, {
       taskId: second.id,
       expectedRevision: second.revision,
       action: 'claim',
     })
-    const released = await ctx.agentTeams.updateTask(beta, {
+    const released = await ctx.experimentalAgentTeams.updateTask(beta, {
       taskId: second.id,
       expectedRevision: secondClaim.revision,
       action: 'release',
@@ -661,40 +663,40 @@ describe('Team shared task DAG', () => {
     expect(released).toMatchObject({ status: 'pending', ready: true })
     expect('ownerId' in released).toBe(false)
 
-    ctx.agentTeams.interrupt(lead, 'alpha')
-    ctx.agentTeams.interrupt(lead, 'beta')
+    ctx.experimentalAgentTeams.interrupt(lead, 'alpha')
+    ctx.experimentalAgentTeams.interrupt(lead, 'beta')
     await Promise.all([waitNoAgent(ctx, alpha.id), waitNoAgent(ctx, beta.id)])
   })
 
   it('rejects malformed scopes and every invalid dependency relation', async () => {
     const { ctx, lead } = await setup([])
-    const first = await ctx.agentTeams.createTask(lead, { subject: 'one', description: 'one' })
-    const second = await ctx.agentTeams.createTask(lead, {
+    const first = await ctx.experimentalAgentTeams.createTask(lead, { subject: 'one', description: 'one' })
+    const second = await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'two', description: 'two', blockedBy: [first.id],
     })
-    await expect(ctx.agentTeams.createTask(lead, {
+    await expect(ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'bad', description: 'bad', blockedBy: [TeamTaskId('missing')],
     })).rejects.toMatchObject({ code: 'TEAM_TASK_NOT_FOUND' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'set_dependencies',
       blockedBy: [second.id],
     })).rejects.toMatchObject({ code: 'TEAM_TASK_DEPENDENCY_CYCLE' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'set_dependencies',
       blockedBy: [first.id],
     })).rejects.toMatchObject({ code: 'TEAM_TASK_DEPENDENCY_CYCLE' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: first.id,
       expectedRevision: first.revision,
       action: 'set_dependencies',
       blockedBy: [second.id, second.id],
     })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
     for (const scope of ['', '.', '..', '/root', 'C:\\root', 'C:root', 'a//b', 'a/../b']) {
-      await expect(ctx.agentTeams.createTask(lead, {
+      await expect(ctx.experimentalAgentTeams.createTask(lead, {
         subject: 'scope', description: 'scope', writeScopes: [scope],
       })).rejects.toMatchObject({ code: 'TEAM_INVALID_WRITE_SCOPE' })
     }
@@ -702,36 +704,36 @@ describe('Team shared task DAG', () => {
 
   it('rejects incomplete mutations, invalid transitions, and deletion of a live blocker', async () => {
     const { ctx, lead } = await setup([])
-    await expect(ctx.agentTeams.createTask(lead, { subject: ' ', description: 'invalid' }))
+    await expect(ctx.experimentalAgentTeams.createTask(lead, { subject: ' ', description: 'invalid' }))
       .rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    await expect(ctx.agentTeams.createTask(lead, { subject: 'invalid', description: '' }))
+    await expect(ctx.experimentalAgentTeams.createTask(lead, { subject: 'invalid', description: '' }))
       .rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    await expect(ctx.agentTeams.createTask(lead, { subject: 'x'.repeat(201), description: 'too long' }))
+    await expect(ctx.experimentalAgentTeams.createTask(lead, { subject: 'x'.repeat(201), description: 'too long' }))
       .rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    const blocker = await ctx.agentTeams.createTask(lead, { subject: 'blocker', description: 'blocker' })
-    await ctx.agentTeams.createTask(lead, {
+    const blocker = await ctx.experimentalAgentTeams.createTask(lead, { subject: 'blocker', description: 'blocker' })
+    await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'dependent', description: 'dependent', blockedBy: [blocker.id],
     })
-    expect(() => ctx.agentTeams.getTask(lead, TeamTaskId('missing')))
+    expect(() => ctx.experimentalAgentTeams.getTask(lead, TeamTaskId('missing')))
       .toThrow(expect.objectContaining({ code: 'TEAM_TASK_NOT_FOUND' }))
     for (const action of ['release', 'complete', 'reopen'] as const) {
-      await expect(ctx.agentTeams.updateTask(lead, {
+      await expect(ctx.experimentalAgentTeams.updateTask(lead, {
         taskId: blocker.id,
         expectedRevision: blocker.revision,
         action,
       })).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
     }
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: blocker.id,
       expectedRevision: blocker.revision,
       action: 'edit',
     })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: blocker.id,
       expectedRevision: blocker.revision,
       action: 'set_dependencies',
     })).rejects.toMatchObject({ code: 'TEAM_INVALID_ARGUMENT' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: blocker.id,
       expectedRevision: blocker.revision,
       action: 'delete',
@@ -742,54 +744,54 @@ describe('Team shared task DAG', () => {
     const { ctx, lead } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'owner')
     const owner = await waitRunning(ctx, started.member.id)
-    const task = await ctx.agentTeams.createTask(owner, { subject: 'lifecycle', description: 'lifecycle' })
-    const assigned = await ctx.agentTeams.updateTask(lead, {
+    const task = await ctx.experimentalAgentTeams.createTask(owner, { subject: 'lifecycle', description: 'lifecycle' })
+    const assigned = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: task.id,
       expectedRevision: task.revision,
       action: 'reassign',
       owner: 'owner',
     })
-    await expect(ctx.agentTeams.updateTask(owner, {
+    await expect(ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: assigned.revision,
       action: 'reassign',
       owner: 'lead',
     })).rejects.toMatchObject({ code: 'TEAM_LEAD_REQUIRED' })
-    const complete = await ctx.agentTeams.updateTask(owner, {
+    const complete = await ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: assigned.revision,
       action: 'complete',
     })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: task.id,
       expectedRevision: complete.revision,
       action: 'reassign',
       owner: 'lead',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_INVALID_TRANSITION' })
-    const reopened = await ctx.agentTeams.updateTask(owner, {
+    const reopened = await ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: complete.revision,
       action: 'reopen',
     })
-    const claimed = await ctx.agentTeams.updateTask(owner, {
+    const claimed = await ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: reopened.revision,
       action: 'claim',
     })
-    const deleted = await ctx.agentTeams.updateTask(owner, {
+    const deleted = await ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: claimed.revision,
       action: 'delete',
     })
     expect(deleted.status).toBe('deleted')
-    expect(ctx.agentTeams.listTasks(lead)).toEqual([])
-    await expect(ctx.agentTeams.updateTask(owner, {
+    expect(ctx.experimentalAgentTeams.listTasks(lead)).toEqual([])
+    await expect(ctx.experimentalAgentTeams.updateTask(owner, {
       taskId: task.id,
       expectedRevision: deleted.revision,
       action: 'edit',
       subject: 'late',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_DELETED' })
-    ctx.agentTeams.interrupt(lead, 'owner')
+    ctx.experimentalAgentTeams.interrupt(lead, 'owner')
     await waitNoAgent(ctx, owner.id)
   })
 
@@ -797,40 +799,40 @@ describe('Team shared task DAG', () => {
     const { ctx, lead } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'editor')
     const editor = await waitRunning(ctx, started.member.id)
-    const blocker = await ctx.agentTeams.createTask(lead, { subject: 'blocker', description: 'blocker' })
-    const task = await ctx.agentTeams.createTask(lead, {
+    const blocker = await ctx.experimentalAgentTeams.createTask(lead, { subject: 'blocker', description: 'blocker' })
+    const task = await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'draft',
       description: 'draft description',
       blockedBy: [blocker.id],
     })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: TeamTaskId('missing-update'), expectedRevision: 1, action: 'delete',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_NOT_FOUND' })
-    await expect(ctx.agentTeams.updateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: task.id, expectedRevision: task.revision, action: 'reassign', owner: 'editor',
     })).rejects.toMatchObject({ code: 'TEAM_TASK_BLOCKED' })
 
-    const leadClaim = await ctx.agentTeams.updateTask(lead, {
+    const leadClaim = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: blocker.id, expectedRevision: blocker.revision, action: 'claim',
     })
     expect(leadClaim.ownerName).toBe('lead')
-    const completedBlocker = await ctx.agentTeams.updateTask(lead, {
+    const completedBlocker = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: blocker.id, expectedRevision: leadClaim.revision, action: 'complete',
     })
     expect(completedBlocker.status).toBe('completed')
-    const assigned = await ctx.agentTeams.updateTask(lead, {
+    const assigned = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: task.id, expectedRevision: task.revision, action: 'reassign', owner: 'editor',
     })
-    const subject = await ctx.agentTeams.updateTask(editor, {
+    const subject = await ctx.experimentalAgentTeams.updateTask(editor, {
       taskId: task.id, expectedRevision: assigned.revision, action: 'edit', subject: 'edited subject',
     })
-    const description = await ctx.agentTeams.updateTask(editor, {
+    const description = await ctx.experimentalAgentTeams.updateTask(editor, {
       taskId: task.id,
       expectedRevision: subject.revision,
       action: 'edit',
       description: 'edited description',
     })
-    const scopes = await ctx.agentTeams.updateTask(editor, {
+    const scopes = await ctx.experimentalAgentTeams.updateTask(editor, {
       taskId: task.id,
       expectedRevision: description.revision,
       action: 'edit',
@@ -841,34 +843,34 @@ describe('Team shared task DAG', () => {
       description: 'edited description',
       writeScopes: ['src/nested'],
     })
-    const unassigned = await ctx.agentTeams.updateTask(lead, {
+    const unassigned = await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: task.id, expectedRevision: scopes.revision, action: 'reassign', owner: ' ',
     })
     expect(unassigned).toMatchObject({ status: 'pending' })
     expect('ownerId' in unassigned).toBe(false)
 
-    const broad = await ctx.agentTeams.createTask(lead, {
+    const broad = await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'broad scope', description: 'broad scope', writeScopes: ['src'],
     })
-    const narrow = await ctx.agentTeams.createTask(lead, {
+    const narrow = await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'narrow scope', description: 'narrow scope', writeScopes: ['src/nested'],
     })
-    const disjoint = await ctx.agentTeams.createTask(lead, {
+    const disjoint = await ctx.experimentalAgentTeams.createTask(lead, {
       subject: 'disjoint scope', description: 'disjoint scope', writeScopes: ['docs'],
     })
-    await ctx.agentTeams.updateTask(lead, {
+    await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: broad.id, expectedRevision: broad.revision, action: 'claim',
     })
-    await ctx.agentTeams.updateTask(lead, {
+    await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: narrow.id, expectedRevision: narrow.revision, action: 'claim',
     })
-    await ctx.agentTeams.updateTask(lead, {
+    await ctx.experimentalAgentTeams.updateTask(lead, {
       taskId: disjoint.id, expectedRevision: disjoint.revision, action: 'claim',
     })
-    expect(ctx.agentTeams.getTask(lead, broad.id).writeScopeWarnings)
+    expect(ctx.experimentalAgentTeams.getTask(lead, broad.id).writeScopeWarnings)
       .toEqual([`write scopes overlap with ${narrow.id}`])
 
-    ctx.agentTeams.interrupt(lead, 'editor')
+    ctx.experimentalAgentTeams.interrupt(lead, 'editor')
     await waitNoAgent(ctx, editor.id)
   })
 })
@@ -876,13 +878,13 @@ describe('Team shared task DAG', () => {
 describe('Team Remote API', () => {
   it('exports Team views and task mutations from the owning service', async () => {
     const { ctx, lead } = await setup([])
-    expect(ctx.agentTeams.typertRemote).toMatchObject({ serviceKey: 'agentTeams', namespace: 'agentTeams' })
-    expect(ctx.agentTeams.remoteView(lead)).toEqual({
+    expect(ctx.experimentalAgentTeams.typertRemote).toMatchObject({ serviceKey: 'experimentalAgentTeams', namespace: 'experimentalAgentTeams' })
+    expect(ctx.experimentalAgentTeams.remoteView(lead)).toEqual({
       members: [expect.objectContaining({ name: 'lead', role: 'lead', status: 'idle' })],
       tasks: [],
     })
 
-    const createdResult = await ctx.agentTeams.remoteCreateTask(lead, {
+    const createdResult = await ctx.experimentalAgentTeams.remoteCreateTask(lead, {
       subject: 'Remote task',
       description: 'Created through the generated API',
       blockedBy: [],
@@ -891,7 +893,7 @@ describe('Team Remote API', () => {
     expect(createdResult).toMatchObject({ ok: true, value: { revision: 1 } })
     if (!createdResult.ok) throw new Error('Remote task creation did not succeed')
     const created = createdResult.value
-    await expect(ctx.agentTeams.remoteUpdateTask(lead, {
+    await expect(ctx.experimentalAgentTeams.remoteUpdateTask(lead, {
       taskId: created.id,
       expectedRevision: created.revision,
       action: 'claim',
@@ -899,7 +901,7 @@ describe('Team Remote API', () => {
       ok: true,
       value: { id: created.id, revision: 2, ownerName: 'lead' },
     })
-    expect(ctx.agentTeams.remoteView(lead).tasks).toHaveLength(1)
+    expect(ctx.experimentalAgentTeams.remoteView(lead).tasks).toHaveLength(1)
   })
 
   it('preserves Team task rejections and propagates unexpected failures', async () => {
@@ -908,29 +910,29 @@ describe('Team Remote API', () => {
       subject: 'Remote task', description: 'Rejected task', blockedBy: [], writeScopes: [],
     }
     const request = { taskId: TeamTaskId('task-1'), expectedRevision: 1, action: 'delete' as const }
-    vi.spyOn(ctx.agentTeams, 'createTask')
+    vi.spyOn(ctx.experimentalAgentTeams, 'createTask')
       .mockRejectedValueOnce(new TeamError('invalid task', 'TEAM_TASK_INVALID'))
       .mockRejectedValueOnce(new Error('unexpected creation failure'))
-    vi.spyOn(ctx.agentTeams, 'updateTask')
+    vi.spyOn(ctx.experimentalAgentTeams, 'updateTask')
       .mockRejectedValueOnce(new TeamError('stale', 'TEAM_TASK_STALE_REVISION'))
       .mockRejectedValueOnce(new TeamError('denied', 'TEAM_TASK_FORBIDDEN'))
       .mockRejectedValueOnce(new Error('unexpected mutation failure'))
 
-    await expect(ctx.agentTeams.remoteCreateTask(lead, createRequest)).resolves.toEqual({
+    await expect(ctx.experimentalAgentTeams.remoteCreateTask(lead, createRequest)).resolves.toEqual({
       ok: false,
       error: { code: 'team-rejected', message: 'invalid task' },
     })
-    await expect(ctx.agentTeams.remoteCreateTask(lead, createRequest))
+    await expect(ctx.experimentalAgentTeams.remoteCreateTask(lead, createRequest))
       .rejects.toThrow('unexpected creation failure')
-    await expect(ctx.agentTeams.remoteUpdateTask(lead, request)).resolves.toEqual({
+    await expect(ctx.experimentalAgentTeams.remoteUpdateTask(lead, request)).resolves.toEqual({
       ok: false,
       error: { code: 'team-task-conflict', message: 'stale' },
     })
-    await expect(ctx.agentTeams.remoteUpdateTask(lead, request)).resolves.toEqual({
+    await expect(ctx.experimentalAgentTeams.remoteUpdateTask(lead, request)).resolves.toEqual({
       ok: false,
       error: { code: 'team-rejected', message: 'denied' },
     })
-    await expect(ctx.agentTeams.remoteUpdateTask(lead, request)).rejects.toThrow('unexpected mutation failure')
+    await expect(ctx.experimentalAgentTeams.remoteUpdateTask(lead, request)).rejects.toThrow('unexpected mutation failure')
   })
 })
 
@@ -966,10 +968,10 @@ describe('Team mailbox and waiting', () => {
     lead.followup(createUserMessage({ content: content('keep the Lead busy'), source: { kind: 'user' } }))
     await waitRunning(ctx, lead.id)
 
-    const first = await ctx.agentTeams.sendMessage(reporter, {
+    const first = await ctx.experimentalAgentTeams.sendMessage(reporter, {
       target: 'lead', content: content('first progress report'), signal: SIGNAL,
     })
-    const second = await ctx.agentTeams.sendMessage(reporter, {
+    const second = await ctx.experimentalAgentTeams.sendMessage(reporter, {
       target: 'lead', content: content('second progress report'), signal: SIGNAL,
     })
     expect([first.status, second.status]).toEqual(['accepted', 'accepted'])
@@ -1013,7 +1015,7 @@ describe('Team mailbox and waiting', () => {
     const { ctx, lead } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'pending-target')
     const target = await waitRunning(ctx, started.member.id)
-    const immediate = await ctx.agentTeams.sendMessage(lead, {
+    const immediate = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'pending-target',
       content: content('live steer receipt'),
       signal: SIGNAL,
@@ -1090,7 +1092,7 @@ describe('Team mailbox and waiting', () => {
     await expect(teamInternals(ctx).mailbox.tryDispatch(lead, disappearing, SIGNAL)).resolves.toBe(false)
     expect(durable(lead).pendingMessages.map(pending => pending.id)).toEqual([disappearing.id])
 
-    ctx.agentTeams.interrupt(lead, 'pending-target')
+    ctx.experimentalAgentTeams.interrupt(lead, 'pending-target')
     target.cancel({ kind: 'parent' })
     await waitNoAgent(ctx, target.id)
   })
@@ -1106,7 +1108,7 @@ describe('Team mailbox and waiting', () => {
       return flush(session)
     })
 
-    const first = await ctx.agentTeams.sendMessage(lead, {
+    const first = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'busy-target', content: content('first steered message'), signal: SIGNAL,
     })
 
@@ -1117,7 +1119,7 @@ describe('Team mailbox and waiting', () => {
       && message.source.messageId === first.messageId)).toBe(true)
 
     flushed.length = 0
-    const second = await ctx.agentTeams.sendMessage(lead, {
+    const second = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'busy-target', content: content('second steered message'), signal: SIGNAL,
     })
 
@@ -1128,7 +1130,7 @@ describe('Team mailbox and waiting', () => {
       && (message.source.messageId === first.messageId || message.source.messageId === second.messageId)))
       .toHaveLength(2)
 
-    ctx.agentTeams.interrupt(lead, 'busy-target')
+    ctx.experimentalAgentTeams.interrupt(lead, 'busy-target')
     target.cancel({ kind: 'parent' })
     await waitNoAgent(ctx, target.id)
   })
@@ -1154,12 +1156,12 @@ describe('Team mailbox and waiting', () => {
         return input.id
       })
 
-    const first = ctx.agentTeams.sendMessage(lead, {
+    const first = ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'ordered-target', content: content('first steer'), signal: SIGNAL,
     })
     await entered.promise
     let secondSettled = false
-    const second = ctx.agentTeams.sendMessage(lead, {
+    const second = ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'ordered-target', content: content('second steer'), signal: SIGNAL,
     }).finally(() => { secondSettled = true })
     await vi.waitFor(() => { expect(durable(lead).pendingMessages).toHaveLength(2) })
@@ -1173,7 +1175,7 @@ describe('Team mailbox and waiting', () => {
     ])
     expect(admitted).toEqual(['first steer', 'second steer'])
 
-    ctx.agentTeams.interrupt(lead, 'ordered-target')
+    ctx.experimentalAgentTeams.interrupt(lead, 'ordered-target')
     target.cancel({ kind: 'parent' })
     await waitNoAgent(ctx, target.id)
   })
@@ -1196,7 +1198,7 @@ describe('Team mailbox and waiting', () => {
     })
     await ctx.sessions.flush(lead.session)
 
-    const later = await ctx.agentTeams.sendMessage(lead, {
+    const later = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'reordered-target', content: content('later steer'), signal: SIGNAL,
     })
     expect(later.status).toBe('accepted')
@@ -1210,7 +1212,7 @@ describe('Team mailbox and waiting', () => {
       expect(accepted).toEqual([earlier.id, later.messageId])
     })
 
-    ctx.agentTeams.interrupt(lead, 'reordered-target')
+    ctx.experimentalAgentTeams.interrupt(lead, 'reordered-target')
     target.cancel({ kind: 'parent' })
     await waitNoAgent(ctx, target.id)
   })
@@ -1300,7 +1302,7 @@ describe('Team mailbox and waiting', () => {
     const inactiveStarted = await spawn(ctx, lead, 'inactive-target')
     await waitNoAgent(ctx, inactiveStarted.member.id)
     const openRead = vi.spyOn(ctx.sessionPersistence, 'open').mockRejectedValueOnce(new Error('read unavailable'))
-    const uncertain = await ctx.agentTeams.sendMessage(lead, {
+    const uncertain = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'inactive-target', content: content('inspection failure'), signal: SIGNAL,
     })
     expect(uncertain.status).toBe('queued')
@@ -1308,14 +1310,14 @@ describe('Team mailbox and waiting', () => {
 
     vi.spyOn(ctx.subagents as unknown as HostPromptDeliverer, deliverSubagentPrompt)
       .mockRejectedValueOnce(new Error('delivery unavailable'))
-    const failed = await ctx.agentTeams.sendMessage(lead, {
+    const failed = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'inactive-target', content: content('delivery failure'), signal: SIGNAL,
     })
     expect(failed.status).toBe('queued')
     expect(warnings.some(warning => warning.includes('read unavailable'))).toBe(true)
     expect(warnings.some(warning => warning.includes('delivery unavailable'))).toBe(true)
 
-    ctx.agentTeams.interrupt(lead, 'live-target')
+    ctx.experimentalAgentTeams.interrupt(lead, 'live-target')
     await waitNoAgent(ctx, live.id)
   })
 
@@ -1325,10 +1327,10 @@ describe('Team mailbox and waiting', () => {
     const alpha = await waitRunning(ctx, alphaStarted.member.id)
     const betaStarted = await spawn(ctx, lead, 'beta')
     const beta = await waitRunning(ctx, betaStarted.member.id)
-    ctx.agentTeams.interrupt(lead, 'beta')
+    ctx.experimentalAgentTeams.interrupt(lead, 'beta')
     await waitNoAgent(ctx, beta.id)
 
-    const first = await ctx.agentTeams.sendMessage(alpha, {
+    const first = await ctx.experimentalAgentTeams.sendMessage(alpha, {
       target: 'beta', content: content('first update'), signal: SIGNAL,
     })
     expect(first.status).toBe('accepted')
@@ -1354,7 +1356,7 @@ describe('Team mailbox and waiting', () => {
       [first.messageId, 'alpha'],
     ])
 
-    ctx.agentTeams.interrupt(lead, 'alpha')
+    ctx.experimentalAgentTeams.interrupt(lead, 'alpha')
     await waitNoAgent(ctx, alpha.id)
   })
 
@@ -1365,26 +1367,26 @@ describe('Team mailbox and waiting', () => {
     })
     const target = await spawn(ctx, lead, 'target')
     await waitNoAgent(ctx, target.member.id)
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'target', content: content('x'.repeat(300)), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_MESSAGE_TOO_LARGE' })
     vi.spyOn(ctx.sessionPersistence, 'open').mockRejectedValueOnce(new Error('temporary read failure'))
-    const queued = await ctx.agentTeams.sendMessage(lead, {
+    const queued = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'target', content: content('one'), signal: SIGNAL,
     })
     expect(queued.status).toBe('queued')
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'target', content: content('two'), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_MAILBOX_FULL' })
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'lead', content: content('self'), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_SELF_MESSAGE' })
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'missing', content: content('unknown target'), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_MEMBER_NOT_FOUND' })
     const controller = new AbortController()
     controller.abort(new TeamError('cancelled before queue', 'TEST_CANCELLED'))
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'target', content: content('cancelled'), signal: controller.signal,
     })).rejects.toMatchObject({ code: 'TEST_CANCELLED' })
   })
@@ -1393,11 +1395,11 @@ describe('Team mailbox and waiting', () => {
     const { ctx, lead } = await setup(['hang', textResponse('after interrupt')])
     const started = await spawn(ctx, lead, 'worker')
     const worker = await waitRunning(ctx, started.member.id)
-    const followup = await ctx.agentTeams.sendMessage(lead, {
+    const followup = await ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'worker', content: content('retained follow-up'), signal: SIGNAL,
     })
     expect(followup.status).toBe('accepted')
-    expect(ctx.agentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'running' })
+    expect(ctx.experimentalAgentTeams.interrupt(lead, 'worker')).toEqual({ previousStatus: 'running' })
     await vi.waitFor(() => { expect(worker.status).toBe('idle') })
     expect(worker.inbox.nextStep.some(message => message.source.kind === 'team-message'
       && message.source.messageId === followup.messageId)).toBe(true)
@@ -1414,7 +1416,7 @@ describe('Team mailbox and waiting', () => {
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(SubagentService)
     const fiber = await ctx.plugin(TeamService)
-    const service = ctx.agentTeams
+    const service = ctx.experimentalAgentTeams
     const lead = await ctx.agentLoop.create(SessionId('wait-lead'), {})
 
     await expect(service.waitForChange(lead, 9_999, SIGNAL))
@@ -1476,25 +1478,25 @@ describe('Team mailbox and waiting', () => {
     const disposed = service.waitForChange(lead, 10_000, SIGNAL)
     await fiber.dispose()
     await expect(disposed).resolves.toEqual({ timedOut: false })
-    expect(ctx.get('agentTeams')).toBeUndefined()
+    expect(ctx.get('experimentalAgentTeams')).toBeUndefined()
   })
 
   it('disposes live teammate Activations and their waits when the Team service unloads', async () => {
     const { ctx, lead, teamFiber } = await setup(['hang'])
     const started = await spawn(ctx, lead, 'dispose-worker')
     await waitRunning(ctx, started.member.id)
-    const waiting = ctx.agentTeams.waitForChange(lead, 10_000, SIGNAL)
+    const waiting = ctx.experimentalAgentTeams.waitForChange(lead, 10_000, SIGNAL)
 
     await teamFiber.dispose()
 
     await expect(waiting).resolves.toEqual({ timedOut: false })
     expect(ctx.agents.get(started.member.id)).toBeUndefined()
-    expect(ctx.get('agentTeams')).toBeUndefined()
+    expect(ctx.get('experimentalAgentTeams')).toBeUndefined()
   })
 
   it('closes creation admission and drains an in-flight spawn before unload completes', async () => {
     const { ctx, lead, teamFiber } = await setup(['hang'])
-    const service = ctx.agentTeams
+    const service = ctx.experimentalAgentTeams
     const start = ctx.subagents.startContinuable.bind(ctx.subagents)
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
@@ -1525,7 +1527,7 @@ describe('Team mailbox and waiting', () => {
     await rejected
     await disposal
     if (childId !== undefined) expect(ctx.agents.get(childId)).toBeUndefined()
-    expect(ctx.get('agentTeams')).toBeUndefined()
+    expect(ctx.get('experimentalAgentTeams')).toBeUndefined()
   })
 
   it('retains an in-flight creation cleanup failure during disposal', async () => {
@@ -1595,9 +1597,9 @@ describe('Team mailbox and waiting', () => {
       },
     })
     await ctx.sessions.flush(lead.session)
-    expect(ctx.agentTeams.listMembers(lead)[1]?.status).toBe('failed')
+    expect(ctx.experimentalAgentTeams.listMembers(lead)[1]?.status).toBe('failed')
 
-    const internal = ctx.agentTeams as unknown as { disposeRuntime(): Promise<void> }
+    const internal = ctx.experimentalAgentTeams as unknown as { disposeRuntime(): Promise<void> }
     await internal.disposeRuntime()
     expect(ctx.agents.get(childId)).toBeUndefined()
   })
@@ -1623,13 +1625,13 @@ describe('Team mailbox and waiting', () => {
         })
       })
 
-    const sending = ctx.agentTeams.sendMessage(lead, {
+    const sending = ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'mailbox-worker',
       content: content('resume during disposal'),
       signal: SIGNAL,
     })
     await entered.promise
-    const internal = ctx.agentTeams as unknown as { disposeRuntime(): Promise<void> }
+    const internal = ctx.experimentalAgentTeams as unknown as { disposeRuntime(): Promise<void> }
     let disposed = false
     const disposal = internal.disposeRuntime().then(() => { disposed = true })
     await aborted.promise
@@ -1682,7 +1684,7 @@ describe('Team mailbox and waiting', () => {
       },
     }), { surfaceOp: 'append' })
 
-    const internal = ctx.agentTeams as unknown as { disposeRuntime(): Promise<void> }
+    const internal = ctx.experimentalAgentTeams as unknown as { disposeRuntime(): Promise<void> }
     let disposed = false
     const disposal = internal.disposeRuntime().then(() => { disposed = true })
     await entered.promise
@@ -1710,7 +1712,7 @@ describe('Team mailbox and waiting', () => {
     ])
     expect(outcome).toBe('disposed')
     expect(drain).toHaveBeenCalledWith(lead, [started.member.id])
-    expect(ctx.get('agentTeams')).toBeUndefined()
+    expect(ctx.get('experimentalAgentTeams')).toBeUndefined()
   })
 
   it('bounds disposal while an admitted creation ignores cancellation', async () => {
@@ -1719,7 +1721,7 @@ describe('Team mailbox and waiting', () => {
     internal.roster.inFlightCreations.add(new Promise(() => {}))
 
     await expect(internal.disposeRuntime()).rejects.toBeInstanceOf(AggregateError)
-    await expect(ctx.agentTeams.spawnTeammate(lead, {
+    await expect(ctx.experimentalAgentTeams.spawnTeammate(lead, {
       name: 'after-timeout',
       description: 'admission remains closed',
       prompt: content('must reject'),
@@ -1727,7 +1729,7 @@ describe('Team mailbox and waiting', () => {
       provider: 'spawn',
       signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_DISPOSED' })
-    await expect(ctx.agentTeams.sendMessage(lead, {
+    await expect(ctx.experimentalAgentTeams.sendMessage(lead, {
       target: 'nobody', content: content('must reject'), signal: SIGNAL,
     })).rejects.toMatchObject({ code: 'TEAM_DISPOSED' })
     await expect(internal.mailbox.tryDispatch(lead, {
@@ -1786,7 +1788,7 @@ describe('Team mailbox and waiting', () => {
     vi.spyOn(ctx.subagents, 'drainContinuableDescendants').mockRejectedValueOnce(new Error('drain failure'))
 
     await teamFiber.dispose()
-    expect(ctx.get('agentTeams')).toBeUndefined()
+    expect(ctx.get('experimentalAgentTeams')).toBeUndefined()
   })
 
   it('reconciles mismatched persisted children and ignores a concurrently settled member', async () => {

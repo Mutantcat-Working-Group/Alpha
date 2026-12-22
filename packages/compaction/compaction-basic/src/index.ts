@@ -6,7 +6,7 @@
 
 import { Context } from '@mutantcat/cordis'
 import z from '@mutantcat/schemastery'
-import { CompactionEngine, ManualCompactionError } from '@mutantcat/dsh-compaction'
+import { CompactionEngine, isCompactCheckpointSource, ManualCompactionError } from '@mutantcat/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@mutantcat/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@mutantcat/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@mutantcat/dsh-llm'
@@ -52,6 +52,26 @@ export type {
   ResolvedRetention,
   ResolvedTargetPolicy,
 } from './types.ts'
+
+/** Whether one surface node is already a compaction checkpoint message. */
+function isCompactCheckpointNode(session: Session, seq: SessionSeq): boolean {
+  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+  const event = session.eventAt(seq)
+  return event?.type === 'user/message' && isCompactCheckpointSource(event.data.source)
+}
+
+/** Whether every surface node in one selected compaction range is already a checkpoint. */
+function isCompactCheckpointRange(session: Session, start: SessionSeq, end: SessionSeq): boolean {
+  const nodes = session.surface.nodes
+  const first = nodes.indexOf(start)
+  const last = nodes.indexOf(end)
+  if (first < 0 || last < first) return false
+  for (let index = first; index <= last; index += 1) {
+    const seq = nodes[index]
+    if (seq === undefined || !isCompactCheckpointNode(session, seq)) return false
+  }
+  return true
+}
 
 /** Resolve the conversation target used to select an optional policy override. */
 function conversationTarget(
@@ -351,6 +371,10 @@ export class BasicCompactionEngine extends CompactionEngine {
         /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
         if (result === null) return null
         /* v8 ignore next -- paired with the defensive post-success branch above. */
+        break
+      }
+      if (isCompactCheckpointRange(agent.session, range.start, range.end)) {
+        if (result === null) return null
         break
       }
       result = await this.withHeaderOverride(agent, header, () =>

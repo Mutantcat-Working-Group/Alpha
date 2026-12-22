@@ -45,6 +45,7 @@ const NO_MODEL_EXPERIENCE_SECTION: Readonly<Record<string, string>> = {
  */
 const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/settings/advisor-mode': { kind: 'none', reason: 'The settings schema constructs no model input; dsh-advisor owns the conditional ask_advisor tool schema.' },
+  'packages/settings/collaboration-mode': { kind: 'indirect', reason: 'The settings package constructs no model input; the Team and Swarm plugins own the tools and policy selected by this mode.' },
   'packages/api/terminal-controller': { kind: 'none', reason: 'User-owned terminal processes and screen streams never enter model requests or Session events.' },
   'packages/client/ui-sidebar-terminal': { kind: 'none', reason: 'The browser renders user terminal screens without exposing them to the model.' },
   'packages/client/ui-settings-import-sessions': { kind: 'none', reason: 'The browser panel imports historical Session logs through the host bridge; no model request gains package-owned content.' },

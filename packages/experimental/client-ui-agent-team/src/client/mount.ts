@@ -39,14 +39,14 @@ function registerUi(ctx: ClientContext): void {
 
   const actions: TeamActionInjected = {
     async load(sessionId): Promise<TeamActionResult<TeamView>> {
-      return await ctx.remote.agentTeams.view(leadSessionId(sessionId))
+      return await ctx.remote.experimentalAgentTeams.view(leadSessionId(sessionId))
     },
     async createTask(sessionId, input): Promise<TeamTaskActionResult> {
-      return await ctx.remote.agentTeams.createTask(leadSessionId(sessionId), input)
+      return await ctx.remote.experimentalAgentTeams.createTask(leadSessionId(sessionId), input)
     },
     async updateTask(sessionId, input) {
       const { owner, ...rest } = input
-      return await ctx.remote.agentTeams.updateTask(leadSessionId(sessionId), {
+      return await ctx.remote.experimentalAgentTeams.updateTask(leadSessionId(sessionId), {
         ...rest,
         ...owner === undefined ? {} : { owner },
       })
@@ -87,7 +87,7 @@ export async function mountAgentTeamUi(
   contribution: TypertRemoteContribution,
 ): Promise<() => Promise<void>> {
   const disposeRemote = await ctx.remote.$mount(contribution)
-  const ui = ctx.inject(['sessions', 'uiWorkspace', 'remote.agentTeams', 'slots', 'locale'], registerUi)
+  const ui = ctx.inject(['sessions', 'uiWorkspace', 'remote.experimentalAgentTeams', 'slots', 'locale'], registerUi)
   try {
     await ui
   } catch (error) {

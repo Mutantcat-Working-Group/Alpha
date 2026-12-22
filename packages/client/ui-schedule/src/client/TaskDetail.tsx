@@ -848,8 +848,8 @@ export function TaskDetail({
       </footer>}
     </aside>
     <Modal
-      className={css.confirmDialog as string}
-      contentClassName={css.confirmContent as string}
+      className={css.confirmDialog}
+      contentClassName={css.confirmContent}
       open={confirming}
       title={t('delete.title')}
       description={t('delete.description')}
