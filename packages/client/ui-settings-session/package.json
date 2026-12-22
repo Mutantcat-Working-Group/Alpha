@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-client-ui-settings-session",
   "description": "Current-session settings page with advisor controls and guarded AGENTS.md editing",
-  "version": "1.0.20270111",
+  "version": "1.0.20270112",
   "publishConfig": { "access": "public" },
   "repository": {
     "type": "git",

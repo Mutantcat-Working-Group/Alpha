@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-tool-subagent-control",
   "description": "Globally named send_message, interrupt_agent, wait_agent, and list_agents tools over continuable agents",
-  "version": "1.0.20270111",
+  "version": "1.0.20270112",
   "publishConfig": {
     "access": "public"
   },
