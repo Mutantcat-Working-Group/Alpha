@@ -18,7 +18,7 @@ concurrency:
 jobs:
   package:
     name: macOS arm64 / DMG
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       PRIMARY_NODE_VERSION: '24'
