@@ -22,8 +22,14 @@ const DEPLOY_ROOT_PACKAGE = 'alpha-python-runtime-closure'
 const ENTRY_BIN = 'runtime-bootstrap.mjs'
 /** Python-visible executable basename. */
 const OUTPUT_BASENAME = 'deepseek-harness-sdk-runtime'
-/** Default Node major; SEA mode requires at least Node 22. */
-const DEFAULT_NODE_RANGE = 'node24'
+/** Node major accepted in `--targets`; SEA mode requires at least Node 22. */
+const NODE_RANGE = 'node24'
+/**
+ * Exact Node release embedded in every executable. Node 24.24.0's darwin-x64
+ * binary lacks Mach-O header room for postject's SEA segment, so dyld rejects
+ * the injected executable at startup.
+ */
+const NODE_VERSION = '24.22.3'
 const OUT_DIR = 'dist-exe'
 /** Python package destination; created when absent. */
 const PYTHON_RUNTIME_DIR = 'python/sdk-runtime/src/deepseek_harness_runtime/runtime'
@@ -80,17 +86,20 @@ function isArch(value: string): value is Arch {
  */
 class Target {
   private constructor(
-    /** pkg Node range (`node<major>`). */
-    readonly nodeRange: string,
     /** pkg platform tag. */
     readonly platform: Platform,
     /** pkg CPU tag. */
     readonly arch: Arch,
   ) {}
 
-  /** The pkg `--targets` spec string `<nodeRange>-<platform>-<arch>`. */
+  /** The command-line target `<nodeRange>-<platform>-<arch>`. */
   get spec(): string {
-    return `${this.nodeRange}-${this.platform}-${this.arch}`
+    return `${NODE_RANGE}-${this.platform}-${this.arch}`
+  }
+
+  /** The pkg `--targets` value, which pins the embedded Node release. */
+  get pkgSpec(): string {
+    return `node${NODE_VERSION}-${this.platform}-${this.arch}`
   }
 
   /**
@@ -104,8 +113,8 @@ class Target {
     if (parts.length !== 3 || nodeRange === undefined || platform === undefined || arch === undefined) {
       throw new Error(`build-exe-for-python-sdk: target ${JSON.stringify(spec)} must be <nodeRange>-<platform>-<arch>, e.g. node24-linux-x64.`)
     }
-    if (!/^node\d+$/.test(nodeRange)) {
-      throw new Error(`build-exe-for-python-sdk: target ${JSON.stringify(spec)}: node range must look like node24, got ${JSON.stringify(nodeRange)}.`)
+    if (nodeRange !== NODE_RANGE) {
+      throw new Error(`build-exe-for-python-sdk: target ${JSON.stringify(spec)}: node range must be ${NODE_RANGE}, got ${JSON.stringify(nodeRange)}.`)
     }
     if (!isPlatform(platform)) {
       throw new Error(`build-exe-for-python-sdk: target ${JSON.stringify(spec)}: platform must be one of ${PLATFORMS.join(', ')}, got ${JSON.stringify(platform)}.`)
@@ -116,7 +125,7 @@ class Target {
     if (platform === 'win' && arch !== 'x64') {
       throw new Error(`build-exe-for-python-sdk: target ${JSON.stringify(spec)}: Windows supports x64 only.`)
     }
-    return new Target(nodeRange, platform, arch)
+    return new Target(platform, arch)
   }
 
   /**
@@ -141,7 +150,7 @@ class Target {
     if (platform === 'win' && arch !== 'x64') {
       throw new Error('build-exe-for-python-sdk: Windows supports x64 only; use an x64 Node process.')
     }
-    return new Target(DEFAULT_NODE_RANGE, platform, arch)
+    return new Target(platform, arch)
   }
 }
 
@@ -209,7 +218,7 @@ class BuildCli {
       'Usage: pnpm exec tsx scripts/build-exe-for-python-sdk.ts [flags]',
       '',
       '  --targets=<t1,t2,...>  pkg targets, e.g. node24-linux-x64,node24-linux-arm64,node24-macos-arm64,node24-macos-x64,node24-win-x64.',
-      '                         Default: the host platform only (on node24).',
+      `                         Default: the host platform only. Every executable embeds Node ${NODE_VERSION}.`,
       '  --skip-build           skip `pnpm run build` (lib/ artifacts must already exist).',
       '  --dry-run              print every command and config patch without executing.',
       '  --help                 print this help.',
@@ -426,13 +435,13 @@ class SingleExeBuild {
     const product = target.platform === 'win' ? `${productBase}.exe` : productBase
     await this.prepareNativePty(target)
     if (!this.cli.dryRun) await mkdir(this.outDir, { recursive: true })
-    await this.runPnpm(`pkg ${target.spec}`, [
+    await this.runPnpm(`pkg ${target.pkgSpec}`, [
       'exec',
       'pkg',
       this.staging,
       '--sea',
       '--targets',
-      target.spec,
+      target.pkgSpec,
       '--output',
       product,
     ])
