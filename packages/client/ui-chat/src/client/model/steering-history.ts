@@ -48,6 +48,29 @@ export class SteeringHistory {
       this.applySplice(event.data)
       return false
     }
+    if (event.type === 'agent/inbox/moved') {
+      const resolved = event.data.moves.flatMap((move, index) => {
+        const message = event.data.messages[index]
+        return message === undefined ? [] : [{ move, message }]
+      })
+      if (resolved.length !== event.data.moves.length) return false
+      for (const target of ['next-turn', 'next-step'] as const) {
+        for (const { move } of resolved
+          .filter(item => item.move.target === target)
+          .toSorted((left, right) => right.move.start - left.move.start)) {
+          this.inbox[target].splice(move.start, 1)
+        }
+      }
+      for (const target of ['next-turn', 'next-step'] as const) {
+        for (const { move, message } of resolved
+          .filter(item => item.move.destination.target === target)
+          .toSorted((left, right) => left.move.destination.start - right.move.destination.start)) {
+          this.inbox[target].splice(move.destination.start, 0, message)
+          this.claimedNextStep.delete(message.id)
+        }
+      }
+      return false
+    }
     if (event.type !== 'user/message') return false
     const id = event.data.id
     if (!this.claimedNextStep.delete(id)) return false

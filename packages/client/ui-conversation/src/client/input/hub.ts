@@ -209,14 +209,10 @@ export class InputHub implements SessionInputResolver {
   }
 
   /**
-   * Submit every still-pending queued message through QueueDock Steer, in FIFO
-   * request order — the same operation as the queue dock's per-row button.
-   * An Agent stopping before a command (`session/steer-unavailable`) or a row already
-   * claimed by the agent (`session/queue-item-not-found`) converges silently, while a
-   * genuine failure surfaces as one composer notice. Repeated triggers
-   * (e.g. two rapid empty-draft chords) rely on that `session/queue-item-not-found`
-   * convergence: the snapshot may still list a row the host already steered,
-   * and the duplicate Steer is a silent no-op.
+   * Submit every still-pending queued message in one atomic Host batch. This
+   * preserves FIFO and prevents the driver from consuming an early member
+   * before later members move. Pre-admission races converge silently; a genuine
+   * failure surfaces as one composer notice.
    * @param session - the addressed host session.
    * @param shell - the resident shell (notice outlet).
    */
@@ -224,12 +220,10 @@ export class InputHub implements SessionInputResolver {
     const inbox = session.projections.faceOf('inbox').getSnapshot() as InboxState | undefined
     const queued = inbox?.['next-turn'] ?? []
     if (queued.length === 0) return
-    for (const item of queued) {
-      const result = await session.updateQueue(item.id, { kind: 'steer' })
-      if (result.ok) continue
+    const result = await session.steerQueue(queued.map(item => item.id))
+    if (!result.ok) {
       if (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found') return
       shell.notify('error', this.t('queue.steerFailed'))
-      return
     }
   }
 

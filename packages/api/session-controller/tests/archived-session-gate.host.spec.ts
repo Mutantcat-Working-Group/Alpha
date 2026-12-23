@@ -35,6 +35,7 @@ async function liveAgent(ctx: Context, session: Session): Promise<Agent> {
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel: () => {},
     interruptModelStep: () => false,

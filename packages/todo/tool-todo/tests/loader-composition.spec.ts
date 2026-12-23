@@ -36,7 +36,7 @@ async function agent(ctx: Context): Promise<Agent> {
   const value: Agent = {
     id, options: {}, session, inbox: unsupportedInbox(),
     status: 'idle', ctx: scope.ctx,
-    followup: () => {}, steer: () => {}, inject: () => {}, send: () => {}, cancel() {},
+    followup: () => {}, steer: () => {}, steerPending: () => {}, steerPendingBatch: () => {}, inject: () => {}, send: () => {}, cancel() {},
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},

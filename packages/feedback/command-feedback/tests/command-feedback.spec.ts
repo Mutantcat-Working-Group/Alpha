@@ -31,6 +31,7 @@ function stubAgent(ctx: Context, id: string): { agent: Agent; session: Session }
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() { status = 'idle' },
     interruptModelStep: () => false,

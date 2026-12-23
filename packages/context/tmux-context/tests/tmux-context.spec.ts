@@ -105,6 +105,7 @@ function sessionAgent(session: Session, id = 'agent'): Agent {
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => { throw new Error('tmux-context must append directly to the open step') },
     cancel() {},
     interruptModelStep: () => false,

@@ -256,6 +256,9 @@ function collectEventAttachmentRefs(
     case 'system/message': case 'developer/message': case 'tool/result': case 'team/message/queued':
       collectAttachmentRefs(carrier.message?.content, images, files)
       return
+    case 'agent/inbox/moved':
+      for (const message of carrier.messages ?? []) collectAttachmentRefs(message.content, images, files)
+      return
     case 'agent/inbox/spliced': case 'session/title-llm-request': {
       const messages = row.type === 'agent/inbox/spliced' ? carrier.inserted : carrier.messages
       for (const message of messages ?? []) collectAttachmentRefs(message.content, images, files)

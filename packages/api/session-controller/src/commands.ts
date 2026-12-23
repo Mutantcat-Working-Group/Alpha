@@ -16,7 +16,7 @@ import { writeCollaborationMode } from '@mutantcat/dsh-collaboration-mode/write'
 import {
   assistantStreamChunks, createUserMessage, freezeMessage, sanitizeModelSelection,
 } from '@mutantcat/dsh-llm'
-import type { LlmCallConfig, MessageSource } from '@mutantcat/dsh-llm'
+import type { LlmCallConfig, MessageId, MessageSource } from '@mutantcat/dsh-llm'
 import { SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@mutantcat/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@mutantcat/dsh-session-query'
@@ -62,6 +62,7 @@ import type {
   SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
+  SessionSteerQueueRequest,
   SessionRequestId,
 } from './types.ts'
 
@@ -760,14 +761,54 @@ export class SessionCommandController {
         agent.inbox.raise(request.itemId)
         break
       case 'steer':
-        agent.inbox.remove(request.itemId)
-        agent.steer(message)
+        agent.steerPending(request.itemId)
         break
       /* v8 ignore next 2 -- closed-union exhaustiveness guard */
       default:
         assertNever(request.action, 'queue action')
     }
     return { accepted: true }
+  }
+
+  /**
+   * Atomically steer all supplied queued turns in FIFO order.
+   * @param request - Session and queued turn identities in FIFO order.
+   * @returns acknowledgement that the complete batch moved.
+   */
+  steerQueue(request: SessionSteerQueueRequest): Promise<SessionUpdateQueueValue> {
+    const itemId = request.itemIds[0]
+    if (itemId === undefined) {
+      return Promise.reject(new RemoteError('session/queue-item-not-found', 'no queued item was supplied', {
+        itemId: brandString<MessageId>(''),
+      }))
+    }
+    if (new Set(request.itemIds).size !== request.itemIds.length) {
+      return Promise.reject(new RemoteError('gateway/bad-request', 'queued item ids must be unique', {}))
+    }
+    const agent = this.ctx.agents.get(request.sessionId)
+    if (agent === undefined) {
+      return Promise.reject(new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId }))
+    }
+    if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
+      const identity = this.ctx.sessionProjections
+        .snapshot(agent.session, ['subagent'])
+        .values.subagent
+      if (identity?.mode !== 'continuable' || !agent.session.isOwnSeq(identity.seq)) {
+        return Promise.reject(apiSessionSubagentOwnershipError(request.sessionId))
+      }
+    }
+    const pending = new Map(agent.inbox.nextTurn.map(message => [message.id, message]))
+    const missing = request.itemIds.find(id => !pending.has(id))
+    if (missing !== undefined) {
+      return Promise.reject(new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', {
+        itemId: missing,
+      }))
+    }
+    if (agent.status !== 'running') {
+      return Promise.reject(new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId }))
+    }
+    agent.steerPendingBatch(request.itemIds)
+    return Promise.resolve({ accepted: true })
   }
 
   /**

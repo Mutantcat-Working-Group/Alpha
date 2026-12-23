@@ -61,6 +61,7 @@ async function agent(ctx: Context, cwd: string): Promise<Agent> {
     send: () => {},
     followup: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() {},
     interruptModelStep: () => false,

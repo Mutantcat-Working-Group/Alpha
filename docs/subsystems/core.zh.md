@@ -56,7 +56,7 @@ interface AgentHandle {
 
 ## Agent 句柄
 
-`Agent` 是每个插件（UI、钩子、orchestrator）面向编程的 surface；`ctx.agents.get(id)` 返回它，[发起者作用域](#initiating-agent)携带它。具体实现为 dsh-agent-loop 包内部细节；循环外没有任何组件依赖它。统一的 `send` 方法直接暴露 target 与 wakeup 路由；`followup`、`steer` 与 `inject` 是固定预设的别名方法。
+`Agent` 是每个插件（UI、钩子、orchestrator）面向编程的 surface；`ctx.agents.get(id)` 返回它，[发起者作用域](#initiating-agent)携带它。具体实现为 dsh-agent-loop 包内部细节；循环外没有任何组件依赖它。统一的 `send` 方法直接暴露 target 与 wakeup 路由；`followup`、`steer` 与 `inject` 是固定预设的别名方法。`steerPending` 移动一条已排队消息，不会产生中间的丢弃状态。由此产生的必需 session 事件使早于原子移动的读取方拒绝会话，避免消费不一致的队列投影。
 
 源码：[`packages/core/agent/src/types.ts`](../../packages/core/agent/src/types.ts)
 
@@ -184,6 +184,24 @@ interface Agent {
    steer(message: UserMessage, options?: { readonly priority?: boolean }): void
 
   /**
+   * Move one already queued turn into leading next-step steering without an
+   * intermediate discarded state. Rejection leaves the original turn pending.
+   * The first steering after cancellation, failure, or pause keeps its usual
+   * priority over older queued input.
+   * @param messageId - identity of a message pending in `next-turn`.
+   * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+   *   or {@link AgentBusyError} while the inbox is being cleared.
+   */
+  steerPending(messageId: MessageId): void
+
+  /**
+   * Atomically move queued turns into leading steering in FIFO order, then
+   * wake the driver once after the complete batch is durable.
+   * @param messageIds - queued turn identities in FIFO order.
+   */
+  steerPendingBatch(messageIds: readonly MessageId[]): void
+
+  /**
    * Queue model-facing context for the next pre-step without waking the
    * driver. A running driver claims it at the nearest later step boundary;
    * idle drivers leave it pending until follow-up or steering
@@ -309,6 +327,25 @@ interface Inbox {
    * @returns whether the message was still pending.
    */
   remove(messageId: MessageId): boolean
+
+  /**
+   * Atomically move one pending message into another list at a bounded index.
+   * The required durable event keeps the same identity and never reports it discarded.
+   * @param messageId - identity of the pending message to move.
+   * @param target - destination pending list, different from the current list.
+   * @param start - insertion index in the destination list.
+   * @returns whether the message moved; false when it was no longer pending.
+   */
+  moveTo(messageId: MessageId, target: InboxTarget, start: number): boolean
+
+  /**
+   * Atomically move a FIFO batch into another list in one durable event.
+   * @param messageIds - source identities in FIFO order.
+   * @param target - destination list, different from the source list.
+   * @returns whether the complete batch moved.
+   * @throws when the batch contains duplicate, missing, or already-target identities.
+   */
+  moveBatch(messageIds: readonly MessageId[], target: InboxTarget): boolean
 
   /**
    * Move one pending message one position earlier in its own list, so it is

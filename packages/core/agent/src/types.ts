@@ -100,5 +100,23 @@ declare module '@mutantcat/dsh-session/types' {
       inserted: UserMessage[]
       outcome?: 'canceled'
     }
+    /**
+     * Atomically relocate one or more pending messages between inbox lists.
+     * Every source index and destination start is relative to the state before
+     * this event. Removal runs before insertion. Destination starts index the
+     * destination after removals, are unique within each destination list,
+     * and must fall within that post-removal length. `messages` matches
+     * `moves` by index.
+     * Readers predating this event reject the session because later splices
+     * depend on the relocated messages no longer occupying their source lists.
+     */
+    'agent/inbox/moved': {
+      messages: readonly UserMessage[]
+      moves: readonly {
+        target: InboxTarget
+        start: number
+        destination: { target: InboxTarget; start: number }
+      }[]
+    }
   }
 }

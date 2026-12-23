@@ -40,6 +40,7 @@ async function agent(ctx: Context): Promise<Agent> {
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() { status = 'idle' },
     interruptModelStep: () => false,

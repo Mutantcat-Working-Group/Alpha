@@ -37,6 +37,82 @@ function send(agent: Agent, text: string): void {
 }
 
 describe('Agent', () => {
+  it('keeps atomically moved steering pending when the durable move fails', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]))
+    const agent = await ctx.agentLoop.create(SessionId('steer-pending-observer'), { provider: 'mock', model: 'mock' })
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } })
+    agent.inbox.append('next-turn', queued)
+    const append = vi.spyOn(agent.session, 'append')
+      .mockImplementationOnce(() => { throw new Error('durable move rejected steering') })
+    expect(() => { agent.steerPending(queued.id) }).toThrow('durable move rejected steering')
+    append.mockRestore()
+    expect(agent.inbox.nextTurn).toEqual([queued])
+    expect(agent.inbox.nextStep).toEqual([])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'agent/inbox/spliced')).toHaveLength(1)
+    await agent.whenIdle()
+  })
+
+  it('moves queued steering ahead of older turns while the model is running', async () => {
+    let observedStatus: string | undefined
+    let observedTurns: readonly ReturnType<typeof createUserMessage>[] | undefined
+    let observedSteps: readonly ReturnType<typeof createUserMessage>[] | undefined
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'steer' }], source: { kind: 'user' } })
+    const third = createUserMessage({ content: [{ type: 'text', text: 'third' }], source: { kind: 'user' } })
+    const live: { agent?: Agent } = {}
+    const adapter = new MockAdapter([() => {
+      const agent = live.agent
+      if (agent === undefined) throw new Error('agent was not created before the response')
+      observedStatus = agent.status
+      agent.steerPending(second.id)
+      observedTurns = agent.inbox.nextTurn
+      observedSteps = agent.inbox.nextStep
+      return textResponse('first response')
+    }, textResponse('steering response'), textResponse('third turn')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('steer-pending-running'), { provider: 'mock', model: 'mock' })
+    live.agent = agent
+    agent.followup(first)
+    agent.followup(second)
+    agent.followup(third)
+
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(3)
+    expect(observedStatus).toBe('running')
+    expect(observedTurns).toEqual([third])
+    expect(observedSteps).toEqual([second])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')
+      .map(event => event.type === 'user/message' ? event.data : undefined))
+      .toEqual([first, second, third])
+    expect(agent.inbox.hasPending).toBe(false)
+  })
+
+  it('claims a FIFO steering batch together in one request', async () => {
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first steer' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second steer' }], source: { kind: 'user' } })
+    const third = createUserMessage({ content: [{ type: 'text', text: 'later turn' }], source: { kind: 'user' } })
+    const adapter = new MockAdapter([textResponse('done')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('steer-pending-batch'), { provider: 'mock', model: 'mock' })
+    agent.inbox.append('next-turn', first)
+    agent.inbox.append('next-turn', second)
+    agent.steerPendingBatch([first.id, second.id])
+    agent.followup(third)
+
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests[0]?.messages.filter(message => message.role === 'user'
+      && JSON.stringify(message.content).match(/first steer|second steer/))
+      .map(message => JSON.stringify(message.content)))
+      .toEqual([JSON.stringify(first.content), JSON.stringify(second.content)])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'agent/inbox/moved')).toHaveLength(1)
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'user/message')
+      .map(event => event.type === 'user/message' ? event.data : undefined))
+      .toEqual([first, second, third])
+  })
+
   it('idle inject() durably stages context without opening a turn', async () => {
     const adapter = new MockAdapter([textResponse('ok')])
     const ctx = await harness(adapter)

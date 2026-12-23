@@ -86,6 +86,25 @@ export interface Inbox {
   remove(messageId: MessageId): boolean
 
   /**
+   * Atomically move one pending message into another list at a bounded index.
+   * The required durable event keeps the same identity and never reports it discarded.
+   * @param messageId - identity of the pending message to move.
+   * @param target - destination pending list, different from the current list.
+   * @param start - insertion index in the destination list.
+   * @returns whether the message moved; false when it was no longer pending.
+   */
+  moveTo(messageId: MessageId, target: InboxTarget, start: number): boolean
+
+  /**
+   * Atomically move a FIFO batch into another list in one durable event.
+   * @param messageIds - source identities in FIFO order.
+   * @param target - destination list, different from the source list.
+   * @returns whether the complete batch moved.
+   * @throws when the batch contains duplicate, missing, or already-target identities.
+   */
+  moveBatch(messageIds: readonly MessageId[], target: InboxTarget): boolean
+
+  /**
    * Move one pending message one position earlier in its own list, so it is
    * claimed before the message that preceded it. A message already first in
    * its list is left where it is.
@@ -343,6 +362,24 @@ declare module './types.ts' {
      *   or {@link AgentBusyError} while the inbox is being cleared.
      */
     steer(message: UserMessage, options?: { readonly priority?: boolean }): void
+
+    /**
+     * Move one already queued turn into leading next-step steering without an
+     * intermediate discarded state. Rejection leaves the original turn pending.
+     * The first steering after cancellation, failure, or pause keeps its usual
+     * priority over older queued input.
+     * @param messageId - identity of a message pending in `next-turn`.
+     * @throws synchronously with {@link AgentDisposedError} after disposal begins,
+     *   or {@link AgentBusyError} while the inbox is being cleared.
+     */
+    steerPending(messageId: MessageId): void
+
+    /**
+     * Atomically move queued turns into leading steering in FIFO order, then
+     * wake the driver once after the complete batch is durable.
+     * @param messageIds - queued turn identities in FIFO order.
+     */
+    steerPendingBatch(messageIds: readonly MessageId[]): void
 
     /**
      * Queue model-facing context for the next pre-step without waking the

@@ -8,6 +8,7 @@ import type { MessageId } from '@mutantcat/dsh-llm/brand'
 import { Context } from '@mutantcat/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import { makeTranslate, RemoteError, SlotTestRuntime } from '@mutantcat/dsh-client-test-runtime'
+import type { RemoteFailure, RemoteResult } from '@mutantcat/dsh-typert-protocol'
 import type {
   BeginSubmissionInput, PendingSubmissionRetirement,
 } from '@mutantcat/dsh-api-session-controller/client'
@@ -30,11 +31,13 @@ async function bench(maxConcurrentFileUploads = 2) {
     _content?: unknown, _mode?: unknown, _signal?: AbortSignal, _rpcId?: string,
   ) => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
   const updateQueue = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
+  const steerQueue = vi.fn((_itemIds: readonly MessageId[]): Promise<RemoteResult<{ accepted: true }>> =>
+    Promise.resolve({ ok: true, value: { accepted: true } }))
   const cancel = vi.fn(() => Promise.resolve({ ok: true as const, value: { accepted: true as const } }))
   const loadOlder = vi.fn(() => Promise.resolve())
   await runtime.sessions.add({
     id: 's1',
-    session: { prompt, updateQueue, cancel, loadOlder },
+    session: { prompt, updateQueue, steerQueue, cancel, loadOlder },
   })
   const reference = runtime.sessions.retain('s1' as SessionId)
   await reference.ready
@@ -50,7 +53,7 @@ async function bench(maxConcurrentFileUploads = 2) {
   const root = runtime.ctx.get('conversation') as ConversationController
   const scoped = runtime.sessions.scope('s1')!.get('conversation') as ConversationController
   const shell = hub.shellFor(runtime.sessions.binding('s1')!)
-  return { runtime, fiber, root, scoped, hub, shell, prompt, updateQueue, cancel, loadOlder, reference }
+  return { runtime, fiber, root, scoped, hub, shell, prompt, updateQueue, steerQueue, cancel, loadOlder, reference }
 }
 
 describe('ConversationController', () => {
@@ -866,15 +869,15 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
     content: [{ type: 'text', text: id }],
   })
 
-  it('steers every queued row in FIFO order and leaves steering rows alone', async () => {
+  it('steers every queued row in one atomic FIFO batch and leaves steering rows alone', async () => {
     const b = await bench()
     await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-1'), row('q-3')], 'next-step': [row('q-2')] })
     b.shell.steerQueue()
     await vi.waitFor(() => {
-      expect(b.updateQueue).toHaveBeenCalledTimes(2)
+      expect(b.steerQueue).toHaveBeenCalledOnce()
     })
-    expect(b.updateQueue).toHaveBeenNthCalledWith(1, 'q-1', { kind: 'steer' })
-    expect(b.updateQueue).toHaveBeenNthCalledWith(2, 'q-3', { kind: 'steer' })
+    expect(b.steerQueue).toHaveBeenCalledWith(['q-1', 'q-3'])
+    expect(b.updateQueue).not.toHaveBeenCalled()
     expect(b.shell.notices.getSnapshot()).toBeNull()
     await b.runtime.dispose()
   })
@@ -882,22 +885,20 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
   it('converges silently when the turn closes or a row is claimed mid-steer', async () => {
     const b = await bench()
     await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-1'), row('q-2')], 'next-step': [] })
-    // The turn closes before the second row: the flush stops, silently.
-    b.updateQueue.mockResolvedValueOnce({
-      ok: false, error: new RemoteError('session/steer-unavailable', 'closed', { itemId: 'item-1' as MessageId }),
-    } as never)
+    b.steerQueue.mockResolvedValueOnce({
+      ok: false, error: new RemoteError('session/steer-unavailable', 'closed', { itemId: 'q-1' as MessageId }) as RemoteFailure,
+    })
     b.shell.steerQueue()
-    await vi.waitFor(() => { expect(b.updateQueue).toHaveBeenCalledTimes(1) })
+    await vi.waitFor(() => { expect(b.steerQueue).toHaveBeenCalledOnce() })
     expect(b.shell.notices.getSnapshot()).toBeNull()
 
-    // A row the host already claimed (e.g. a repeated empty-draft chord):
-    // the duplicate Steer is a silent no-op.
+    // A row the host already claimed (e.g. a repeated empty-draft chord).
     await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-3')], 'next-step': [] })
-    b.updateQueue.mockResolvedValueOnce({
-      ok: false, error: new RemoteError('session/queue-item-not-found', 'claimed', { itemId: 'item-1' as MessageId }),
-    } as never)
+    b.steerQueue.mockResolvedValueOnce({
+      ok: false, error: new RemoteError('session/queue-item-not-found', 'claimed', { itemId: 'q-3' as MessageId }) as RemoteFailure,
+    })
     b.shell.steerQueue()
-    await vi.waitFor(() => { expect(b.updateQueue).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(b.steerQueue).toHaveBeenCalledTimes(2) })
     expect(b.shell.notices.getSnapshot()).toBeNull()
     await b.runtime.dispose()
   })
@@ -905,7 +906,7 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
   it('surfaces one notice on a genuine steer failure and stops', async () => {
     const b = await bench()
     await b.runtime.sessions.setProjection('s1', 'inbox', { 'next-turn': [row('q-1'), row('q-2')], 'next-step': [] })
-    b.updateQueue.mockResolvedValueOnce({
+    b.steerQueue.mockResolvedValueOnce({
       ok: false, error: new RemoteError('gateway/internal', 'broken', {}),
     } as never)
     b.shell.steerQueue()
@@ -914,14 +915,14 @@ describe('InputHub queue steering (empty-draft accelerated Enter)', () => {
         expect.objectContaining({ level: 'error', text: '插话发送失败，请重试。' }),
       )
     })
-    expect(b.updateQueue).toHaveBeenCalledTimes(1)
+    expect(b.steerQueue).toHaveBeenCalledOnce()
     await b.runtime.dispose()
   })
 
   it('no-ops without queued rows', async () => {
     const b = await bench()
     b.shell.steerQueue()
-    expect(b.updateQueue).not.toHaveBeenCalled()
+    expect(b.steerQueue).not.toHaveBeenCalled()
     await b.runtime.dispose()
   })
 })

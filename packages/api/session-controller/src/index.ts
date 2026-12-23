@@ -70,6 +70,7 @@ import type {
   SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
+  SessionSteerQueueRequest,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -414,6 +415,16 @@ export class SessionController extends TypertRemoteService {
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
     return this.commands.updateQueue(request)
+  }
+
+  /**
+   * Atomically steer a FIFO batch of queued turns.
+   * @param request - Session and queued turn identities in FIFO order.
+   * @returns acknowledgement that the complete batch moved.
+   */
+  @Remote('steerQueue')
+  steerQueue(request: SessionSteerQueueRequest): Promise<SessionUpdateQueueValue> {
+    return this.commands.steerQueue(request)
   }
 
   /**

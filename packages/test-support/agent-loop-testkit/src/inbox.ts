@@ -48,6 +48,36 @@ export function createInboxStub(): Inbox {
       pending[location.target].splice(location.index, 1)
       return true
     },
+    moveTo(messageId, target, start) {
+      const location = locate(messageId)
+      if (location === undefined || location.target === target
+        || !Number.isSafeInteger(start) || start < 0 || start > pending[target].length) return false
+      const [message] = pending[location.target].splice(location.index, 1)
+      if (message === undefined) return false
+      pending[target].splice(start, 0, message)
+      return true
+    },
+    moveBatch(messageIds, target) {
+      if (new Set(messageIds).size !== messageIds.length) throw new Error('invalid inbox move batch')
+      if (messageIds.every(messageId => locate(messageId)?.target === target)) return true
+      const messages = messageIds.map((messageId) => {
+        const location = locate(messageId)
+        const message = location === undefined ? undefined : pending[location.target][location.index]
+        if (location === undefined || message === undefined || location.target === target) {
+          throw new Error('invalid inbox move batch')
+        }
+        return { location, message }
+      })
+      for (const source of ['next-turn', 'next-step'] as const) {
+        for (const { location } of messages
+          .filter(({ location: entry }) => entry.target === source)
+          .toSorted((left, right) => right.location.index - left.location.index)) {
+          pending[source].splice(location.index, 1)
+        }
+      }
+      pending[target].splice(0, 0, ...messages.map(({ message }) => message))
+      return true
+    },
     raise(messageId) {
       const location = locate(messageId)
       if (location === undefined || location.index === 0) return false
@@ -80,6 +110,8 @@ export function unsupportedInbox(): Inbox {
     prepend: rejectMutation,
     replace: rejectMutation,
     remove: rejectMutation,
+    moveTo: rejectMutation,
+    moveBatch: rejectMutation,
     raise: rejectMutation,
     splice: rejectMutation,
   }

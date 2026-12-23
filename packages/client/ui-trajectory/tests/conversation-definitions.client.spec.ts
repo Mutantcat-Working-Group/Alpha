@@ -616,6 +616,52 @@ describe('Trajectory conversation Definitions', () => {
       : undefined)).toEqual([{ seq: 2, time: 1_700_000_000_002, kind: 'initial' }, undefined])
   })
 
+  it('classifies an atomically moved queued turn as steering', () => {
+    const steering = {
+      id: 'moved-steering', role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'run this now' }], source: { kind: 'user' as const },
+    }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/moved', {
+        messages: [steering],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      }),
+      at(4, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(5, 'user/message', steering),
+    ])
+    value.flush()
+    expect(snapshot(value).eventNodes.find(node => node.seq === 5)?.kind).toBe('steering')
+  })
+
+  it('removes a message moved out of next-step before a later claim', () => {
+    const movedOut = {
+      id: 'moved-out', role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'back to the turn queue' }],
+      source: { kind: 'user' as const },
+    }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, inserted: [movedOut],
+      }),
+      at(4, 'agent/inbox/moved', {
+        messages: [movedOut],
+        moves: [{ target: 'next-step', start: 0, destination: { target: 'next-turn', start: 0 } }],
+      }),
+      at(5, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(6, 'user/message', movedOut),
+    ])
+    value.flush()
+    expect(snapshot(value).eventNodes.find(node => node.seq === 6)?.kind).toBe('user')
+  })
+
   it('flags a replaced system node as a system prompt change anchored at the replacement', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),

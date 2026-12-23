@@ -32,7 +32,10 @@ async function commandHarness(
   agent: Agent
   inbox: Inbox
   steer: ReturnType<typeof vi.fn>
+  steerPending: ReturnType<typeof vi.fn>
+  steerPendingBatch: ReturnType<typeof vi.fn>
   cancel: ReturnType<typeof vi.fn>
+  unregister: () => Promise<void>
 }> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -79,6 +82,12 @@ async function commandHarness(
   }
   const inbox = createInboxStub()
   const steer = vi.fn((message: UserMessage) => { inbox.append('next-step', message) })
+  const steerPending = vi.fn((messageId: UserMessage['id']) => {
+    return inbox.moveTo(messageId, 'next-step', 0)
+  })
+  const steerPendingBatch = vi.fn((messageIds: readonly UserMessage['id'][]) => {
+    inbox.moveBatch(messageIds, 'next-step')
+  })
   const cancel = vi.fn()
   const agent = {
     id: session.id,
@@ -87,10 +96,12 @@ async function commandHarness(
     status: 'running',
     ctx,
     steer,
+    steerPending,
+    steerPendingBatch,
     followup: vi.fn(),
     cancel,
   } as unknown as Agent
-  await ctx.agents.register(agent)
+  const unregister = await ctx.agents.register(agent)
   ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
@@ -114,7 +125,10 @@ async function commandHarness(
     agent,
     inbox,
     steer,
+    steerPending,
+    steerPendingBatch,
     cancel,
+    unregister,
   }
 }
 
@@ -141,7 +155,7 @@ describe('Session queue commands', () => {
   })
 
   it('edits, removes, steers, and rejects stale queue occurrences', async () => {
-    const { ctx, controller, agent, inbox, steer, cancel } = await commandHarness()
+    const { ctx, controller, agent, inbox, steerPending, cancel } = await commandHarness()
     const queued = createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } })
     const nextStep = createUserMessage({ content: [{ type: 'text', text: 'step' }], source: { kind: 'user' } })
     inbox.append('next-turn', queued)
@@ -201,7 +215,7 @@ describe('Session queue commands', () => {
     expect(await controller.updateQueue({
       sessionId: agent.id, itemId: steered.id, action: { kind: 'steer' },
     })).toEqual({ accepted: true })
-    expect(steer).toHaveBeenCalledWith(steered)
+    expect(steerPending).toHaveBeenLastCalledWith(steered.id)
 
     const queuedFile = createUserMessage({
       content: [{
@@ -214,7 +228,7 @@ describe('Session queue commands', () => {
     expect(await controller.updateQueue({
       sessionId: agent.id, itemId: queuedFile.id, action: { kind: 'steer' },
     })).toEqual({ accepted: true })
-    expect(steer).toHaveBeenLastCalledWith(queuedFile)
+    expect(steerPending).toHaveBeenLastCalledWith(queuedFile.id)
     expect(queuedFile).toMatchObject({
       source: { kind: 'user', rpcId: 'file-rpc' },
       content: [{ type: 'file', attachment: { name: 'queued.txt', bytes: 6 } }],
@@ -372,7 +386,7 @@ describe('Session queue commands', () => {
   it.each(['continuable', 'seeded-continuable'] as const)(
     'mutates both inbox destinations of a live %s child while its parent is offline',
     async (childMode) => {
-      const { ctx, controller, agent, inbox, steer } = await commandHarness(childMode)
+      const { ctx, controller, agent, inbox, steerPending } = await commandHarness(childMode)
       const queued = createUserMessage({
         content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' },
       })
@@ -400,13 +414,13 @@ describe('Session queue commands', () => {
       expect(await controller.updateQueue({
         sessionId: agent.id, itemId: queued.id, action: { kind: 'steer' },
       })).toEqual({ accepted: true })
-      expect(steer).toHaveBeenCalledWith(queued)
+      expect(steerPending).toHaveBeenCalledWith(queued.id)
       await ctx.fiber.dispose()
     },
   )
 
-  it('removes the selected message before handing it to Agent steering', async () => {
-    const { ctx, controller, agent, inbox, steer } = await commandHarness('continuable')
+  it('hands the selected message to atomic Agent steering without discarding it', async () => {
+    const { ctx, controller, agent, inbox, steer, steerPending } = await commandHarness('continuable')
     const first = createUserMessage({
       content: [{ type: 'text', text: 'first' }], source: { kind: 'user' },
     })
@@ -415,17 +429,98 @@ describe('Session queue commands', () => {
     })
     inbox.append('next-turn', first)
     inbox.append('next-turn', second)
-    // Stand in for the Agent's cancellation-convergence destination; the
-    // command must accept whichever boundary `Agent.steer()` selects.
-    steer.mockImplementation((message: UserMessage) => { inbox.append('next-turn', message) })
-
     expect(await controller.updateQueue({
       sessionId: agent.id, itemId: first.id, action: { kind: 'steer' },
     })).toEqual({ accepted: true })
-    expect(steer).toHaveBeenCalledWith(first)
-    // Ordering proves the removal happened before delivery rather than after.
-    expect(inbox.nextTurn).toEqual([second, first])
+    expect(steerPending).toHaveBeenCalledWith(first.id)
+    expect(steer).not.toHaveBeenCalled()
+    expect(inbox.nextTurn).toEqual([second])
+    expect(inbox.nextStep).toEqual([first])
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves the selected message pending when atomic Agent steering rejects it', async () => {
+    const { ctx, controller, agent, inbox, steerPending } = await commandHarness('continuable')
+    const queued = createUserMessage({
+      content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' },
+    })
+    inbox.append('next-turn', queued)
+    steerPending.mockImplementation(() => { throw new Error('turn no longer accepts steering') })
+    await expect(controller.updateQueue({
+      sessionId: agent.id, itemId: queued.id, action: { kind: 'steer' },
+    })).rejects.toThrow('turn no longer accepts steering')
+    expect(inbox.nextTurn).toEqual([queued])
     expect(inbox.nextStep).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('steers a whole queue in one FIFO batch before waking the Agent', async () => {
+    const { ctx, controller, agent, inbox, steerPendingBatch } = await commandHarness('continuable')
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    inbox.append('next-turn', first)
+    inbox.append('next-turn', second)
+    expect(await controller.steerQueue({ sessionId: agent.id, itemIds: [first.id, second.id] })).toEqual({ accepted: true })
+    expect(steerPendingBatch).toHaveBeenCalledExactlyOnceWith([first.id, second.id])
+    expect(inbox.nextStep.map(message => message.id)).toEqual([first.id, second.id])
+    expect(inbox.nextTurn).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects duplicate batch ids before reading queue state', async () => {
+    const { ctx, controller, agent, inbox, steerPendingBatch } = await commandHarness('continuable')
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    inbox.append('next-turn', queued)
+    await expect(controller.steerQueue({
+      sessionId: agent.id, itemIds: [queued.id, queued.id],
+    })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    expect(steerPendingBatch).not.toHaveBeenCalled()
+    expect(inbox.nextTurn).toEqual([queued])
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects an empty steering batch', async () => {
+    const { ctx, controller, agent, steerPendingBatch } = await commandHarness('continuable')
+    await expect(controller.steerQueue({
+      sessionId: agent.id, itemIds: [],
+    })).rejects.toMatchObject({ code: 'session/queue-item-not-found' })
+    expect(steerPendingBatch).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects steering when the Agent is not running', async () => {
+    const { ctx, controller, agent, inbox, steerPendingBatch } = await commandHarness('continuable')
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    inbox.append('next-turn', queued)
+    Object.assign(agent, { status: 'idle' })
+    await expect(controller.steerQueue({
+      sessionId: agent.id, itemIds: [queued.id],
+    })).rejects.toMatchObject({ code: 'session/steer-unavailable' })
+    expect(steerPendingBatch).not.toHaveBeenCalled()
+    expect(inbox.nextTurn).toEqual([queued])
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects steering when the Agent is cold', async () => {
+    const { ctx, controller, agent, inbox, steerPendingBatch, unregister } = await commandHarness('continuable')
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    inbox.append('next-turn', queued)
+    await unregister()
+    await expect(controller.steerQueue({
+      sessionId: agent.id, itemIds: [queued.id],
+    })).rejects.toMatchObject({ code: 'session/steer-unavailable' })
+    expect(steerPendingBatch).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('rejects a batch containing a message that is no longer queued', async () => {
+    const { ctx, controller, agent, inbox, steerPendingBatch } = await commandHarness('continuable')
+    inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } }))
+    await expect(controller.steerQueue({
+      sessionId: agent.id, itemIds: [inbox.nextTurn[0]!.id, 'missing' as never],
+    })).rejects.toMatchObject({ code: 'session/queue-item-not-found' })
+    expect(steerPendingBatch).not.toHaveBeenCalled()
+    expect(inbox.nextTurn).toHaveLength(1)
     await ctx.fiber.dispose()
   })
 

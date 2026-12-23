@@ -397,6 +397,12 @@ export interface SessionUpdateQueueValue {
   readonly accepted: true
 }
 
+/** Pending queue batch request. */
+export interface SessionSteerQueueRequest {
+  readonly sessionId: SessionId
+  readonly itemIds: readonly MessageId[]
+}
+
 /** Active-turn cancellation request. */
 export interface SessionCancelRequest {
   readonly sessionId: SessionId

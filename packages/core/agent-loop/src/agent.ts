@@ -269,6 +269,27 @@ export class ReactLoopAgent implements Agent {
     this.send(input, 'next-step', true)
   }
 
+  steerPending(messageId: MessageId): void {
+    this.steerPendingBatch([messageId])
+  }
+
+  /** Move a FIFO batch atomically before waking the driver once. */
+  steerPendingBatch(messageIds: readonly MessageId[]): void {
+    this.assertNotDisposed()
+    if (!this.inbox.acceptsMutations) throw new AgentBusyError(this.id)
+    if (messageIds.length === 0) return
+    const wakingAfterStop = this.phase.kind !== 'idle'
+      && (this.phase.abort.signal.aborted || this.failureUnwinding)
+    const target = wakingAfterStop ? 'next-turn' : 'next-step'
+    if (!this.inbox.moveBatch(messageIds, target)) {
+      if (this.disposed) throw new AgentDisposedError(this.id)
+      throw new AgentBusyError(this.id)
+    }
+    this.leftoverQueueLeads = false
+    this.leftoverQueueLeadId = wakingAfterStop ? messageIds[0] : undefined
+    this.wakeDriver(wakingAfterStop)
+  }
+
   inject(input: UserMessage): void {
     this.send(input, 'next-step', false)
   }

@@ -70,6 +70,7 @@ import type {
   SessionSetCollaborationModeValue,
   SessionUpdateQueueRequest,
   SessionUpdateQueueValue,
+  SessionSteerQueueRequest,
 } from '../src/types.ts'
 
 /** Direct test face matching the generated `ctx.remote.session` unary methods. */
@@ -88,6 +89,7 @@ export interface TestSessionRemote {
   prompt(request: SessionPromptRequest, signal?: AbortSignal): Promise<RemoteResult<SessionPromptValue>>
   attachment(request: SessionAttachmentRequest): Promise<RemoteResult<SessionAttachmentValue>>
   updateQueue(request: SessionUpdateQueueRequest): Promise<RemoteResult<SessionUpdateQueueValue>>
+  steerQueue(request: SessionSteerQueueRequest): Promise<RemoteResult<SessionUpdateQueueValue>>
   cancel(request: SessionCancelRequest): Promise<RemoteResult<SessionCancelValue>>
   harnessSessionsRoot(): Promise<RemoteResult<SessionImportHarnessSourceValue>>
   harnessSessionSources(): Promise<RemoteResult<SessionImportHarnessSourcesValue>>
@@ -378,6 +380,7 @@ export function createSessionTestRemote(
     ),
     attachment: request => remoteResult(() => direct.attachment(request)),
     updateQueue: request => remoteResult(() => direct.updateQueue(request)),
+    steerQueue: request => remoteResult(() => direct.steerQueue(request)),
     cancel: request => remoteResult(() => direct.cancel(request)),
     harnessSessionsRoot: () => remoteResult(() => direct.harnessSessionsRoot()),
     harnessSessionSources: () => remoteResult(() => direct.harnessSessionSources()),

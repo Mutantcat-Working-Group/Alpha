@@ -162,6 +162,7 @@ async function bench(script: Script, options: BenchOptions = {}): Promise<{
         idle = Promise.resolve().then(() => script.afterPrompt(session, message, agent))
       },
       steer: () => {},
+      steerPending: () => {}, steerPendingBatch: () => {},
       inject: () => {},
       whenIdle: () => {
         options.onWhenIdle?.(agent)

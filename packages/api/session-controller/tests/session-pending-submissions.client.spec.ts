@@ -201,6 +201,24 @@ describe('observed retirement', () => {
     expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'observed', attachments: refs })
   })
 
+  it('retires an echo observed through an atomic inbox move', async ({ mock, start }) => {
+    const session = await sessionBench(mock, start, SID)
+    await session.open()
+    const onRetire = vi.fn()
+    const handle = session.beginSubmission({ mode: 'queue', text: 'moved', attachments: [], onRetire })
+    const refs = [imageRef('moved-image')]
+    await pushEvent(mock, {
+      type: 'agent/inbox/moved', seq: SessionSeq(0), time: 1,
+      data: {
+        messages: [queuedItem(handle.requestId, refs)],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      },
+    })
+    await settleFrames()
+    expect(session.getSnapshot().pendingSubmissions).toEqual([])
+    expect(onRetire).toHaveBeenCalledExactlyOnceWith({ reason: 'observed', attachments: refs })
+  })
+
   it('a queue occurrence carrying the rpcId retires the echo (running-turn submissions)', async ({ mock, start }) => {
     const session = await sessionBench(mock, start, SID)
     const retirements: PendingSubmissionRetirement[] = []

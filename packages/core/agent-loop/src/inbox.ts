@@ -29,9 +29,10 @@ export const inboxProjectionDefinition = {
   stateSchema: inboxProjectionSchema,
   init: (): InboxState => ({ 'next-turn': [], 'next-step': [] }),
   apply(state: InboxState, event) {
-    if (event.type !== 'agent/inbox/spliced') return state
-    const splice = event.data
+    if (event.type !== 'agent/inbox/spliced' && event.type !== 'agent/inbox/moved') return state
     try {
+      if (event.type === 'agent/inbox/moved') return applyMoves(state, event.data)
+      const splice = event.data
       const inbox = state[splice.target]
       const removedCount = splice.removedCount ?? 0
       if (!Number.isSafeInteger(splice.start) || splice.start < 0 || splice.start > inbox.length
@@ -61,8 +62,74 @@ export const inboxProjectionDefinition = {
     viewSchema: inboxProjectionSchema as unknown as z.ZodType<InboxWireState>,
     view: (state: InboxState) => state as unknown as InboxWireState,
   },
-  stateVersion: 1,
+  stateVersion: 2,
 } satisfies ProjectionDefinition<'inbox', InboxState>
+
+/**
+ * Validate every move against the same prior state, then apply removals before
+ * insertions. Destination indices are interpreted after source removals and
+ * must fit within the destination's post-removal length.
+ */
+function applyMoves(
+  state: InboxState,
+  data: SessionEventMap['agent/inbox/moved'],
+): InboxState {
+  if (data.messages.length !== data.moves.length) throw new Error('invalid inbox move')
+  const next: Record<InboxTarget, UserMessage[]> = {
+    'next-turn': [...state['next-turn']],
+    'next-step': [...state['next-step']],
+  }
+  const resolved = data.moves.map((move, index) => {
+    const source = state[move.target]
+    if (!Number.isSafeInteger(move.start) || move.start < 0 || move.start >= source.length
+      || move.target === move.destination.target
+      || !Number.isSafeInteger(move.destination.start) || move.destination.start < 0) {
+      throw new Error('invalid inbox move')
+    }
+    const message = source[move.start]
+    if (message === undefined || data.messages[index]?.id !== message.id) {
+      throw new Error('invalid inbox move')
+    }
+    return { move, message }
+  })
+  const moved = new Set(resolved.map(({ message }) => message.id))
+  if (moved.size !== resolved.length) throw new Error('invalid inbox move')
+  const destinations = new Map<InboxTarget, Set<number>>()
+  const sourceCounts: Record<InboxTarget, number> = { 'next-turn': 0, 'next-step': 0 }
+  const destinationCounts: Record<InboxTarget, number> = { 'next-turn': 0, 'next-step': 0 }
+  for (const { move } of resolved) sourceCounts[move.target] += 1
+  for (const { move } of resolved) destinationCounts[move.destination.target] += 1
+  for (const { move, message } of resolved) {
+    const destination = state[move.destination.target]
+    const starts = destinations.get(move.destination.target) ?? new Set<number>()
+    if (move.destination.target === move.target) throw new Error('invalid inbox move')
+    const destinationLength = destination.length
+      - sourceCounts[move.destination.target]
+      + destinationCounts[move.destination.target]
+    if (starts.has(move.destination.start)
+      || move.destination.start >= destinationLength
+      || destination.some(pending => pending.id === message.id)) {
+      throw new Error('invalid inbox move')
+    }
+    starts.add(move.destination.start)
+    destinations.set(move.destination.target, starts)
+  }
+  for (const target of ['next-turn', 'next-step'] as const) {
+    for (const { move } of resolved
+      .filter(item => item.move.target === target)
+      .toSorted((left, right) => right.move.start - left.move.start)) {
+      next[target].splice(move.start, 1)
+    }
+  }
+  for (const target of ['next-turn', 'next-step'] as const) {
+    for (const { move, message } of resolved
+      .filter(item => item.move.destination.target === target)
+      .toSorted((left, right) => left.move.destination.start - right.move.destination.start)) {
+      next[target].splice(move.destination.start, 0, message)
+    }
+  }
+  return next
+}
 
 /**
  * Driver-owned durable Inbox implementation used by ReactLoopAgent and focused
@@ -222,6 +289,50 @@ export class ReactLoopInbox implements InboxContract {
   }
 
   /**
+   * Atomically move one pending message between lists.
+   * @param messageId - identity of the pending message to move.
+   * @param target - destination pending list, different from the current list.
+   * @param start - insertion index in the destination list.
+   * @returns whether the message moved.
+   */
+  moveTo(messageId: MessageId, target: InboxTarget, start: number): boolean {
+    if (this.closed || this.clearing || this.isDisposed()) return false
+    const location = this.locate(messageId)
+    if (location === undefined || location.target === target) return false
+    const message = this.current()[location.target][location.index]
+    if (message === undefined) return false
+    const destination = this.current()[target].length
+    if (!Number.isSafeInteger(start) || start < 0 || start > destination) return false
+    this.mutateMove(location.target, location.index, target, start, message)
+    return true
+  }
+
+  /** Atomically relocate a FIFO batch into the front of another list. */
+  moveBatch(messageIds: readonly MessageId[], target: InboxTarget): boolean {
+    if (this.closed || this.clearing || this.isDisposed() || messageIds.length === 0) return false
+    if (new Set(messageIds).size !== messageIds.length) throw new Error('invalid inbox move batch')
+    const state = this.current()
+    if (messageIds.every(messageId => this.locate(messageId)?.target === target)) return true
+    const moves = messageIds.map((messageId) => {
+      const location = this.locate(messageId)
+      if (location === undefined || location.target === target) throw new Error('invalid inbox move batch')
+      return { target: location.target, start: location.index }
+    })
+    const resolved = moves.map((move, index) => ({
+      ...move,
+      destination: { target, start: index },
+    }))
+    const messages = moves.flatMap((move) => {
+      const message = state[move.target][move.start]
+      return message === undefined ? [] : [message]
+    })
+    if (messages.length !== moves.length) throw new Error('invalid inbox move batch')
+    this.session.append('agent/inbox/moved', { messages, moves: resolved })
+    for (const message of messages) this.dispatch.emit('agent/inbox/inserted', { message })
+    return true
+  }
+
+  /**
    * Move one pending message one position earlier in its own list.
    * @param messageId - identity of the pending message to raise.
    * @returns whether the message moved.
@@ -287,6 +398,21 @@ export class ReactLoopInbox implements InboxContract {
       )
     }
     return state
+  }
+
+  /** Commit one atomic cross-list move and publish its live insertion. */
+  private mutateMove(
+    sourceTarget: InboxTarget,
+    sourceStart: number,
+    target: InboxTarget,
+    start: number,
+    message: UserMessage,
+  ): void {
+    this.session.append('agent/inbox/moved', {
+      messages: [message],
+      moves: [{ target: sourceTarget, start: sourceStart, destination: { target, start } }],
+    })
+    this.dispatch.emit('agent/inbox/inserted', { message })
   }
 
   /** Commit one normalized mutation and publish its live events. */

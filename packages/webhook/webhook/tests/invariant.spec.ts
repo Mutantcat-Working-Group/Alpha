@@ -91,4 +91,19 @@ describe('webhook prompt invariant', () => {
     expect(() => session.append('todo/write', { todos: [] })).not.toThrow()
     await ctx.fiber.dispose()
   })
+
+  it('checks Workspace ownership when a webhook message moves into steering', async () => {
+    const { ctx, workspaces } = await harness()
+    const id = SessionId('moved-webhook')
+    workspaces.push({ path: '/workspace', sessionIds: [id] })
+    expect(() => { insert(ctx, id, '/workspace') }).not.toThrow()
+    const session = ctx.sessions.get(id)!
+    const message = session.snapshotEvents().at(-1)!
+    if (message.type !== 'agent/inbox/spliced') throw new Error('expected inbox insertion')
+    expect(() => session.append('agent/inbox/moved', {
+      messages: [message.data.inserted[0]!],
+      moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+    })).not.toThrow()
+    await ctx.fiber.dispose()
+  })
 })

@@ -14,6 +14,7 @@ function unsupportedInbox(): Agent['inbox'] {
   return {
     nextTurn: [], nextStep: [], hasPending: false, clear: rejectMutation, append: rejectMutation,
     prepend: rejectMutation, replace: rejectMutation, remove: rejectMutation,
+    moveTo: rejectMutation, moveBatch: rejectMutation,
     raise: rejectMutation, splice: rejectMutation,
   }
 }
@@ -32,6 +33,7 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() {},
     interruptModelStep: () => false,
@@ -139,6 +141,216 @@ describe('ReactLoopInbox', () => {
     })
     expect(duplicate.message).toBe('invalid persisted inbox splice at session seq 1')
     expect((duplicate.cause as Error).message).toBe(`message "${pending.id}" is already pending`)
+  })
+
+  it.each(['range', 'same-target', 'negative', 'overflow', 'duplicate'] as const)('rejects malformed durable move %s', async (kind) => {
+    const pending = createUserMessage({
+      content: [{ type: 'text', text: 'pending' }], source: { kind: 'user' },
+    })
+    const splice = {
+      messages: kind === 'duplicate' ? [pending, pending] : [pending],
+      moves: kind === 'duplicate'
+        ? [
+          { target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 0 } },
+          { target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 1 } },
+        ]
+        : [{
+          target: 'next-turn' as const,
+          start: kind === 'range' ? 1 : 0,
+          destination: {
+            target: kind === 'same-target' ? 'next-turn' as const : 'next-step' as const,
+            start: kind === 'negative' ? -1 : kind === 'overflow' ? 2 : 0,
+          },
+        }],
+    }
+    const error = await reconstructPersistedInbox('invalid-inbox-move', (session) => {
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [pending] })
+      session.append('agent/inbox/moved', splice)
+    })
+    expect(error.message).toBe('invalid persisted inbox splice at session seq 1')
+    expect((error.cause as Error).message).toBe('invalid inbox move')
+  })
+
+  it('rejects mismatched, overflowing, and duplicate-destination durable moves', async () => {
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    const cases = [
+      {
+        id: 'mismatched',
+        seed: (session: Session) => {
+          session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [first] })
+        },
+        data: { messages: [first], moves: [] },
+      },
+      {
+        id: 'overflow',
+        seed: (session: Session) => {
+          session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [first] })
+        },
+        data: {
+          messages: [first],
+          moves: [{ target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 2 } }],
+        },
+      },
+      {
+        id: 'duplicate-destination',
+        seed: (session: Session) => {
+          session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [first, second] })
+        },
+        data: {
+          messages: [first, second],
+          moves: [
+            { target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 0 } },
+            { target: 'next-turn' as const, start: 1, destination: { target: 'next-step' as const, start: 0 } },
+          ],
+        },
+      },
+    ]
+    for (const testCase of cases) {
+      const error = await reconstructPersistedInbox(`invalid-inbox-move-${testCase.id}`, (session) => {
+        testCase.seed(session)
+        session.append('agent/inbox/moved', testCase.data)
+      })
+      expect(error.message).toBe('invalid persisted inbox splice at session seq 1')
+      expect((error.cause as Error).message).toBe('invalid inbox move')
+    }
+  })
+
+  it('accepts a cross-list swap regardless of move order', async () => {
+    const turn = createUserMessage({ content: [{ type: 'text', text: 'turn' }], source: { kind: 'user' } })
+    const step = createUserMessage({ content: [{ type: 'text', text: 'step' }], source: { kind: 'user' } })
+    for (const moves of [
+      [
+        { target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 0 } },
+        { target: 'next-step' as const, start: 0, destination: { target: 'next-turn' as const, start: 0 } },
+      ],
+      [
+        { target: 'next-step' as const, start: 0, destination: { target: 'next-turn' as const, start: 0 } },
+        { target: 'next-turn' as const, start: 0, destination: { target: 'next-step' as const, start: 0 } },
+      ],
+    ]) {
+      const ctx = new Context()
+      onTestFinished(() => ctx.fiber.dispose())
+      await ctx.plugin(SessionStore)
+      const session = ctx.sessions.create(SessionId('swap-inbox-move'))
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [turn] })
+      session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [step] })
+      session.append('agent/inbox/moved', {
+        messages: moves.map(move => move.target === 'next-turn' ? turn : step),
+        moves,
+      })
+      await ctx.plugin(SessionProjectionRegistry)
+      ctx.sessionProjections.register(inboxProjectionDefinition)
+      expect(ctx.sessionProjections.stateOf(session, 'inbox')).toEqual({
+        'next-turn': [step], 'next-step': [turn],
+      })
+    }
+  })
+
+  it('moves a pending turn to steering in one required durable event without discarding it', async () => {
+    const { ctx, session, agent, inbox } = await inboxAgent('move-inbox')
+    const discarded = vi.fn()
+    ctx.on('agent/inbox/discarded', discarded)
+    const first = createUserMessage({
+      content: [{ type: 'text', text: 'first' }], source: { kind: 'user' },
+    })
+    const second = createUserMessage({
+      content: [{ type: 'text', text: 'second' }], source: { kind: 'user' },
+    })
+    inbox.append('next-turn', first)
+    inbox.append('next-turn', second)
+    const before = session.snapshotEvents().length
+
+    expect(inbox.moveTo(first.id, 'next-step', 0)).toBe(true)
+
+    expect(session.snapshotEvents().slice(before)).toHaveLength(1)
+    expect(session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'agent/inbox/moved',
+      data: {
+        messages: [first],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      },
+    })
+    expect(agent.inbox.nextTurn).toEqual([second])
+    expect(agent.inbox.nextStep).toEqual([first])
+    expect(discarded).not.toHaveBeenCalled()
+  })
+
+  it('marks an atomic move as required', async () => {
+    const { session, inbox } = await inboxAgent('required-inbox-move')
+    const pending = createUserMessage({
+      content: [{ type: 'text', text: 'pending' }], source: { kind: 'user' },
+    })
+    inbox.append('next-turn', pending)
+    inbox.moveTo(pending.id, 'next-step', 0)
+
+    expect(session.snapshotEvents().at(-1)?.type).toBe('agent/inbox/moved')
+    expect(session.snapshotEvents().at(-1)?.ignorable).toBeUndefined()
+  })
+
+  it('moves a complete FIFO batch into the front of an empty destination', async () => {
+    const { session, inbox } = await inboxAgent('batch-inbox-move')
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    inbox.append('next-turn', first)
+    inbox.append('next-turn', second)
+
+    expect(inbox.moveBatch([first.id, second.id], 'next-step')).toBe(true)
+
+    expect(inbox.nextTurn).toEqual([])
+    expect(inbox.nextStep).toEqual([first, second])
+    expect(session.snapshotEvents().at(-1)).toMatchObject({
+      type: 'agent/inbox/moved',
+      data: {
+        messages: [first, second],
+        moves: [
+          { target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } },
+          { target: 'next-turn', start: 1, destination: { target: 'next-step', start: 1 } },
+        ],
+      },
+    })
+  })
+
+  it('rejects duplicate batch identities without appending or mutating the inbox', async () => {
+    const { session, inbox } = await inboxAgent('duplicate-batch-inbox-move')
+    const pending = createUserMessage({ content: [{ type: 'text', text: 'pending' }], source: { kind: 'user' } })
+    inbox.append('next-turn', pending)
+    const before = session.snapshotEvents()
+
+    expect(() => inbox.moveBatch([pending.id, pending.id], 'next-step'))
+      .toThrow('invalid inbox move batch')
+    expect(session.snapshotEvents()).toEqual(before)
+    expect(inbox.nextTurn).toEqual([pending])
+    expect(inbox.nextStep).toEqual([])
+  })
+
+  it('moves multiple identities from one source without index drift', async () => {
+    const { inbox } = await inboxAgent('multi-source-batch-inbox-move')
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    const third = createUserMessage({ content: [{ type: 'text', text: 'third' }], source: { kind: 'user' } })
+    inbox.append('next-turn', first)
+    inbox.append('next-turn', second)
+    inbox.append('next-turn', third)
+
+    expect(inbox.moveBatch([first.id, second.id], 'next-step')).toBe(true)
+    expect(inbox.nextTurn).toEqual([third])
+    expect(inbox.nextStep).toEqual([first, second])
+  })
+
+  it('rejects a durable move that would duplicate a pending identity', async () => {
+    const source = createUserMessage({ content: [{ type: 'text', text: 'source' }], source: { kind: 'user' } })
+    const destination = createUserMessage({ content: [{ type: 'text', text: 'destination' }], source: { kind: 'user' } })
+    const error = await reconstructPersistedInbox('invalid-inbox-move-duplicate', (session) => {
+      session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [source] })
+      session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [destination] })
+      session.append('agent/inbox/moved', {
+        messages: [destination],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 1 } }],
+      })
+    })
+    expect(error.message).toBe('invalid persisted inbox splice at session seq 2')
+    expect((error.cause as Error).message).toBe('invalid inbox move')
   })
 
   it('projects inherited inbox events in a forked session', async () => {

@@ -41,6 +41,7 @@ function stubAgent(ctx: Context, rawId: string, presetScope?: ScopeKey): Agent {
     send: () => {},
     followup: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() {},
     interruptModelStep: () => false,

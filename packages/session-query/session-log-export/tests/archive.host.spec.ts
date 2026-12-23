@@ -822,6 +822,22 @@ describe('session.export download endpoint', () => {
     expect(new TextDecoder().decode(files[exportLogName])).toBe(logText(stored))
   })
 
+  it('exports attachments carried by an atomic inbox move', async () => {
+    const content = [{ type: 'image', attachment: { attachmentId: 'moved-image', mediaType: 'image/png', bytes: 4, width: 2, height: 2 } }]
+    const stored = log('session-root', undefined, [{
+      type: 'agent/inbox/moved', seq: SessionSeq(1), time: 1000,
+      data: {
+        messages: [{ content }],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      },
+    } as unknown as SessionEvent])
+    const api = await buildApi({ 'session-root': stored })
+    const response = await toFetchHandler(api).fetch(new Request('http://host/api/session.export?sessionId=session-root'))
+    const files = unzipSync(await responseBytes(response))
+    expect(Object.keys(files).sort()).toEqual(['media/moved-image.png', exportLogName].sort())
+    expect(new TextDecoder().decode(files[exportLogName])).toBe(logText(stored))
+  })
+
   it('keeps unrelated event fields and content-block extension fields out of attachment collection', async () => {
     const content = [{ type: 'image', attachment: { attachmentId: 'not-an-occurrence', mediaType: 'image/png', bytes: 4, width: 2, height: 2 } }]
     const event = { type: 'user/message', seq: SessionSeq(1), time: 1000, data: {

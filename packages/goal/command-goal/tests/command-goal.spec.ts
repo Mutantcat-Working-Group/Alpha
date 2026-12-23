@@ -34,6 +34,7 @@ function stubAgent(ctx: Context, id: string): { agent: Agent; session: Session }
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject(input) { this.inbox.append('next-step', input) },
     cancel() { status = 'idle' },
     interruptModelStep: () => false,

@@ -54,6 +54,7 @@ async function harness(withJobs: boolean): Promise<{
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel: () => {},
     interruptModelStep: () => false,

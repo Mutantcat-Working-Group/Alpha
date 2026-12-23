@@ -48,6 +48,7 @@ async function liveAgent(ctx: Context, session: Session): Promise<Agent> {
     send: () => {},
     followup: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => { throw new Error('goal projection tests do not inject model context') },
     cancel() {},
     interruptModelStep: () => false,

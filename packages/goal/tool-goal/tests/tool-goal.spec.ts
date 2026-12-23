@@ -63,6 +63,7 @@ function stubAgent(rawId: string, supplied?: Session, suppliedCtx?: Context): St
     send: () => {},
     followup: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject(input) {
       this.inbox.append('next-step', input)
     },

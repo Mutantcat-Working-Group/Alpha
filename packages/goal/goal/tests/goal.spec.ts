@@ -63,6 +63,7 @@ function stubAgentForSession(session: Session, suppliedCtx?: Context): StubAgent
     send: () => {},
     followup: () => {},
     steer: () => {},
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject(input) { this.inbox.append('next-step', input) },
     cancel() {},
     interruptModelStep: () => false,

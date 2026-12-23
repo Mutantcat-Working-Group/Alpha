@@ -324,6 +324,11 @@ export class Session implements SessionFace {
     return this.remote.session.updateQueue({ sessionId: this.sessionId, itemId, action })
   }
 
+  /** Atomically steer a FIFO batch of queued turns. */
+  async steerQueue(itemIds: readonly MessageId[]): Promise<RemoteResult<{ accepted: true }>> {
+    return this.remote.session.steerQueue({ sessionId: this.sessionId, itemIds })
+  }
+
   /**
    * Stop the active turn while the Host preserves pending inbox work; failures
    * land in promptError (same error-strip display slot). A subagent address
@@ -766,10 +771,11 @@ export class Session implements SessionFace {
   /** Observe durable acceptance even when insertion and claim share one projection notification. */
   private observeSubmissionEvent(event: { readonly type: string; readonly data?: unknown }): void {
     if (this.submissionSettlements.size === 0) return
-    if (event.type === 'agent/inbox/spliced') {
-      const splice = event.data as { readonly inserted?: unknown } | undefined
-      if (Array.isArray(splice?.inserted)) {
-        for (const message of splice.inserted) this.observeSubmissionEvent({ type: 'user/message', data: message })
+    if (event.type === 'agent/inbox/spliced' || event.type === 'agent/inbox/moved') {
+      const data = event.data as { readonly inserted?: unknown; readonly messages?: unknown } | undefined
+      const messages = event.type === 'agent/inbox/moved' ? data?.messages : data?.inserted
+      if (Array.isArray(messages)) {
+        for (const message of messages) this.observeSubmissionEvent({ type: 'user/message', data: message })
       }
       return
     }

@@ -44,7 +44,7 @@ function stubAgent(ctx: Context, rawId: string): Agent {
     status: 'idle',
     ctx: scope.ctx,
     send: () => {},
-    followup: () => {}, steer: () => {}, inject: () => {}, cancel() {},
+    followup: () => {}, steer: () => {}, steerPending: () => {}, steerPendingBatch: () => {}, inject: () => {}, cancel() {},
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},

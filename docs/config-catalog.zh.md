@@ -238,7 +238,7 @@ export interface Config {
 }
 ```
 
-来源：[`packages/api/session-controller/src/index.ts:87`](../packages/api/session-controller/src/index.ts)
+来源：[`packages/api/session-controller/src/index.ts:89`](../packages/api/session-controller/src/index.ts)
 
 <a id="mutantcatdsh-api-settings-controller"></a>
 

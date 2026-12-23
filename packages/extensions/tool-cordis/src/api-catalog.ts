@@ -1869,6 +1869,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'acknowledgement that the queue mutation was applied.',
       },
       {
+        signature: '@Remote(\'steerQueue\') steerQueue(request: SessionSteerQueueRequest): Promise<SessionUpdateQueueValue>',
+        description: 'Atomically steer a FIFO batch of queued turns.',
+        parameters: [{ name: 'request', description: 'Session and queued turn identities in FIFO order.' }],
+        returns: 'acknowledgement that the complete batch moved.',
+      },
+      {
         signature: '@Remote(\'cancel\') cancel(request: SessionCancelRequest): Promise<SessionCancelValue>',
         description: 'Cancel one active Agent turn without dropping its pending inbox.',
         parameters: [{ name: 'request', description: 'Session whose active Agent turn is cancelled.' }],
@@ -6573,6 +6579,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionStartSource',
     declaration: 'export type SessionStartSource = \'startup\' | \'resume\' | \'clear\' | \'compact\';',
+  },
+  {
+    name: 'SessionSteerQueueRequest',
+    declaration: 'export interface SessionSteerQueueRequest {\n    readonly sessionId: SessionId;\n    readonly itemIds: readonly MessageId[];\n}',
   },
   {
     name: 'SessionStorageMetadata',

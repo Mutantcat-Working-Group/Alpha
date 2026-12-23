@@ -52,6 +52,7 @@ function fakeSession(): SessionFace {
     prompt: () => Promise.reject(new Error('unused fake Session operation')),
     readAttachment: () => Promise.reject(new Error('unused fake Session operation')),
     updateQueue: () => Promise.reject(new Error('unused fake Session operation')),
+    steerQueue: () => Promise.reject(new Error('unused fake Session operation')),
     cancel: () => Promise.reject(new Error('unused fake Session operation')),
     pause: () => Promise.reject(new Error('unused fake Session operation')),
     resume: () => Promise.reject(new Error('unused fake Session operation')),

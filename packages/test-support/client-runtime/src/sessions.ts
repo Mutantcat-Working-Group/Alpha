@@ -138,6 +138,11 @@ export class FixtureSession implements SessionFace {
     throw new Error(`test session "${this.sessionId}": updateQueue is not stubbed — supply it on the fixture's session face`)
   }
 
+  /** Fail-loud stub for the atomic queue steering batch. */
+  steerQueue(): never {
+    throw new Error(`test session "${this.sessionId}": steerQueue is not stubbed — supply it on the fixture's session face`)
+  }
+
   /**
    * Fail-loud stub; supply `cancel` on the fixture's session face to exercise it.
    * @returns never — always throws.

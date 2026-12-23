@@ -24,6 +24,7 @@
 | `SessionEventEnvelope` | envelope | `5776e5553ff2dfe3f5bc202dbb1e7c9f93e35a531aebb7764c23b2b6153b2ccc` | [`SessionEventEnvelope`](#persistence-type-sessioneventenvelope) |
 | `event:advisor/mode` | event | `b0b0ac5a16696419d87f857323188a4a995719b02f54330b37db3a47139455f7` | [`event:advisor/mode`](#persistence-type-eventadvisormode) |
 | `event:agent-preset/selected` | event | `a10c17474eaf2ddab7095a099e0fe3d046fc18e56c3e344fc8894c05ff9ef97b` | [`event:agent-preset/selected`](#persistence-type-eventagent-presetselected) |
+| `event:agent/inbox/moved` | event | `b8ff2c91872924c3b41b2fef556ca26edc59430e58ef5d074fbb6b06586655cc` | [`event:agent/inbox/moved`](#persistence-type-eventagentinboxmoved) |
 | `event:agent/inbox/spliced` | event | `1506a9b8224986c83015ae99d2cb5ede705538c58c063d6a48ef6d761a31ba6c` | [`event:agent/inbox/spliced`](#persistence-type-eventagentinboxspliced) |
 | `event:approval/asked` | event | `3bfeb47b58606f4661904bc723da612782214c463d01e6d61cd6d6193d7374e1` | [`event:approval/asked`](#persistence-type-eventapprovalasked) |
 | `event:approval/decided` | event | `bb1ab3d08f49a9f3b265f844cd78d5c49813062a7b34b54904b426f85d0ff6e3` | [`event:approval/decided`](#persistence-type-eventapprovaldecided) |
@@ -178,6 +179,33 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 来源：[`packages/settings/advisor-mode/src/index.ts:59`](../packages/settings/advisor-mode/src/index.ts)
 
 ### `agent/*`
+
+<a id="agentinboxmoved--log-only"></a>
+
+#### `agent/inbox/moved` — log-only
+
+```ts persistence-catalog
+/**
+ * Atomically relocate one or more pending messages between inbox lists.
+ * Every source index and destination start is relative to the state before
+ * this event. Removal runs before insertion. Destination starts index the
+ * destination after removals, are unique within each destination list,
+ * and must fall within that post-removal length. `messages` matches
+ * `moves` by index.
+ * Readers predating this event reject the session because later splices
+ * depend on the relocated messages no longer occupying their source lists.
+ */
+'agent/inbox/moved': {
+  messages: readonly UserMessage[]
+  moves: readonly {
+    target: InboxTarget
+    start: number
+    destination: { target: InboxTarget; start: number }
+  }[]
+}
+```
+
+来源：[`packages/core/agent/src/types.ts:113`](../packages/core/agent/src/types.ts)
 
 <a id="agentinboxspliced--log-only"></a>
 
@@ -1423,6 +1451,14 @@ SHA-256: `557e148d30b79ee48645850832b30c717d7c3b64641deb5d6133b8b4e91ee0b8`
 
 `"agent-preset/selected"`
 
+<a id="persistence-type-agentinboxmoved"></a>
+
+### `"agent/inbox/moved"`
+
+SHA-256: `c0e11b55a4690ac9d869b106d555a91eb0919c0071f575d1b5f7326dab94c8e5`
+
+`"agent/inbox/moved"`
+
 <a id="persistence-type-agentinboxspliced"></a>
 
 ### `"agent/inbox/spliced"`
@@ -1863,6 +1899,1258 @@ SHA-256: `6e52dd55a1d48954ed5464ec46fe34d9eb65f709baabc9561e7a279910b0c406`
 |---|---|---|
 | `agentPreset` | 必需 | `string` |
 
+<a id="persistence-type-eventagentinboxmoved"></a>
+
+### `event:agent/inbox/moved`
+
+SHA-256: `b8ff2c91872924c3b41b2fef556ca26edc59430e58ef5d074fbb6b06586655cc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `data` | 必需 | [`event:agent/inbox/moved.data`](#persistence-type-eventagentinboxmoveddata) |
+| `ignorable` | 可选 | `true` |
+| `seq` | 必需 | `number` |
+| `time` | 必需 | `number` |
+| `type` | 必需 | `"agent/inbox/moved"` |
+
+<a id="persistence-type-eventagentinboxmoveddata"></a>
+
+### `event:agent/inbox/moved.data`
+
+SHA-256: `d31f14567ba68bb594c604dcd473f62a69a1282e525ba0d6449a4c746da76ed7`
+
+来源：[`packages/core/agent/src/types.ts:113`](../packages/core/agent/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `messages` | 必需 | [`event:agent/inbox/moved.data.messages`](#persistence-type-eventagentinboxmoveddatamessages) |
+| `moves` | 必需 | [`event:agent/inbox/moved.data.moves`](#persistence-type-eventagentinboxmoveddatamoves) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessages"></a>
+
+### `event:agent/inbox/moved.data.messages`
+
+SHA-256: `d1f27cf1650e5f59d5d6e95ce6dfd92b31757af076a8ab6418a70b6dbdd53621`
+
+[`packages/llm/llm/src/message.ts#UserMessage`](#persistence-type-packagesllmllmsrcmessagetsusermessage) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemcontent"></a>
+
+### `event:agent/inbox/moved.data.messages.item.content`
+
+SHA-256: `b52f215a6cd691058a3413c12f161fa3b563a2f4895adb3df6f744ec4b0a6ef1`
+
+[`packages/llm/llm/src/types.ts#ContentBlock`](#persistence-type-packagesllmllmsrctypestscontentblock) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemcontentitemvariant-5attachmentoriginaldimensions"></a>
+
+### `event:agent/inbox/moved.data.messages.item.content.item.variant-5.attachment.originalDimensions`
+
+SHA-256: `0f46153645c297846a3fad3911636659ca4717a5e7d71c9f50bffacd312115ef`
+
+来源：[`packages/attachment/attachment/src/types.ts:28`](../packages/attachment/attachment/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `height` | 必需 | `number` |
+| `width` | 必需 | `number` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-0"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-0`
+
+SHA-256: `312aee2f0c42aabbae6cc60d92d596d8453c0aeb061c5868d1755a69ef49e69a`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"schedule"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-1"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-1`
+
+SHA-256: `ee577a0cc18664c9daee50e9455153321155604f8f1817362f8f4a4b6fb9e1ad`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"time-context"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-10"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-10`
+
+SHA-256: `408927267422a7b2beb6df354ff7c1406d929a5646554f48adf85eb8372f811c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-100"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-100`
+
+SHA-256: `ba4c40b4381e0dcdfab8fc9fc75b5c9b3e8f09ef56deeb1bec8e703b0ef8cd6d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-103"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-103`
+
+SHA-256: `edbbfff1128099fda7b792c56330d2cb04debc9790988e66d1c3f4026e813e0e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-104"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-104`
+
+SHA-256: `854db3efdfb0cd39d30953b28703e519c121f1115cebfffc40369fe86c406dd1`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"hooks-codex"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-105"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-105`
+
+SHA-256: `a3c6f1ea38e9a61d7a9706057ba65aabe02dfe6d9dd90d4736aa62325d874531`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"model-selection"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-106"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-106`
+
+SHA-256: `baccc97ec34be6c4c78e95aa88c85c29820269479445e5b13f956cd64c5e286f`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"plan-mode"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-107"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-107`
+
+SHA-256: `fe1a7acdeed4d0f5ab483396eaa5b3dc97263b7c10eb4da2f0028cb01728bfc9`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-108"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-108`
+
+SHA-256: `cda2345a9be9d139df49ccbd16dcba716f3440178bf20ff8b801fda1f5eb77dc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"runtime-context"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-11"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-11`
+
+SHA-256: `6f44f32be9bcd9a8bf075c3b575b06c8ed63446386e5b0995c7b73762e68ddae`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-12"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-12`
+
+SHA-256: `0eeb17e1df89b1ebc2902116fe7145e0d321ef0db26e6bdebc802cb8513a01c1`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-13"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-13`
+
+SHA-256: `1938c8c20f1cba7c82dbedcfa4f14c3ee191cd77ed3314ee1fc676d44cadf3be`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"schedule"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-14"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-14`
+
+SHA-256: `f6afe41e3926f422fe849debe90819fddd739f0f59e20be9c71018b9554a7f09`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-15"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-15`
+
+SHA-256: `9f65c43e340bba31cdc0fc37bd93ccb68d5e9b36f47a68c207e95a8e68620a5d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-16"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-16`
+
+SHA-256: `6085488d223aeffdef51d7ae17655fc26ab22ee13cbed82a50e62e2b6fb5b918`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-17"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-17`
+
+SHA-256: `53cf1704ae0709c7678bcf070c83c619fc48ca1b5c173b74cfa8702f22a8e492`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"tool-jobs"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-18"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-18`
+
+SHA-256: `aa2bf9e82b9fdeb94a42af20031fffa30e4e23f01f4ac39757427d4c64c407f0`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-19"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-19`
+
+SHA-256: `224aa11d4d5f88c450822d01b99e6ca5e3a9c7f26a5ede10bae33384a09ef4dc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-2"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-2`
+
+SHA-256: `b3681c026a0b98e98b103f057dfd217fbe904129c090efd668253ec9aea7fece`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"tmux-context"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-20"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-20`
+
+SHA-256: `87b1a33564b9a4d63b00988a524c12259243953aebb9c9a05127d87b27464df9`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-21"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-21`
+
+SHA-256: `3b4f2c9ef2c1217eac596c7b070173cb7896e2fae09e729bc7c56c801e56bb29`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-22"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-22`
+
+SHA-256: `aae343bc3d663c83f2e8b5e1c7eea5d509dc7a5361bc8bd8b5ac3bb8d3b1ed56`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-23"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-23`
+
+SHA-256: `f6329fb30c7ea8013e8975ca5e78284fb7685cc6bd620e8aa4e9a99bc81d45eb`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-24"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-24`
+
+SHA-256: `8620189c8e33582708ece48fd2d20dc4d57912486a17bdbb9aea4c44f7018062`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-25"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-25`
+
+SHA-256: `96bfb916a727cd4445a594df264c523fc039749a31bfed924b8cc7bb308a5bb0`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-26"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-26`
+
+SHA-256: `a16e567c8cd2c55cf1e911aed3c200c4e1f6febb1459ff2a9e7adf159afb68cb`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"schedule"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-27"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-27`
+
+SHA-256: `756b5e23a5cb2c7f486f366a828f7461c88902af21125bd6810881f4ccbff6cc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-28"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-28`
+
+SHA-256: `fcf81d3c58c13593bf2594e342e31734f4ab2d24938dc610875194c6079749c7`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-29"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-29`
+
+SHA-256: `7554565be416b0342053ee6a46256c9dab07c487349b4a5f10bab1edc151c619`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-3"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-3`
+
+SHA-256: `8c627d7a45fa406cea879a3922105e27ed4c3c7966e264afaf11ea7a330f2dd1`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"tool-goal"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-30"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-30`
+
+SHA-256: `dd6cc2bb2a8f28248347021ad93565360b196a042360b4cd16b569d3a2a91f2d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"tool-jobs"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-31"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-31`
+
+SHA-256: `022623b9ef98ec47ec3c3bae0c51027c70d2601141c5e92e26a0d83d1b4cef06`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-32"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-32`
+
+SHA-256: `b2a5c8c008a31e3dc6c3013502f2356aca13894b31c8e70601fa92f2d40d1dba`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"recall"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-33"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-33`
+
+SHA-256: `6ea608bdc8a7a63d3d23b84c49721325094db88d136482e43a820945295eee3e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-34"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-34`
+
+SHA-256: `1fdad624334d354820dfb3a26e28d0bc9fc1b62a33f87bab63f715b3f4391bfd`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-35"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-35`
+
+SHA-256: `a15a19ef63cf5d1b711db1d249821dab0cedcd3a9ad09137b47352c93841fd20`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-36"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-36`
+
+SHA-256: `deaae5cd30987d4f49398e8f9d994c125907e7f928300745fb1dbf15f145d0e7`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-37"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-37`
+
+SHA-256: `4991dfc415c9efebc36fa6969e1798c7d2e42396cc1e6e0ac7d7c89c5c5c4aea`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-38"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-38`
+
+SHA-256: `cb1c8959e1726f82f9a3d2ef2bc90bf8c451a98fd56175e956022124c770c818`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-39"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-39`
+
+SHA-256: `5bc66269cfaf614c0ecda8ecb469f23101a7609793fc2b693ac23c4aecdb575e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"schedule"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-4"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-4`
+
+SHA-256: `5bb69b88517f6214f2af4d1a6d2b771e271ad3ad695cc9c2c272069ae698c9bc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"tool-jobs"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-40"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-40`
+
+SHA-256: `5d7a64ed6aac5551ebf998dc25e1e7b48a144769913f89702840180e61dc3995`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-41"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-41`
+
+SHA-256: `f97f47b0eb87905ed77cc27c5e4ed75ef805cb372c98905253709de1aab9b63c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-42"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-42`
+
+SHA-256: `8f324cea3916c0517261e88167def8efb3a9994c1135e23d40ed9fd48f8c7bd4`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-43"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-43`
+
+SHA-256: `ade057f4fdc387aec6426f48704a1f9359cfc6fee13f27735b07f9b215ec16ca`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"tool-jobs"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-44"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-44`
+
+SHA-256: `5cdbf342b7748d152bc987b68f58e565e5bba4b227e076e2d2120d87662e45cd`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-45"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-45`
+
+SHA-256: `7eaef7a763ba5b949b8464bc8add8980a3a5ab566014b69787aeba71e5dfe07b`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"relay"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-46"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-46`
+
+SHA-256: `297fbd8067d7815adae02b89790ec6ff5fb7c2cb0d0eb026e1746c24ec857761`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-47"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-47`
+
+SHA-256: `99f0e98184709ad10f27bfdeaafb4457d9d2b413f402331764798cdb7d3cbe4d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-48"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-48`
+
+SHA-256: `99135d8a3937977955eaac5f8f04f930dcd1562f8450a54a51cde9b921dd59a6`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-49"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-49`
+
+SHA-256: `3b04790e08b35241ffa0d38f6d7e4f8788aa921341f6c0d7574a329397c59408`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-5"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-5`
+
+SHA-256: `6ccb6bc423fb3952458abf9c1b1c3284208b7e660344b612cc55da773d61afe4`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"user-approval"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-50"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-50`
+
+SHA-256: `d85590a5675c6e2fd8164e5792a6cceac714605b8ac228adae5ee668facb1490`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-51"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-51`
+
+SHA-256: `58015da1c1950a66daf66ae24913d6a1fc6d1d9ac441b155f8847f7f8584ba8e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-52"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-52`
+
+SHA-256: `1e709346005826eb81809eeb76a3f713cf13ad6c5cec75146d07020ab9adc938`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"schedule"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-53"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-53`
+
+SHA-256: `85fe96bf15d5c7559eec3bae4d6cf1a76fda9f5be05a29c2830cff560cab0c0d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-54"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-54`
+
+SHA-256: `7df62978a2b7de8540e714152297743e0a622209a46a5ac9513fc0fad73ca23b`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-55"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-55`
+
+SHA-256: `260523b412c19ad8c2bb00093b07f64245ff8ba6b2f76c5b545303772ac9704c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-56"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-56`
+
+SHA-256: `dd5ee8762bd8a14b6c6bffedd1753e4e78505bb0f9ea1621018d03a54eef59d5`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"tool-jobs"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-57"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-57`
+
+SHA-256: `825ca23416b1ea9d81442afead5cf9229a6fa05842f042135cc3aa9710a6a2d8`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-58"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-58`
+
+SHA-256: `80677c8c8b804189a0fde8aa70dd4ad7af8bb12dfd03027e8e023c8592c838bc`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"catalog"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-6"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-6`
+
+SHA-256: `8338ee303e2bd448e9e6144069942f63e3cfd5868962bddc9347d7009e8919d6`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-62"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-62`
+
+SHA-256: `0ed8d1108fe7a5e1c3078ef1faea12199a56b6b1216ccaceb0f6103b0c9a7691`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-63"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-63`
+
+SHA-256: `b4ec0af39fd52ed971990e42f04e5be3204882e555c409eb330f8238eec21569`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-64"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-64`
+
+SHA-256: `f7283223aacdc39b0adca728c8cbd4c090a20006a6fecec74421c30e943b489c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-65"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-65`
+
+SHA-256: `f4a66f654996c093aae700ea4c434ff2ee3569fea9c0e5813ccf6afdccabd163`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"plan-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-66"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-66`
+
+SHA-256: `dba54c09c6e7aafc9acbed7792ecc920d99f92d0784aeeed10af55f7fe0bc8cd`
+
+来源：[`packages/core/tools/src/ptc.ts:14`](../packages/core/tools/src/ptc.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"ptc-mode"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-67"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-67`
+
+SHA-256: `b062078e899958f99ae464514578b8c093924dfe34bd9a835932b420ff2150b1`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-68"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-68`
+
+SHA-256: `0203243b72fc867afc81aff5f4cf2167e564ed342534eb612fc92f295cf07789`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"runtime-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-69"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-69`
+
+SHA-256: `f29d63336e8266d80dd7baeab219436db86341304f6be1cd0edb36f5134c4a47`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"schedule"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-7"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-7`
+
+SHA-256: `b70f3e81fe11b7a5f2504fb47a4502fb8d9c8f0731fdfe8ddcaf9b41f5a6e196`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-71"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-71`
+
+SHA-256: `b79641a9d25e756636dc0c706fdf3c4583ccb7d4920e009e6e86c0759cf4de4c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"time-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-72"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-72`
+
+SHA-256: `8a046b52331959aa3394680d6acbe09b8a5447c6b61375f263445bfcef19b7f1`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"tmux-context"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-73"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-73`
+
+SHA-256: `a2066bd52f61218ba15b758def2641cc6a8bd3d4a594a488ee4c65be356d7e39`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"tool-goal"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-74"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-74`
+
+SHA-256: `24ce31aa528272e59f21cd26da9eca08968bcc97529756a749bfdab71746d9c8`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"tool-jobs"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-75"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-75`
+
+SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
+
+来源：[`packages/core/tools/src/index.ts:34`](../packages/core/tools/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"tool-registry"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-77"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-77`
+
+SHA-256: `6292bcbedaa97feaec5b48a03bb8144b581b93309d9d6c905f26da7a6a7a0a4f`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"user-approval"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-78"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-78`
+
+SHA-256: `02b2c23f2d94b028c9588a8faace3fce1217405db346da3389368b495457bf79`
+
+来源：[`packages/extensions/cordis-host-runner/src/index.ts:14`](../packages/extensions/cordis-host-runner/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"cordis-host-runner"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-79"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-79`
+
+SHA-256: `290f32bfd81ff85a8095886a8066fae06e885942b63a8bcd6a8d66d328445808`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `kind` | 必需 | `"dsh-session-title-llm"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-8"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-8`
+
+SHA-256: `b6f94c17dd9bbd7cd57015198b7c7c88407f0e3b89faab176ca3c11c3d864d3e`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"hooks-codex"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-80changes"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-80.changes`
+
+SHA-256: `2ab12a0e345658f9342816d773fe610f049982bcad82631f43b9205abe43e5ee`
+
+[`packages/context/agent-instructions/src/render.ts#AgentInstructionChange`](#persistence-type-packagescontextagent-instructionssrcrendertsagentinstructionchange) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-80changesitemaction"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-80.changes.item.action`
+
+SHA-256: `904bf499d98be4a3a5f836fcac533b6c4899569b018071e6604e1d32657d00fd`
+
+以下类型之一：
+
+- `"remove"`
+- `"replace"`
+- `"set"`
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-82"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-82`
+
+SHA-256: `6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7`
+
+来源：[`packages/api/session-controller/src/types.ts:543`](../packages/api/session-controller/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `clientTimeZone` | 可选 | `string` |
+| `kind` | 必需 | `"user"` |
+| `rpcId` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-84"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-84`
+
+SHA-256: `9edc162949abf93bd5ff049191b345454ba104f583937ce5580fb50f067d2b94`
+
+来源：[`packages/webhook/webhook/src/types.ts:74`](../packages/webhook/webhook/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `deliveryId` | 必需 | `string` |
+| `form` | 必需 | `"notice"` |
+| `kind` | 必需 | `"webhook"` |
+| `provider` | 必需 | `string` |
+| `ruleId` | 必需 | `string` |
+| `source` | 必需 | `string` |
+| `summary` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-85entries"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-85.entries`
+
+SHA-256: `aba175fb20ffc71112c55efe70458ff5d7dbfb83501892b4ba8d077f0ea5d7ba`
+
+[`event:agent/inbox/moved.data.messages.item.source.variant-85.entries.item`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-85entriesitem) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-85entriesitem"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-85.entries.item`
+
+SHA-256: `83079c8a3f733ac3fa603eefa0fbb4737ca4d8b69e7e2e7298b60f9ac4098693`
+
+来源：[`packages/skill/tool-skill/src/index.ts:40`](../packages/skill/tool-skill/src/index.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `description` | 必需 | `string` |
+| `name` | 必需 | `string` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-87references"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-87.references`
+
+SHA-256: `df843efd87c78cf8de98f8e0d0216956cd568d0d0e56a22c853663e274aa1a18`
+
+[`event:agent/inbox/moved.data.messages.item.source.variant-87.references.item`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-87referencesitem) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-87referencesitem"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-87.references.item`
+
+SHA-256: `4f91f187baeabef5c7950c4780d31bbe39f3345dff591a6cf26ac7e135ac1cf4`
+
+来源：[`packages/context/session-reference/src/types.ts:18`](../packages/context/session-reference/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `capturedFormatVersion` | 可选 | `number` |
+| `capturedThroughSeq` | 必需 | [`packages/core/session/src/types.ts#OptionalSessionSeq`](#persistence-type-packagescoresessionsrctypestsoptionalsessionseq) |
+| `compacted` | 必需 | `boolean` |
+| `inputIndex` | 必需 | `number` |
+| `label` | 必需 | `string` |
+| `omittedBytes` | 必需 | `number` |
+| `omittedMessages` | 必需 | `number` |
+| `originalMessages` | 必需 | `number` |
+| `retainedMessages` | 必需 | `number` |
+| `sessionId` | 必需 | `string` |
+| `truncated` | 必需 | `boolean` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-88`
+
+SHA-256: `3bdb8dc6989655b0d4ec361edafb8e2629bc263e1ea591819414fdafc1a413b3`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"hooks-claude-code"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-88.sections`
+
+SHA-256: `c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262`
+
+[`packages/llm/llm/src/message.ts#ContextSnapshotSection`](#persistence-type-packagesllmllmsrcmessagetscontextsnapshotsection) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-89"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-89`
+
+SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"hooks-codex"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-9"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-9`
+
+SHA-256: `f6605d6c57933aeaaf10911b5fbd6c61e655baa181af7192d3240f49d255b90d`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"instructions"` |
+| `kind` | 必需 | `"model-selection"` |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-90"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-90`
+
+SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"model-selection"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-91"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-91`
+
+SHA-256: `8c1c4f72755a78ea163523a46565316e36e9b644382eb48e6635c71a6f412dd2`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"plan-mode"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-92"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-92`
+
+SHA-256: `db06ef35b27a38425046b2228fa6bce9582abe140d781d363137eb2f4d233a1c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"repeat-tool-reminder"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-93"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-93`
+
+SHA-256: `2aad1179f957631477b582e57cd8f538cb82618fc3fb816bde1171154235b065`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"runtime-context"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-94"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-94`
+
+SHA-256: `28936c614bd4e7e2774806edcbb3cbfd3ee643ac1cbf0bbdff43d915505a8fe3`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"schedule"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-95"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-95`
+
+SHA-256: `f230c0b583e23b25ee0a61dbe4c05e95c1e2ae44b27939501eb9e03696f0c278`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"time-context"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-96"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-96`
+
+SHA-256: `49dab019d00e8c26f27ad2ccff7b604d69e323ae4d17e0d2a7b6b8a830b1ade2`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"tmux-context"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-97"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-97`
+
+SHA-256: `11638dc58a31496fb6706ced3e23e3a2db1f3b2a8845968c810827a72b5fc811`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"tool-goal"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-98"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-98`
+
+SHA-256: `c5228b7a55498d84f529591744a0ab26e0b93ade18a70a26db1377a1ecfa6b49`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"tool-jobs"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-99"></a>
+
+### `event:agent/inbox/moved.data.messages.item.source.variant-99`
+
+SHA-256: `5654685d7557ec747e74887237065e626a5bdfa426ca43f7fbb0b6fee9b0916c`
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `form` | 必需 | `"snapshot"` |
+| `kind` | 必需 | `"user-approval"` |
+| `sections` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-88.sections`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88sections) |
+
+<a id="persistence-type-eventagentinboxmoveddatamoves"></a>
+
+### `event:agent/inbox/moved.data.moves`
+
+SHA-256: `1c01cc3f7276872ab11a1c7148093a6eef4fb06975b70b01a60d64139239654a`
+
+[`event:agent/inbox/moved.data.moves.item`](#persistence-type-eventagentinboxmoveddatamovesitem) 的数组。
+
+<a id="persistence-type-eventagentinboxmoveddatamovesitem"></a>
+
+### `event:agent/inbox/moved.data.moves.item`
+
+SHA-256: `651fb426b57c0056186a40ff1d016d7af115c38c7f63d4705482e0e8ff6528de`
+
+来源：[`packages/core/agent/src/types.ts:115`](../packages/core/agent/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `destination` | 必需 | [`event:agent/inbox/moved.data.moves.item.destination`](#persistence-type-eventagentinboxmoveddatamovesitemdestination) |
+| `start` | 必需 | `number` |
+| `target` | 必需 | [`packages/core/agent/src/types.ts#InboxTarget`](#persistence-type-packagescoreagentsrctypestsinboxtarget) |
+
+<a id="persistence-type-eventagentinboxmoveddatamovesitemdestination"></a>
+
+### `event:agent/inbox/moved.data.moves.item.destination`
+
+SHA-256: `8e50a4d506cba6209fc5333d55ace91dad4906e10ea1274c47ce174525477813`
+
+来源：[`packages/core/agent/src/types.ts:118`](../packages/core/agent/src/types.ts)
+
+| 属性 | 存在性 | 类型 |
+|---|---|---|
+| `start` | 必需 | `number` |
+| `target` | 必需 | [`packages/core/agent/src/types.ts#InboxTarget`](#persistence-type-packagescoreagentsrctypestsinboxtarget) |
+
 <a id="persistence-type-eventagentinboxspliced"></a>
 
 ### `event:agent/inbox/spliced`
@@ -1887,1201 +3175,11 @@ SHA-256: `dc4bd7ac827f4b1f9236f9a157a4b4cc171a0588064a611e43edd95f62c68130`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `inserted` | 必需 | [`event:agent/inbox/spliced.data.inserted`](#persistence-type-eventagentinboxspliceddatainserted) |
+| `inserted` | 必需 | [`event:agent/inbox/moved.data.messages`](#persistence-type-eventagentinboxmoveddatamessages) |
 | `outcome` | 可选 | `"canceled"` |
 | `removedCount` | 可选 | `number` |
 | `start` | 必需 | `number` |
 | `target` | 必需 | [`packages/core/agent/src/types.ts#InboxTarget`](#persistence-type-packagescoreagentsrctypestsinboxtarget) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserted"></a>
-
-### `event:agent/inbox/spliced.data.inserted`
-
-SHA-256: `d1f27cf1650e5f59d5d6e95ce6dfd92b31757af076a8ab6418a70b6dbdd53621`
-
-[`packages/llm/llm/src/message.ts#UserMessage`](#persistence-type-packagesllmllmsrcmessagetsusermessage) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemcontent"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.content`
-
-SHA-256: `b52f215a6cd691058a3413c12f161fa3b563a2f4895adb3df6f744ec4b0a6ef1`
-
-[`packages/llm/llm/src/types.ts#ContentBlock`](#persistence-type-packagesllmllmsrctypestscontentblock) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemcontentitemvariant-5attachmentoriginaldimensions"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.content.item.variant-5.attachment.originalDimensions`
-
-SHA-256: `0f46153645c297846a3fad3911636659ca4717a5e7d71c9f50bffacd312115ef`
-
-来源：[`packages/attachment/attachment/src/types.ts:28`](../packages/attachment/attachment/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `height` | 必需 | `number` |
-| `width` | 必需 | `number` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-0"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-0`
-
-SHA-256: `ee577a0cc18664c9daee50e9455153321155604f8f1817362f8f4a4b6fb9e1ad`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"time-context"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-1`
-
-SHA-256: `b3681c026a0b98e98b103f057dfd217fbe904129c090efd668253ec9aea7fece`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"tmux-context"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-10"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-10`
-
-SHA-256: `6f44f32be9bcd9a8bf075c3b575b06c8ed63446386e5b0995c7b73762e68ddae`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-102`
-
-SHA-256: `edbbfff1128099fda7b792c56330d2cb04debc9790988e66d1c3f4026e813e0e`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-103"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-103`
-
-SHA-256: `854db3efdfb0cd39d30953b28703e519c121f1115cebfffc40369fe86c406dd1`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"hooks-codex"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-104`
-
-SHA-256: `a3c6f1ea38e9a61d7a9706057ba65aabe02dfe6d9dd90d4736aa62325d874531`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"model-selection"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-105"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-105`
-
-SHA-256: `baccc97ec34be6c4c78e95aa88c85c29820269479445e5b13f956cd64c5e286f`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"plan-mode"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-106"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-106`
-
-SHA-256: `fe1a7acdeed4d0f5ab483396eaa5b3dc97263b7c10eb4da2f0028cb01728bfc9`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-107`
-
-SHA-256: `cda2345a9be9d139df49ccbd16dcba716f3440178bf20ff8b801fda1f5eb77dc`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"runtime-context"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-108"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-108`
-
-SHA-256: `312aee2f0c42aabbae6cc60d92d596d8453c0aeb061c5868d1755a69ef49e69a`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"schedule"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-11`
-
-SHA-256: `0eeb17e1df89b1ebc2902116fe7145e0d321ef0db26e6bdebc802cb8513a01c1`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-12"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-12`
-
-SHA-256: `1938c8c20f1cba7c82dbedcfa4f14c3ee191cd77ed3314ee1fc676d44cadf3be`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-13"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-13`
-
-SHA-256: `f6afe41e3926f422fe849debe90819fddd739f0f59e20be9c71018b9554a7f09`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-14"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-14`
-
-SHA-256: `9f65c43e340bba31cdc0fc37bd93ccb68d5e9b36f47a68c207e95a8e68620a5d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-15`
-
-SHA-256: `6085488d223aeffdef51d7ae17655fc26ab22ee13cbed82a50e62e2b6fb5b918`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-16"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-16`
-
-SHA-256: `53cf1704ae0709c7678bcf070c83c619fc48ca1b5c173b74cfa8702f22a8e492`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"tool-jobs"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-17`
-
-SHA-256: `aa2bf9e82b9fdeb94a42af20031fffa30e4e23f01f4ac39757427d4c64c407f0`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-18`
-
-SHA-256: `224aa11d4d5f88c450822d01b99e6ca5e3a9c7f26a5ede10bae33384a09ef4dc`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-19`
-
-SHA-256: `87b1a33564b9a4d63b00988a524c12259243953aebb9c9a05127d87b27464df9`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-2"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-2`
-
-SHA-256: `8c627d7a45fa406cea879a3922105e27ed4c3c7966e264afaf11ea7a330f2dd1`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"tool-goal"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-20`
-
-SHA-256: `3b4f2c9ef2c1217eac596c7b070173cb7896e2fae09e729bc7c56c801e56bb29`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-21`
-
-SHA-256: `aae343bc3d663c83f2e8b5e1c7eea5d509dc7a5361bc8bd8b5ac3bb8d3b1ed56`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-22`
-
-SHA-256: `f6329fb30c7ea8013e8975ca5e78284fb7685cc6bd620e8aa4e9a99bc81d45eb`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-23`
-
-SHA-256: `8620189c8e33582708ece48fd2d20dc4d57912486a17bdbb9aea4c44f7018062`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-24`
-
-SHA-256: `96bfb916a727cd4445a594df264c523fc039749a31bfed924b8cc7bb308a5bb0`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-25`
-
-SHA-256: `a16e567c8cd2c55cf1e911aed3c200c4e1f6febb1459ff2a9e7adf159afb68cb`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-26"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-26`
-
-SHA-256: `756b5e23a5cb2c7f486f366a828f7461c88902af21125bd6810881f4ccbff6cc`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-27"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-27`
-
-SHA-256: `fcf81d3c58c13593bf2594e342e31734f4ab2d24938dc610875194c6079749c7`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-28"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-28`
-
-SHA-256: `7554565be416b0342053ee6a46256c9dab07c487349b4a5f10bab1edc151c619`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-29"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-29`
-
-SHA-256: `dd6cc2bb2a8f28248347021ad93565360b196a042360b4cd16b569d3a2a91f2d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"tool-jobs"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-3"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-3`
-
-SHA-256: `5bb69b88517f6214f2af4d1a6d2b771e271ad3ad695cc9c2c272069ae698c9bc`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"tool-jobs"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-30"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-30`
-
-SHA-256: `022623b9ef98ec47ec3c3bae0c51027c70d2601141c5e92e26a0d83d1b4cef06`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-31`
-
-SHA-256: `b2a5c8c008a31e3dc6c3013502f2356aca13894b31c8e70601fa92f2d40d1dba`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"recall"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-32`
-
-SHA-256: `6ea608bdc8a7a63d3d23b84c49721325094db88d136482e43a820945295eee3e`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-33`
-
-SHA-256: `1fdad624334d354820dfb3a26e28d0bc9fc1b62a33f87bab63f715b3f4391bfd`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-34`
-
-SHA-256: `a15a19ef63cf5d1b711db1d249821dab0cedcd3a9ad09137b47352c93841fd20`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-35`
-
-SHA-256: `deaae5cd30987d4f49398e8f9d994c125907e7f928300745fb1dbf15f145d0e7`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-36`
-
-SHA-256: `4991dfc415c9efebc36fa6969e1798c7d2e42396cc1e6e0ac7d7c89c5c5c4aea`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-37`
-
-SHA-256: `cb1c8959e1726f82f9a3d2ef2bc90bf8c451a98fd56175e956022124c770c818`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-38"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-38`
-
-SHA-256: `5bc66269cfaf614c0ecda8ecb469f23101a7609793fc2b693ac23c4aecdb575e`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-39"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-39`
-
-SHA-256: `5d7a64ed6aac5551ebf998dc25e1e7b48a144769913f89702840180e61dc3995`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-4"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-4`
-
-SHA-256: `6ccb6bc423fb3952458abf9c1b1c3284208b7e660344b612cc55da773d61afe4`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"user-approval"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-40`
-
-SHA-256: `f97f47b0eb87905ed77cc27c5e4ed75ef805cb372c98905253709de1aab9b63c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-41"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-41`
-
-SHA-256: `8f324cea3916c0517261e88167def8efb3a9994c1135e23d40ed9fd48f8c7bd4`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-42`
-
-SHA-256: `ade057f4fdc387aec6426f48704a1f9359cfc6fee13f27735b07f9b215ec16ca`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"tool-jobs"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-43"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-43`
-
-SHA-256: `5cdbf342b7748d152bc987b68f58e565e5bba4b227e076e2d2120d87662e45cd`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-44"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-44`
-
-SHA-256: `7eaef7a763ba5b949b8464bc8add8980a3a5ab566014b69787aeba71e5dfe07b`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"relay"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-45`
-
-SHA-256: `297fbd8067d7815adae02b89790ec6ff5fb7c2cb0d0eb026e1746c24ec857761`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-46`
-
-SHA-256: `99f0e98184709ad10f27bfdeaafb4457d9d2b413f402331764798cdb7d3cbe4d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-47"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-47`
-
-SHA-256: `99135d8a3937977955eaac5f8f04f930dcd1562f8450a54a51cde9b921dd59a6`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-48"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-48`
-
-SHA-256: `3b04790e08b35241ffa0d38f6d7e4f8788aa921341f6c0d7574a329397c59408`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-49`
-
-SHA-256: `d85590a5675c6e2fd8164e5792a6cceac714605b8ac228adae5ee668facb1490`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-5"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-5`
-
-SHA-256: `8338ee303e2bd448e9e6144069942f63e3cfd5868962bddc9347d7009e8919d6`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-50"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-50`
-
-SHA-256: `58015da1c1950a66daf66ae24913d6a1fc6d1d9ac441b155f8847f7f8584ba8e`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-51"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-51`
-
-SHA-256: `1e709346005826eb81809eeb76a3f713cf13ad6c5cec75146d07020ab9adc938`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-52"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-52`
-
-SHA-256: `85fe96bf15d5c7559eec3bae4d6cf1a76fda9f5be05a29c2830cff560cab0c0d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-53"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-53`
-
-SHA-256: `7df62978a2b7de8540e714152297743e0a622209a46a5ac9513fc0fad73ca23b`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-54"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-54`
-
-SHA-256: `260523b412c19ad8c2bb00093b07f64245ff8ba6b2f76c5b545303772ac9704c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-55`
-
-SHA-256: `dd5ee8762bd8a14b6c6bffedd1753e4e78505bb0f9ea1621018d03a54eef59d5`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"tool-jobs"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-56"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-56`
-
-SHA-256: `825ca23416b1ea9d81442afead5cf9229a6fa05842f042135cc3aa9710a6a2d8`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-57"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-57`
-
-SHA-256: `80677c8c8b804189a0fde8aa70dd4ad7af8bb12dfd03027e8e023c8592c838bc`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"catalog"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-6"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-6`
-
-SHA-256: `b70f3e81fe11b7a5f2504fb47a4502fb8d9c8f0731fdfe8ddcaf9b41f5a6e196`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-61"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-61`
-
-SHA-256: `0ed8d1108fe7a5e1c3078ef1faea12199a56b6b1216ccaceb0f6103b0c9a7691`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"hooks-claude-code"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-62"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-62`
-
-SHA-256: `b4ec0af39fd52ed971990e42f04e5be3204882e555c409eb330f8238eec21569`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-63`
-
-SHA-256: `f7283223aacdc39b0adca728c8cbd4c090a20006a6fecec74421c30e943b489c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-64`
-
-SHA-256: `f4a66f654996c093aae700ea4c434ff2ee3569fea9c0e5813ccf6afdccabd163`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-65"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-65`
-
-SHA-256: `dba54c09c6e7aafc9acbed7792ecc920d99f92d0784aeeed10af55f7fe0bc8cd`
-
-来源：[`packages/core/tools/src/ptc.ts:14`](../packages/core/tools/src/ptc.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"ptc-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-66`
-
-SHA-256: `b062078e899958f99ae464514578b8c093924dfe34bd9a835932b420ff2150b1`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-67`
-
-SHA-256: `0203243b72fc867afc81aff5f4cf2167e564ed342534eb612fc92f295cf07789`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"runtime-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-68`
-
-SHA-256: `f29d63336e8266d80dd7baeab219436db86341304f6be1cd0edb36f5134c4a47`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"schedule"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-7`
-
-SHA-256: `b6f94c17dd9bbd7cd57015198b7c7c88407f0e3b89faab176ca3c11c3d864d3e`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"hooks-codex"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-70`
-
-SHA-256: `b79641a9d25e756636dc0c706fdf3c4583ccb7d4920e009e6e86c0759cf4de4c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"time-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-71`
-
-SHA-256: `8a046b52331959aa3394680d6acbe09b8a5447c6b61375f263445bfcef19b7f1`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"tmux-context"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-72`
-
-SHA-256: `a2066bd52f61218ba15b758def2641cc6a8bd3d4a594a488ee4c65be356d7e39`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"tool-goal"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-73`
-
-SHA-256: `24ce31aa528272e59f21cd26da9eca08968bcc97529756a749bfdab71746d9c8`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"tool-jobs"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-74`
-
-SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
-
-来源：[`packages/core/tools/src/index.ts:34`](../packages/core/tools/src/index.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"tool-registry"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-76"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-76`
-
-SHA-256: `6292bcbedaa97feaec5b48a03bb8144b581b93309d9d6c905f26da7a6a7a0a4f`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"user-approval"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-77"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-77`
-
-SHA-256: `02b2c23f2d94b028c9588a8faace3fce1217405db346da3389368b495457bf79`
-
-来源：[`packages/extensions/cordis-host-runner/src/index.ts:14`](../packages/extensions/cordis-host-runner/src/index.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"cordis-host-runner"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-78`
-
-SHA-256: `290f32bfd81ff85a8095886a8066fae06e885942b63a8bcd6a8d66d328445808`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79changes"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-79.changes`
-
-SHA-256: `2ab12a0e345658f9342816d773fe610f049982bcad82631f43b9205abe43e5ee`
-
-[`packages/context/agent-instructions/src/render.ts#AgentInstructionChange`](#persistence-type-packagescontextagent-instructionssrcrendertsagentinstructionchange) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79changesitemaction"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-79.changes.item.action`
-
-SHA-256: `904bf499d98be4a3a5f836fcac533b6c4899569b018071e6604e1d32657d00fd`
-
-以下类型之一：
-
-- `"remove"`
-- `"replace"`
-- `"set"`
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-8"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-8`
-
-SHA-256: `f6605d6c57933aeaaf10911b5fbd6c61e655baa181af7192d3240f49d255b90d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"model-selection"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-81"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-81`
-
-SHA-256: `6a4f72e2e179e17b922f2a9392c0e1c8f8c707f32494372454850a3eb184a6e7`
-
-来源：[`packages/api/session-controller/src/types.ts:537`](../packages/api/session-controller/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `clientTimeZone` | 可选 | `string` |
-| `kind` | 必需 | `"user"` |
-| `rpcId` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-83`
-
-SHA-256: `9edc162949abf93bd5ff049191b345454ba104f583937ce5580fb50f067d2b94`
-
-来源：[`packages/webhook/webhook/src/types.ts:74`](../packages/webhook/webhook/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `deliveryId` | 必需 | `string` |
-| `form` | 必需 | `"notice"` |
-| `kind` | 必需 | `"webhook"` |
-| `provider` | 必需 | `string` |
-| `ruleId` | 必需 | `string` |
-| `source` | 必需 | `string` |
-| `summary` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84entries"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-84.entries`
-
-SHA-256: `aba175fb20ffc71112c55efe70458ff5d7dbfb83501892b4ba8d077f0ea5d7ba`
-
-[`event:agent/inbox/spliced.data.inserted.item.source.variant-84.entries.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84entriesitem) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84entriesitem"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-84.entries.item`
-
-SHA-256: `83079c8a3f733ac3fa603eefa0fbb4737ca4d8b69e7e2e7298b60f9ac4098693`
-
-来源：[`packages/skill/tool-skill/src/index.ts:40`](../packages/skill/tool-skill/src/index.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `description` | 必需 | `string` |
-| `name` | 必需 | `string` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86references"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-86.references`
-
-SHA-256: `df843efd87c78cf8de98f8e0d0216956cd568d0d0e56a22c853663e274aa1a18`
-
-[`event:agent/inbox/spliced.data.inserted.item.source.variant-86.references.item`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86referencesitem) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86referencesitem"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-86.references.item`
-
-SHA-256: `4f91f187baeabef5c7950c4780d31bbe39f3345dff591a6cf26ac7e135ac1cf4`
-
-来源：[`packages/context/session-reference/src/types.ts:18`](../packages/context/session-reference/src/types.ts)
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `capturedFormatVersion` | 可选 | `number` |
-| `capturedThroughSeq` | 必需 | [`packages/core/session/src/types.ts#OptionalSessionSeq`](#persistence-type-packagescoresessionsrctypestsoptionalsessionseq) |
-| `compacted` | 必需 | `boolean` |
-| `inputIndex` | 必需 | `number` |
-| `label` | 必需 | `string` |
-| `omittedBytes` | 必需 | `number` |
-| `omittedMessages` | 必需 | `number` |
-| `originalMessages` | 必需 | `number` |
-| `retainedMessages` | 必需 | `number` |
-| `sessionId` | 必需 | `string` |
-| `truncated` | 必需 | `boolean` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-87`
-
-SHA-256: `3bdb8dc6989655b0d4ec361edafb8e2629bc263e1ea591819414fdafc1a413b3`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"hooks-claude-code"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`
-
-SHA-256: `c748fb42c80a120038a8c587af80ec39924803c401364db11c8974d5bf6d0262`
-
-[`packages/llm/llm/src/message.ts#ContextSnapshotSection`](#persistence-type-packagesllmllmsrcmessagetscontextsnapshotsection) 的数组。
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-88"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-88`
-
-SHA-256: `88841202942c7683b3b7e5ea6a796047ec326b6701ac23e58cc236d85613b9fa`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"hooks-codex"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-89"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-89`
-
-SHA-256: `52c6113cb0e53f345324bf84f01928bea5d5df57ee80bc0dd65407b8bc5a3734`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"model-selection"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-9"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-9`
-
-SHA-256: `408927267422a7b2beb6df354ff7c1406d929a5646554f48adf85eb8372f811c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"instructions"` |
-| `kind` | 必需 | `"plan-mode"` |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-90"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-90`
-
-SHA-256: `8c1c4f72755a78ea163523a46565316e36e9b644382eb48e6635c71a6f412dd2`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"plan-mode"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-91"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-91`
-
-SHA-256: `db06ef35b27a38425046b2228fa6bce9582abe140d781d363137eb2f4d233a1c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"repeat-tool-reminder"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-92"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-92`
-
-SHA-256: `2aad1179f957631477b582e57cd8f538cb82618fc3fb816bde1171154235b065`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"runtime-context"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-93"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-93`
-
-SHA-256: `28936c614bd4e7e2774806edcbb3cbfd3ee643ac1cbf0bbdff43d915505a8fe3`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"schedule"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-94"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-94`
-
-SHA-256: `f230c0b583e23b25ee0a61dbe4c05e95c1e2ae44b27939501eb9e03696f0c278`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"time-context"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-95`
-
-SHA-256: `49dab019d00e8c26f27ad2ccff7b604d69e323ae4d17e0d2a7b6b8a830b1ade2`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"tmux-context"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-96`
-
-SHA-256: `11638dc58a31496fb6706ced3e23e3a2db1f3b2a8845968c810827a72b5fc811`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"tool-goal"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-97"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-97`
-
-SHA-256: `c5228b7a55498d84f529591744a0ab26e0b93ade18a70a26db1377a1ecfa6b49`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"tool-jobs"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-98"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-98`
-
-SHA-256: `5654685d7557ec747e74887237065e626a5bdfa426ca43f7fbb0b6fee9b0916c`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"user-approval"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
-
-<a id="persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-99"></a>
-
-### `event:agent/inbox/spliced.data.inserted.item.source.variant-99`
-
-SHA-256: `ba4c40b4381e0dcdfab8fc9fc75b5c9b3e8f09ef56deeb1bec8e703b0ef8cd6d`
-
-| 属性 | 存在性 | 类型 |
-|---|---|---|
-| `form` | 必需 | `"snapshot"` |
-| `kind` | 必需 | `"dsh-session-title-llm"` |
-| `sections` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-87.sections`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87sections) |
 
 <a id="persistence-type-eventapprovalasked"></a>
 
@@ -3706,12 +3804,12 @@ SHA-256: `a99ec0993c62c058e50af9f68922202a3b54f5e259bc2abf1915a73381d2316d`
 | `maxTokens` | 可选 | `number` |
 | `model` | 必需 | `string` |
 | `provider` | 必需 | `string` |
-| `rawOutput` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `rawOutput` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `shadowedRange` | 必需 | [`event:compaction/prune.data.shadowedRange`](#persistence-type-eventcompactionprunedatashadowedrange) |
 | `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `shadowedTokenCount` | 必需 | `number` |
 | `sourceCommandId` | 可选 | `string` |
-| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `summary` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
 
 <a id="persistence-type-eventcompactionsummarydatavariant-1"></a>
@@ -3726,12 +3824,12 @@ SHA-256: `576a2de8355eb09850963ff5953420b172e274d9283666eb7d889097db120796`
 | `maxTokens` | 可选 | `number` |
 | `model` | 必需 | `string` |
 | `provider` | 必需 | `string` |
-| `rawOutput` | 可选 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `rawOutput` | 可选 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `shadowedRange` | 必需 | [`event:compaction/prune.data.shadowedRange`](#persistence-type-eventcompactionprunedatashadowedrange) |
 | `shadowedSeqs` | 必需 | [`SessionEventEnvelope.variant-0.sourceEventSeqs`](#persistence-type-sessioneventenvelopevariant-0sourceeventseqs) |
 | `shadowedTokenCount` | 必需 | `number` |
 | `sourceCommandId` | 可选 | `string` |
-| `summary` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `summary` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `usage` | 可选 | [`packages/llm/llm/src/types.ts#TokenUsage`](#persistence-type-packagesllmllmsrctypeststokenusage) |
 
 <a id="persistence-type-eventdeliverablespresented"></a>
@@ -5694,7 +5792,7 @@ SHA-256: `b0b0eb1b16490f6bee135b2377e8f8c39227974c799ad7d49ff418af23ecbc35`
 | `height` | 必需 | `number` |
 | `mediaType` | 必需 | [`packages/attachment/attachment/src/types.ts#ImageMediaType`](#persistence-type-packagesattachmentattachmentsrctypestsimagemediatype) |
 | `name` | 可选 | `string` |
-| `originalDimensions` | 可选 | [`event:agent/inbox/spliced.data.inserted.item.content.item.variant-5.attachment.originalDimensions`](#persistence-type-eventagentinboxspliceddatainserteditemcontentitemvariant-5attachmentoriginaldimensions) |
+| `originalDimensions` | 可选 | [`event:agent/inbox/moved.data.messages.item.content.item.variant-5.attachment.originalDimensions`](#persistence-type-eventagentinboxmoveddatamessagesitemcontentitemvariant-5attachmentoriginaldimensions) |
 | `width` | 必需 | `number` |
 
 <a id="persistence-type-packagesattachmentattachmentsrctypestsimagemediatype"></a>
@@ -5749,7 +5847,7 @@ SHA-256: `83da72c6857601c75da11212ef847f57d457b9c99f0a82246dcdff3e26700239`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `action` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-79.changes.item.action`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79changesitemaction) |
+| `action` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-80.changes.item.action`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-80changesitemaction) |
 | `digest` | 可选 | `string` |
 | `path` | 必需 | `string` |
 | `scope` | 必需 | `string` |
@@ -5766,7 +5864,7 @@ SHA-256: `6f22a9d02b9a1f1157f3b0e7bdccd7e7b12b085c4efdb709dfc74a465cd4e590`
 |---|---|---|
 | `baseline` | 可选 | `true` |
 | `baselineIdentity` | 可选 | `string` |
-| `changes` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-79.changes`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-79changes) |
+| `changes` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-80.changes`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-80changes) |
 | `form` | 必需 | `"instructions"` |
 | `kind` | 必需 | `"agent-instructions"` |
 
@@ -5782,7 +5880,7 @@ SHA-256: `f56c5b59ca0161310c338d31dd16cf14287ccd602ff4181058df178c1c286d7f`
 |---|---|---|
 | `form` | 必需 | `"recall"` |
 | `kind` | 必需 | `"session-reference"` |
-| `references` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-86.references`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-86references) |
+| `references` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-87.references`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-87references) |
 | `version` | 必需 | `1` |
 
 <a id="persistence-type-packagescoreagentsrctypestsinboxtarget"></a>
@@ -5946,7 +6044,7 @@ SHA-256: `0ee52de154f8955c7abc82cffebc57452dcc8c44dccbdb6ad16c71a11305ead8`
 | 属性 | 存在性 | 类型 |
 |---|---|---|
 | `arguments` | 必需 | `unknown`（不透明） |
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `error` | 可选 | [`event:tool/ptc-dispatch.data.error`](#persistence-type-eventtoolptc-dispatchdataerror) |
 | `isError` | 必需 | `boolean` |
 | `name` | 必需 | `string` |
@@ -6309,7 +6407,7 @@ SHA-256: `fa87537f4a9c1e25602990a8bf686b383e9e00352ec8946e16ae24ba7c1625be`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `role` | 必需 | `"assistant"` |
 | `source` | 必需 | [`packages/llm/llm/src/message.ts#ModelMessageSource`](#persistence-type-packagesllmllmsrcmessagetsmodelmessagesource) |
@@ -6337,7 +6435,7 @@ SHA-256: `f61313bd96ed95b72eb16a4a5a77ad94a0da1756d428d3d660ff6e23c9e6342b`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `role` | 必需 | `"developer"` |
 | `source` | 必需 | [`packages/llm/llm/src/message.ts#MessageSource`](#persistence-type-packagesllmllmsrcmessagetsmessagesource) |
@@ -6368,115 +6466,115 @@ SHA-256: `40e314bd88730b4bff04a2083cc540ef8659ee2240eeaae0132cac974784b945`
 
 以下类型之一：
 
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-28`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-28)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-29`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-29)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-30`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-30)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-31`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-31)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-19`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-19)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-20`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-20)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-34`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-34)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-35`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-35)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-36`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-36)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-37`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-37)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-38`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-38)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-39`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-39)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-40`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-40)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-41`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-41)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-42`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-42)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-43`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-43)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-44`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-44)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-32`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-32)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-33`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-33)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-47`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-47)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-48`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-48)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-49`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-49)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-50`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-50)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-51`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-51)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-52`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-52)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-53`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-53)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-54`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-54)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-55`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-55)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-56`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-56)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-57`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-57)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-45`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-45)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-46`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-46)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-29`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-29)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-30`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-30)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-31`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-31)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-32`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-32)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-20`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-20)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-21`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-21)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-35`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-35)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-36`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-36)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-37`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-37)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-38`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-38)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-39`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-39)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-40`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-40)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-41`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-41)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-42`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-42)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-43`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-43)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-44`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-44)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-45`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-45)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-33`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-33)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-34`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-34)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-48`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-48)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-49`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-49)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-50`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-50)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-51`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-51)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-52`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-52)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-53`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-53)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-54`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-54)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-55`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-55)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-56`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-56)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-57`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-57)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-58`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-58)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-46`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-46)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-47`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-47)
 - [`packages/goal/goal/src/domain.ts#GoalMessageSource`](#persistence-type-packagesgoalgoalsrcdomaintsgoalmessagesource)
 - [`packages/subagent/agent-team/src/types.ts#TeamMessageSource`](#persistence-type-packagessubagentagent-teamsrctypeststeammessagesource)
 - [`packages/llm/llm/src/message.ts#ModelMessageSource`](#persistence-type-packagesllmllmsrcmessagetsmodelmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-63`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-63)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-64`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-64)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-65`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-65)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-66`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-66)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-67`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-67)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-68`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-68)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-64`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-64)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-65`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-65)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-66`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-66)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-67`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-67)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-68`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-68)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-69`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-69)
 - [`packages/llm/llm/src/message.ts#SystemPromptMessageSource`](#persistence-type-packagesllmllmsrcmessagetssystempromptmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-70`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-70)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-71`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-71)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-72`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-72)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-73`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-73)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-74`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-74)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-71`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-71)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-72`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-72)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-73`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-73)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-74`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-74)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-75`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-75)
 - [`packages/interaction/commands/src/types.ts#CommandSource`](#persistence-type-packagesinteractioncommandssrctypestscommandsource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-76`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-76)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-77`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-77)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-78`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-78)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-61`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-61)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-62`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-62)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-77`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-77)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-78`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-78)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-79`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-79)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-62`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-62)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-63`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-63)
 - [`packages/context/agent-instructions/src/state.ts#AgentInstructionSource`](#persistence-type-packagescontextagent-instructionssrcstatetsagentinstructionsource)
 - [`packages/llm/llm/src/message.ts#ToolMessageSource`](#persistence-type-packagesllmllmsrcmessagetstoolmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-81`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-81)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-82`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-82)
 - [`packages/compaction/compaction/src/checkpoint.ts#CompactionCheckpointSource`](#persistence-type-packagescompactioncompactionsrccheckpointtscompactioncheckpointsource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-83`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-83)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-84`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-84)
 - [`packages/skill/tool-skill/src/index.ts#SkillCatalogSource`](#persistence-type-packagesskilltool-skillsrcindextsskillcatalogsource)
 - [`packages/skill/skill/src/index.ts#SkillInvocationSource`](#persistence-type-packagesskillskillsrcindextsskillinvocationsource)
 - [`packages/context/session-reference/src/types.ts#SessionReferenceSource`](#persistence-type-packagescontextsession-referencesrctypestssessionreferencesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-89`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-89)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-90`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-90)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-91`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-91)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-92`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-92)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-93`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-93)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-94`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-94)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-95`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-95)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-96`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-96)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-97`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-97)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-98`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-98)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-99`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-99)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-87`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-87)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-88`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-88)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-90`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-90)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-91`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-91)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-92`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-92)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-93`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-93)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-94`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-94)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-95`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-95)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-96`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-96)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-97`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-97)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-98`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-98)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-99`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-99)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-100`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-100)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-88`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-88)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-89`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-89)
 - [`packages/subagent/subagent/src/continuation-messages.ts#SubagentSettledMessageSource`](#persistence-type-packagessubagentsubagentsrccontinuation-messagestssubagentsettledmessagesource)
 - [`packages/subagent/subagent/src/continuation-messages.ts#AgentMessageSource`](#persistence-type-packagessubagentsubagentsrccontinuation-messagestsagentmessagesource)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-104`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-104)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-105`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-105)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-106`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-106)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-107`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-107)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-108`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-108)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-0`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-0)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-1`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-1)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-2`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-2)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-3`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-3)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-4`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-4)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-5`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-5)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-102`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-102)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-103`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-103)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-8`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-8)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-9`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-9)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-10`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-10)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-11`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-11)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-12`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-12)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-13`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-13)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-14`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-14)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-15`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-15)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-16`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-16)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-17`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-17)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-18`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-18)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-6`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-6)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-7`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-7)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-21`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-21)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-22`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-22)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-23`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-23)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-24`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-24)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-25`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-25)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-26`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-26)
-- [`event:agent/inbox/spliced.data.inserted.item.source.variant-27`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-27)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-105`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-105)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-106`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-106)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-107`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-107)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-108`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-108)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-0`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-0)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-1`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-1)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-2`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-2)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-3`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-3)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-4`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-4)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-5`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-5)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-6`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-6)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-103`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-103)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-104`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-104)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-9`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-9)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-10`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-10)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-11`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-11)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-12`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-12)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-13`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-13)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-14`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-14)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-15`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-15)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-16`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-16)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-17`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-17)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-18`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-18)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-19`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-19)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-7`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-7)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-8`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-8)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-22`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-22)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-23`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-23)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-24`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-24)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-25`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-25)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-26`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-26)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-27`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-27)
+- [`event:agent/inbox/moved.data.messages.item.source.variant-28`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-28)
 
 <a id="persistence-type-packagesllmllmsrcmessagetsmodelmessagesource"></a>
 
@@ -6503,7 +6601,7 @@ SHA-256: `09f3f8dc417f278257202714132f98ba7b52957d7b558c4a04456603890eb363`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `role` | 必需 | `"system"` |
 | `source` | 必需 | [`packages/llm/llm/src/message.ts#SystemPromptMessageSource`](#persistence-type-packagesllmllmsrcmessagetssystempromptmessagesource) |
@@ -6543,7 +6641,7 @@ SHA-256: `4b259f7f8f0a44ad5e90b70a73553ced1df27012d126921d397ff403b6c86731`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `isError` | 可选 | `boolean` |
 | `role` | 必需 | `"tool"` |
@@ -6560,7 +6658,7 @@ SHA-256: `64ea5653002834c44f29bea4620e9c42aeb6024ae5b1d58d69f95158006b2586`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `role` | 必需 | `"user"` |
 | `source` | 必需 | [`packages/llm/llm/src/message.ts#MessageSource`](#persistence-type-packagesllmllmsrcmessagetsmessagesource) |
@@ -7072,7 +7170,7 @@ SHA-256: `fc2ae6962f9f8801c2b1e414668e1e17cbb7544c4f39381198977a38bd10c093`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `entries` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.source.variant-84.entries`](#persistence-type-eventagentinboxspliceddatainserteditemsourcevariant-84entries) |
+| `entries` | 必需 | [`event:agent/inbox/moved.data.messages.item.source.variant-85.entries`](#persistence-type-eventagentinboxmoveddatamessagesitemsourcevariant-85entries) |
 | `form` | 必需 | `"catalog"` |
 | `kind` | 必需 | `"skill-catalog"` |
 | `update` | 可选 | `true` |
@@ -7119,7 +7217,7 @@ SHA-256: `2eafefdc6f79a4922d68a787a09eaf4dd2b2369c3777fba4c05e800b5678ac8e`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `content` | 必需 | [`event:agent/inbox/spliced.data.inserted.item.content`](#persistence-type-eventagentinboxspliceddatainserteditemcontent) |
+| `content` | 必需 | [`event:agent/inbox/moved.data.messages.item.content`](#persistence-type-eventagentinboxmoveddatamessagesitemcontent) |
 | `id` | 必需 | `string` |
 | `senderId` | 必需 | `string` |
 | `senderName` | 必需 | `string` |
@@ -7850,7 +7948,7 @@ SHA-256: `57f3f606ff8b6c84d9c443faace9d1dd10cca0354f37a4f515ef075f7c351b90`
 
 SHA-256: `4cd48f3e5108bd6ebedf7301c3638839b8b2b9db8dbd493974177fbdeb91a01b`
 
-来源：[`packages/api/session-controller/src/types.ts:532`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:20`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:32`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:8`](../packages/subagent/agent-team/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
+来源：[`packages/api/session-controller/src/types.ts:538`](../packages/api/session-controller/src/types.ts) · [`packages/attachment/attachment/src/brand.ts:6`](../packages/attachment/attachment/src/brand.ts) · [`packages/compaction/compaction/src/brand.ts:4`](../packages/compaction/compaction/src/brand.ts) · [`packages/core/session/src/types.ts:20`](../packages/core/session/src/types.ts) · [`packages/feedback/message-feedback/src/types.ts:14`](../packages/feedback/message-feedback/src/types.ts) · [`packages/goal/goal/src/types.ts:17`](../packages/goal/goal/src/types.ts) · [`packages/interaction/commands/src/brand.ts:31`](../packages/interaction/commands/src/brand.ts) · [`packages/interaction/user-approval/src/types.ts:17`](../packages/interaction/user-approval/src/types.ts) · [`packages/llm/llm-retry/src/brand.ts:4`](../packages/llm/llm-retry/src/brand.ts) · [`packages/llm/llm/src/brand.ts:16`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:31`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:43`](../packages/llm/llm/src/brand.ts) · [`packages/llm/llm/src/brand.ts:67`](../packages/llm/llm/src/brand.ts) · [`packages/schedule/schedule/src/types.ts:14`](../packages/schedule/schedule/src/types.ts) · [`packages/session/session-title/src/index.ts:42`](../packages/session/session-title/src/index.ts) · [`packages/session/session-title/src/types.ts:17`](../packages/session/session-title/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:20`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:32`](../packages/subagent/agent-team/src/types.ts) · [`packages/subagent/agent-team/src/types.ts:8`](../packages/subagent/agent-team/src/types.ts) · [`packages/webhook/webhook/src/brand.ts:12`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:6`](../packages/webhook/webhook/src/brand.ts) · [`packages/webhook/webhook/src/brand.ts:9`](../packages/webhook/webhook/src/brand.ts) · [`packages/workflow/workflow/src/types.ts:13`](../packages/workflow/workflow/src/types.ts)
 
 `string`
 

@@ -9,6 +9,28 @@ type InboxProjection = Record<'next-turn' | 'next-step', UserMessage[]>
 function pendingInboxMessages(events: readonly SessionEvent[]): UserMessage[] {
   const inbox: InboxProjection = { 'next-turn': [], 'next-step': [] }
   for (const event of events) {
+    if (event.type === 'agent/inbox/moved') {
+      const resolved = event.data.moves.flatMap((move, index) => {
+        const message = event.data.messages[index]
+        return message === undefined ? [] : [{ move, message }]
+      })
+      if (resolved.length !== event.data.moves.length) continue
+      for (const target of ['next-turn', 'next-step'] as const) {
+        for (const { move } of resolved
+          .filter(item => item.move.target === target)
+          .toSorted((left, right) => right.move.start - left.move.start)) {
+          inbox[target].splice(move.start, 1)
+        }
+      }
+      for (const target of ['next-turn', 'next-step'] as const) {
+        for (const { move, message } of resolved
+          .filter(item => item.move.destination.target === target)
+          .toSorted((left, right) => left.move.destination.start - right.move.destination.start)) {
+          inbox[target].splice(move.destination.start, 0, message)
+        }
+      }
+      continue
+    }
     if (event.type !== 'agent/inbox/spliced') continue
     const pending = inbox[event.data.target]
     pending.splice(event.data.start, event.data.removedCount ?? 0, ...event.data.inserted)

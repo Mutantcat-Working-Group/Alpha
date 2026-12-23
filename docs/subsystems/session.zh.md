@@ -948,6 +948,13 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote('updateQueue') updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue>
 
 /**
+ * Atomically steer a FIFO batch of queued turns.
+ * @param request - Session and queued turn identities in FIFO order.
+ * @returns acknowledgement that the complete batch moved.
+ */
+@Remote('steerQueue') steerQueue(request: SessionSteerQueueRequest): Promise<SessionUpdateQueueValue>
+
+/**
  * Cancel one active Agent turn without dropping its pending inbox.
  * @param request - Session whose active Agent turn is cancelled.
  * @returns acknowledgement that cancellation was requested.

@@ -31,6 +31,7 @@ function stubAgent(rawId: string, overrides: Partial<Agent> = {}): Agent {
     send: () => {},
     followup: () => {},
     steer: () => ({ outcome: Promise.resolve({ status: 'rejected' as const }) }),
+    steerPending: () => {}, steerPendingBatch: () => {},
     inject: () => {},
     cancel() {},
     interruptModelStep: () => false,

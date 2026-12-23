@@ -123,7 +123,8 @@ export function agentFor(ctx: Context, id = 'original'): HarnessAgent {
   const session = ctx.sessions.create(SessionId(id))
   return {
     id: session.id, session, ctx: ctx.extend(), options: {}, status: 'idle', inbox: unsupportedInbox(),
-    send() {}, followup: vi.fn<(message: UserMessage) => void>(), steer() {}, inject() {}, cancel() {},
+    send() {}, followup: vi.fn<(message: UserMessage) => void>(), steer() {}, steerPending() {},
+    steerPendingBatch() {}, inject() {}, cancel() {},
     interruptModelStep: () => false,
     pause: () => {},
     resume: () => {},

@@ -59,6 +59,12 @@ export interface IConversation {
    */
   updateQueue(itemId: MessageId, action: QueueAction): Promise<void>
   /**
+   * Atomically steer a FIFO batch of queued turns.
+   * @param itemIds - queued turn identities in FIFO order.
+   * @returns completion; converged QueueDock races resolve, while other failures reject.
+   */
+  steerQueue(itemIds: readonly MessageId[]): Promise<void>
+  /**
    * Cancel the scoped session's in-flight turn while preserving its pending Queue.
    * @returns completion; failures reject as in send.
    */
@@ -519,6 +525,16 @@ export class ConversationController extends Service implements IConversation {
         && (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found')
       ) return
       throw new Error(`conversation.updateQueue failed: ${result.error.code}: ${result.error.message}`)
+    }
+  }
+
+  /** Atomically steer a FIFO batch of queued turns. */
+  async steerQueue(itemIds: readonly MessageId[]): Promise<void> {
+    const session = this.scopedSession('steerQueue')
+    const result = await session.steerQueue(itemIds)
+    if (!result.ok) {
+      if (result.error.code === 'session/steer-unavailable' || result.error.code === 'session/queue-item-not-found') return
+      throw new Error(`conversation.steerQueue failed: ${result.error.code}: ${result.error.message}`)
     }
   }
 

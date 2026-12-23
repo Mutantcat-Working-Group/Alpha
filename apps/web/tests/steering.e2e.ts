@@ -19,7 +19,7 @@ import {
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/steering', import.meta.url))
-const FIXTURE = join(SNAPSHOT_DIR, 'session.v3.jsonl')
+const FIXTURE = join(SNAPSHOT_DIR, 'session.v4.jsonl')
 // Two goldens pin the transient Host projection and its durable handoff: the
 // mid-turn state renders accepted steering from the Session control queue while the
 // question blocks admission, then the settled state renders the same message
@@ -186,7 +186,7 @@ describe('web e2e: mid-turn steering lands durably and visibly', () => {
 
   it.skipIf(MODE === 'record')('keeps the fixture inventory closed', async () => {
     await assertFixtureInventory(SNAPSHOT_DIR, [
-      'session.v3.jsonl', 'mid-steer.expected.md', 'settled.expected.md', 'settled-expanded.expected.md',
+      'session.v4.jsonl', 'mid-steer.expected.md', 'settled.expected.md', 'settled-expanded.expected.md',
     ])
   })
 })
@@ -388,6 +388,10 @@ describe('web e2e: empty-draft Cmd+Enter steers the whole queue', () => {
     // Empty draft + Cmd+Enter: both queued rows steer in FIFO order, the dock
     // empties, and the pending steering renders at the conversation tail.
     await input.press('Meta+Enter')
+    const moves = sessionEvents.filter(event => event.type === 'agent/inbox/moved')
+    expect(moves.map(event => event.type === 'agent/inbox/moved'
+      ? event.data.moves.map(move => `${move.target}:${move.start}->${move.destination.target}:${move.destination.start}`)
+      : [])).toEqual([['next-turn:0->next-step:0', 'next-turn:1->next-step:1']])
     await expect.poll(
       () => page.locator('[data-pending-steering]').filter({ hasText: /BANANA|ORANGE/ }).count(),
       { timeout: 10_000 },
@@ -413,6 +417,7 @@ describe('web e2e: empty-draft Cmd+Enter steers the whole queue', () => {
     const second = claimedMessages(sessionEvents, STEER_TWO)
     expect(first).toHaveLength(1)
     expect(second).toHaveLength(1)
+    expect(first[0]?.seq).toBeLessThan(second[0]?.seq ?? 0)
     expect(assistantText(sessionEvents)).toContain('BANANA')
     expect(assistantText(sessionEvents)).toContain('ORANGE')
     await expect.poll(() => page.getByText(STEER_ONE, { exact: true }).count(), { timeout: 15_000 }).toBe(1)

@@ -558,6 +558,53 @@ describe('built-in conversation node Definitions', () => {
     ])
   })
 
+  it('classifies an atomically moved queued turn as steering after its claim', () => {
+    const steering = textMessage('moved-steering', 'run this now')
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/moved', {
+        messages: [steering],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      }),
+      at(4, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(5, 'user/message', steering, { surfaceOp: 'append' }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]))
+    expect(current.order.map(key => current.nodes.get(key)).filter(node =>
+      node?.kind === 'user' || node?.kind === 'steering')).toMatchObject([
+      { kind: 'steering', data: { seq: 5 } },
+    ])
+  })
+
+  it('removes a message moved out of next-step before a later claim', () => {
+    const movedOut = textMessage('moved-out', 'back to the turn queue')
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, inserted: [movedOut],
+      }),
+      at(4, 'agent/inbox/moved', {
+        messages: [movedOut],
+        moves: [{ target: 'next-step', start: 0, destination: { target: 'next-turn', start: 0 } }],
+      }),
+      at(5, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(6, 'user/message', movedOut, { surfaceOp: 'append' }),
+      at(7, 'step/end', { turn: 1, step: 1 }),
+      at(8, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]))
+    expect(current.order.map(key => current.nodes.get(key)).filter(node =>
+      node?.kind === 'user' || node?.kind === 'steering')).toMatchObject([
+      { kind: 'user', data: { seq: 6 } },
+    ])
+  })
+
   it('orders a command-started Turn first steering before its process control', () => {
     const steering = textMessage('command-task', 'plan this change')
     const value = assembler([
