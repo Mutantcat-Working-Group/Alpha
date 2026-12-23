@@ -128,7 +128,7 @@ const handle = await ctx.agents.create({
 
 ### 失败与取消
 
-最终适配器选择、分发与迭代失败以终止结束的形式到达并进入 `agent/request-error`；处理该失败的监听器返回 `{ kind: 'retry' }` 且不调用 `next()`，未被处理的失败则是终态。Middleware、结果处理、工具及其他扩展失败仍会抛出并直接关闭轮次——插件失败结束的是轮次，不是循环。pre-step 处理失败后，与开启轮次的消息一起领取的普通步骤输入，只在最终生效的取消使用了 `keepInbox` 且 `inboxPreserved` 仍为 true 时才会归还；开启轮次的消息保持已消费。取消后未分发的模型工具调用会收到合成的 `tool/call` 加 `ABORTED_BEFORE_DISPATCH` 结果对。[显式取消决策](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.zh.md)拥有信号生命周期。
+最终适配器选择、分发与迭代失败以终止结束的形式到达并进入 `agent/request-error`；处理该失败的监听器返回 `{ kind: 'retry' }` 且不调用 `next()`，未被处理的失败则是终态。Middleware、结果处理、工具及其他扩展失败仍会抛出并直接关闭轮次——插件失败结束的是轮次，不是循环。pre-step 处理失败后，与开启轮次的消息一起领取的普通步骤输入，只在最终生效的取消使用了 `keepInbox` 且 `inboxPreserved` 仍为 true 时才会归还；开启轮次的消息保持已消费。取消后未分发的模型工具调用会收到合成的 `tool/call` 加 `ABORTED_BEFORE_DISPATCH` 结果对。工具调度失败时，步骤会在追加 `step/end` 前，为每个没有已提交结果的 assistant 调用记录保守恢复结果：已开始的调用标记 `TOOL_OUTCOME_UNKNOWN`，未开始的调用标记 `TOOL_NOT_STARTED`；恢复追加失败则与原始错误合并。被取消的轮次只把已声明的取消原因字段复制进 `turn/end`，传输层附加的原因属性因此既不会进入会话数据，也不会导致关闭事件被拒绝。[显式取消决策](../../../.agents/notes/implemented/architecture/2026-07-16-explicit-turn-cancellation.zh.md)拥有信号生命周期。
 
 </details>
 

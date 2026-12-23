@@ -13,9 +13,10 @@
  * cell that opened it. Data and submission ride the SAME per-session
  * ModelDirectory as the /model popup; exact-model reasoning metadata and the
  * selected effort come from the Host rather than a client-owned vocabulary. A
- * rejected selection announces through the shared transient Toast anchored to
- * the composer card; the in-menu strip with Retry remains the catalog-load
- * surface.
+ * selection response affects the menu only while its open round and request
+ * remain current. A rejected selection announces through the shared transient
+ * Toast anchored to the composer card; the in-menu strip with Retry remains
+ * the catalog-load surface.
  */
 import {
   useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
@@ -98,6 +99,7 @@ export function ModelSelect(
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [menuPos, setMenuPos] = useState<CSSProperties | null>(null)
   const id = useId()
+  const menuGeneration = useRef(0)
 
   const choices = useMemo(() => state.groups.flatMap(group =>
     group.models.map(model => ({
@@ -171,18 +173,6 @@ export function ModelSelect(
     lastActionRef.current = 'load'
     load(true)
   }
-
-  useEffect(() => {
-    if (!open) return
-    const closeOutside = (event: MouseEvent): void => {
-      // The portaled card is outside the trigger subtree; check both.
-      if (rootRef.current?.contains(event.target as Node) === true) return
-      if (menuRef.current?.contains(event.target as Node) === true) return
-      setOpen(false)
-    }
-    document.addEventListener('mousedown', closeOutside)
-    return () => { document.removeEventListener('mousedown', closeOutside) }
-  }, [open])
 
   // A pane switch unmounts the row that had focus, which drops focus onto the
   // page body — outside the card's subtree, where its key handling no longer
@@ -275,6 +265,7 @@ export function ModelSelect(
   if (!available) return null
 
   const show = (): void => {
+    menuGeneration.current += 1
     setSeat('executor')
     setPane('root')
     setOpen(true)
@@ -282,6 +273,7 @@ export function ModelSelect(
   }
 
   const showAdvisor = (): void => {
+    menuGeneration.current += 1
     setSeat('advisor')
     setPane('root')
     setOpen(true)
@@ -289,12 +281,25 @@ export function ModelSelect(
   }
 
   const close = (restoreFocus = false): void => {
+    menuGeneration.current += 1
     const focusTarget = seat === 'advisor' ? advisorTriggerRef.current : triggerRef.current
     setOpen(false)
     setPane('root')
     setSeat('executor')
     if (restoreFocus) queueMicrotask(() => { focusTarget?.focus() })
   }
+
+  useEffect(() => {
+    if (!open) return
+    const closeOutside = (event: MouseEvent): void => {
+      // The portaled card is outside the trigger subtree; check both.
+      if (rootRef.current?.contains(event.target as Node) === true) return
+      if (menuRef.current?.contains(event.target as Node) === true) return
+      close()
+    }
+    document.addEventListener('mousedown', closeOutside)
+    return () => { document.removeEventListener('mousedown', closeOutside) }
+  }, [open, seat])
 
   const drill = (next: Pane): void => {
     paneFocus.current = 'drill'
@@ -378,7 +383,11 @@ export function ModelSelect(
     close()
   }
 
-  const settleSelection = (result: Awaited<ReturnType<ModelSelectInjected['select']>>): void => {
+  const settleSelection = (
+    generation: number,
+    result: Awaited<ReturnType<ModelSelectInjected['select']>>,
+  ): void => {
+    if (generation !== menuGeneration.current) return
     if (result === undefined) return
     if (result.ok) {
       if (rootRef.current !== null) close(true)
@@ -394,8 +403,8 @@ export function ModelSelect(
     })
   }
 
-  const settleAdvisorSelection = (error: unknown): void => {
-    if (error === undefined) return
+  const settleAdvisorSelection = (generation: number, error: unknown): void => {
+    if (generation !== menuGeneration.current || error === undefined) return
     const remote = remoteErrorOf(error)
     const message = remote === undefined
       ? error instanceof Error ? error.message : JSON.stringify(error)
@@ -436,7 +445,8 @@ export function ModelSelect(
       return
     }
     lastActionRef.current = 'select'
-    void select(selection).then(settleSelection)
+    const generation = ++menuGeneration.current
+    void select(selection).then((result) => { settleSelection(generation, result) })
   }
 
   const chooseAdvisor = (selection: ModelSelection): void => {
@@ -444,7 +454,10 @@ export function ModelSelect(
       close(true)
       return
     }
-    void setAdvisorModel(selection).then(() => { close(true) }, settleAdvisorSelection)
+    const generation = ++menuGeneration.current
+    void setAdvisorModel(selection).then(() => {
+      if (generation === menuGeneration.current) close(true)
+    }, (error: unknown) => { settleAdvisorSelection(generation, error) })
   }
 
   const chooseExecutorEffort = (effort: string | undefined): void => {
@@ -459,7 +472,8 @@ export function ModelSelect(
       ...effort === undefined ? {} : { reasoningEffort: effort },
     }
     lastActionRef.current = 'select'
-    void select(selection).then(settleSelection)
+    const generation = ++menuGeneration.current
+    void select(selection).then((result) => { settleSelection(generation, result) })
   }
 
   const chooseAdvisorEffort = (effort: string | undefined): void => {
@@ -468,11 +482,14 @@ export function ModelSelect(
       close(true)
       return
     }
+    const generation = ++menuGeneration.current
     void setAdvisorModel({
       provider: advisorSelection.provider,
       model: advisorSelection.model,
       ...effort === undefined ? {} : { reasoningEffort: effort },
-    }).then(() => { close(true) }, settleAdvisorSelection)
+    }).then(() => {
+      if (generation === menuGeneration.current) close(true)
+    }, (error: unknown) => { settleAdvisorSelection(generation, error) })
   }
 
   const waiting = state.current === null && state.status === 'loading'

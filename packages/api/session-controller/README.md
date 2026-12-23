@@ -14,6 +14,7 @@ English | [中文](README.zh.md)
 
 - [Use this package](#use-this-package)
 - [Client references](#client-references)
+- [Session Markdown export](#session-markdown-export)
 - [Session media references](#session-media-references)
 - [Harness chat-history import](#harness-chat-history-import)
 - [Configuration](#configuration)
@@ -26,6 +27,13 @@ English | [中文](README.zh.md)
 
 <a id="use-this-package"></a>
 ## Use this package
+
+<a id="session-markdown-export"></a>
+## Session Markdown export
+
+`session.exportSessionMarkdown` returns the Session header and a readable transcript in event order. It includes only appended `user/message` events whose source is `user` and appended model `assistant/message` events. Replaced messages, compression checkpoints, and context injected by other producers are omitted; the `Messages` count includes only the exported messages.
+
+-----
 
 A prompt admitted while paused steers the current turn and resumes it; queued turns remain pending. Its local echo uses steering placement.
 
@@ -71,7 +79,7 @@ References keep local Session data, scoped Contexts, and history streams alive, 
 
 `session.harnessSessionList` enumerates the Sessions available under one installed Agent store. `session.importHarnessSessions` then imports exactly the selected `sourcePath`, plus `sourceSessionId` when the path holds multiple Sessions in a shared store. Both operations read the root the `harnessSessionsRoot` Config field names, or the one a request overrides it with, and never write to that root: discovery selects each Session directory's highest canonical generation, restore migrates an older generation through the build-static format chain, and the storage contract validates the restored log before anything is written. Adoption copies the validated current-format events into the mounted `ctx.sessionPersistence` backend, so the target root and physical encoding remain Alpha's own.
 
-One import call returns zero or one result for the selected Session — `imported`, `already-present`, or `refused` with its cause. An unreadable or corrupt selection does not import its siblings, and a repeated call for the same selection adopts nothing. The operation never watches, polls, or synchronizes. `harnessSessionSources` lists the Agent session stores installed on the Host machine — Alpha's own store from the configured root, plus each foreign Agent whose marker directory is present — so a picker offers only what exists. The Client face is the `harnessSessionsImport` service: `listSessions()` reads the enumeration, and `importSessions()` imports the selection and re-pulls the Session list once the Host has published what it adopted.
+One import call returns zero or one result for the selected Session — `imported`, `already-present`, or `refused` with its cause. An unreadable or corrupt selection does not import its siblings, and a repeated call for a complete selection adopts nothing. An interrupted copy resumes only when its metadata and stored events are an exact prefix of the validated source; conflicting or longer existing history is refused without modification. The operation never watches, polls, or synchronizes. `harnessSessionSources` lists the Agent session stores installed on the Host machine — Alpha's own store from the configured root, plus each foreign Agent whose marker directory is present — so a picker offers only what exists. The Client face is the `harnessSessionsImport` service: `listSessions()` reads the enumeration, and `importSessions()` imports the selection and re-pulls the Session list once the Host has published what it adopted.
 
 When the source root is not a DeepSeek Harness tree, enumeration and import detect a foreign coding-agent format and convert only the selected Session into Alpha's current-format events: Codex (`sessions/YYYY/MM/DD/rollout-*.jsonl`), Claude Code (`projects/<project>/*.jsonl`), Gemini CLI (`.jsonl` append-only recordings and legacy `.json` snapshots under `tmp/<project>/chats`), OpenCode (current and legacy JSON session directories, plus read-only `opencode.db` and `opencode-next.db` SQLite stores), and Z.ai ZCode (the current SQLite store at `cli/db/db.sqlite`, opened read-only, and the legacy `v2/sessions/<workspaceHash>/<taskId>.json` snapshots). Detection keys off the root's directory structure, so the source root should be the tool's own data root (for Gemini CLI, its `tmp` directory; for OpenCode, its `XDG_DATA_HOME/opencode` directory or `~/.local/share/opencode`; for ZCode, the `.zcode` directory).
 

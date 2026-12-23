@@ -150,7 +150,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       const summary = sessions.byId[id]
       if (summary !== undefined && summary.blank && summary.cwd === workspace.path
         && workspace.sessionIds.includes(summary.id)
-        && !archived.includes(summary.id)) return summary.id
+        && !archived.includes(summary.id)) {
+        await this.refreshBlankModel(summary.id)
+        return summary.id
+      }
     }
 
     const attempt = this.sessions.create({ workspaceId })
@@ -221,6 +224,15 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const result = await this.directoryPicker.createDirectory(path, name)
     if (!result.ok) throw new DirectoryBrowseError(result.error)
     return result.value
+  }
+
+  private async refreshBlankModel(sessionId: SessionId): Promise<void> {
+    const catalog = await this.ctx.remote.session.modelCatalog()
+    if (!catalog.ok) throw new Error(`model catalog failed: ${catalog.error.message}`)
+    const selection = catalog.value.default
+    if (selection === null) return
+    const result = await this.ctx.remote.session.selectModel({ sessionId, ...selection })
+    if (!result.ok) throw new Error(`model selection failed: ${result.error.message}`)
   }
 
   private watchNavigation(): () => void {

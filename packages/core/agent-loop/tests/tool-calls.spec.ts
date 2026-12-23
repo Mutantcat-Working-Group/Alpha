@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@mutantcat/cordis'
 import { createUserMessage, ToolCallId, StreamChunk  } from '@mutantcat/dsh-llm'
-import SessionStore, { SessionEvent, SessionId } from '@mutantcat/dsh-session'
+import SessionStore, { SessionEvent, SessionId, TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN } from '@mutantcat/dsh-session'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import LlmRuntime from '@mutantcat/dsh-llm'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
@@ -707,9 +707,148 @@ describe('tool-call scheduler: failure quiescence', () => {
     expect(idleBeforeDrain).toBe(false)
     expect(turnEndBeforeDrain).toBeUndefined()
     expect(gated.pending()).toEqual([])
+    const settled = events(agent)
+    expect(settled.filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.toolCallId, event.data.error?.code,
+    ])).toEqual([
+      [ToolCallId('c1'), TOOL_OUTCOME_UNKNOWN],
+      [ToolCallId('c2'), TOOL_OUTCOME_UNKNOWN],
+      [ToolCallId('c3'), TOOL_OUTCOME_UNKNOWN],
+    ])
+    expect(settled.slice(-5).map(event => event.type)).toEqual([
+      'tool/result', 'tool/result', 'tool/result', 'step/end', 'turn/end',
+    ])
+    const stepEnd = settled.findLast(event => event.type === 'step/end')!
+    expect(settled.filter(event => event.type === 'tool/result').every(event => event.seq < stepEnd.seq)).toBe(true)
+    expect(settled.filter(event => event.type === 'tool/result').map(event => event.sourceEventSeqs))
+      .toEqual(settled.filter(event => event.type === 'tool/call').map(event => [event.seq]))
+    expect(settled.find(event => event.type === 'tool/call' && event.data.callId === ToolCallId('c3'))).toBeDefined()
     expect(events(agent).findLast(event => event.type === 'turn/end')).toMatchObject({
       data: { reason: { kind: 'error', error: { message: schedulerError.message, code: 'UNKNOWN' } } },
     })
+  })
+
+  it('settles an unstarted assistant call when the first scheduler prepare fails', async () => {
+    const adapter = new MockAdapter([
+      multiCall([{ id: 'c1', name: 'p', args: {} }]),
+      textResponse('continued'),
+    ])
+    const ctx = await harness(adapter)
+    const failure = new Error('prepare failed')
+    ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare = () => { throw failure }
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+    const agent = await ctx.agentLoop.create(SessionId('prepare-failure'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    const failed = events(agent)
+    expect(errors).toEqual([failure])
+    expect(failed.filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.toolCallId, event.data.error?.code,
+    ])).toEqual([[ToolCallId('c1'), TOOL_OUTCOME_UNKNOWN]])
+    expect(failed.slice(-3).map(event => event.type)).toEqual(['tool/result', 'step/end', 'turn/end'])
+    expect(failed.at(-1)).toMatchObject({
+      data: { reason: { kind: 'error', error: { message: failure.message, code: 'UNKNOWN' } } },
+    })
+    await ctx.fiber.dispose()
+  })
+
+  it('preserves the scheduler error when recording recovery results also fails', async () => {
+    const adapter = new MockAdapter([multiCall([{ id: 'c1', name: 'p', args: {} }])])
+    const ctx = await harness(adapter)
+    const failure = new Error('prepare failed')
+    const recoveryFailure = new Error('recovery result rejected')
+    ctx.tools[TOOL_RUNTIME_SCHEDULER].prepare = () => { throw failure }
+    ctx.on('internal/dispatch', (_mode, name, args) => {
+      if (name === 'session/event' && (args[1] as SessionEvent).type === 'tool/result') throw recoveryFailure
+    })
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+    const agent = await ctx.agentLoop.create(SessionId('recovery-result-failure'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(AggregateError)
+    expect(errors[0]).toMatchObject({ cause: failure, errors: [failure, recoveryFailure] })
+    expect(events(agent).filter(event => event.type === 'tool/result')).toEqual([])
+    expect(events(agent).at(-1)).toMatchObject({ data: { reason: { kind: 'error', error: { code: 'UNKNOWN' } } } })
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps committed results and recovers only outstanding calls after a later failure', async () => {
+    const adapter = new MockAdapter([
+      multiCall([
+        { id: 'c1', name: 'p', args: {} },
+        { id: 'c2', name: 'p', args: {} },
+        { id: 'c3', name: 'p', args: {} },
+      ]),
+      textResponse('continued'),
+    ])
+    const ctx = await harness(adapter, 3)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'p', description: 'probe', parameters: {},
+      async execute(args) {
+        return [{ type: 'text', text: JSON.stringify(args) }]
+      },
+    }))
+    const executionMode = ctx.tools.executionMode.bind(ctx.tools)
+    const failure = new Error('second execution classification failed')
+    ctx.tools.executionMode = (exec) => {
+      if (exec.callId === ToolCallId('c2')) throw failure
+      return executionMode(exec)
+    }
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+    const agent = await ctx.agentLoop.create(SessionId('partial-recovery'), { provider: 'mock', model: 'mock' })
+    const failedDone = waitForIdle(ctx, agent)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await failedDone
+
+    const failed = events(agent)
+    expect(errors).toEqual([failure])
+    expect(failed.filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.toolCallId, event.data.message.isError, event.data.error?.code,
+    ])).toEqual([
+      [ToolCallId('c1'), false, undefined],
+      [ToolCallId('c2'), true, TOOL_NOT_STARTED],
+      [ToolCallId('c3'), true, TOOL_NOT_STARTED],
+    ])
+    const stepEnd = failed.findLast(event => event.type === 'step/end')!
+    expect(failed.filter(event => event.type === 'tool/result').every(event => event.seq < stepEnd.seq)).toBe(true)
+
+    ctx.tools.executionMode = executionMode
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+    expect(adapter.requests[1]?.messages.filter(message => message.role === 'tool').map(message => message.toolCallId))
+      .toEqual([ToolCallId('c1'), ToolCallId('c2'), ToolCallId('c3')])
+    expect(events(agent).filter(event => event.type === 'tool/result')).toHaveLength(3)
+    await ctx.fiber.dispose()
+  })
+
+  it('marks an assistant call not started when classification fails before tool/call', async () => {
+    const adapter = new MockAdapter([multiCall([{ id: 'c1', name: 'p', args: {} }])])
+    const ctx = await harness(adapter)
+    const failure = new Error('execution mode failed')
+    ctx.tools.executionMode = () => { throw failure }
+    const errors: unknown[] = []
+    ctx.on('agent/error', ({ error }) => { errors.push(error) })
+    const agent = await ctx.agentLoop.create(SessionId('classification-failure'), { provider: 'mock', model: 'mock' })
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await waitForIdle(ctx, agent)
+
+    const failed = events(agent)
+    expect(errors).toEqual([failure])
+    expect(failed.filter(event => event.type === 'tool/call')).toEqual([])
+    expect(failed.filter(event => event.type === 'tool/result').map(event => [
+      event.data.message.toolCallId, event.data.error?.code, event.sourceEventSeqs,
+    ])).toEqual([[ToolCallId('c1'), TOOL_NOT_STARTED, undefined]])
+    expect(failed.slice(-3).map(event => event.type)).toEqual(['tool/result', 'step/end', 'turn/end'])
+    expect(failed.at(-1)).toMatchObject({
+      data: { reason: { kind: 'error', error: { message: failure.message, code: 'UNKNOWN' } } },
+    })
+    await ctx.fiber.dispose()
   })
 })
 

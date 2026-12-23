@@ -781,6 +781,153 @@ describe('ModelSelect keyboard walk', () => {
 })
 
 describe('ModelSelect immediate selection', () => {
+  it.each(['executor model', 'advisor model', 'executor effort', 'advisor effort'] as const)(
+    'keeps a reopened menu open when the previous %s selection settles',
+    async (action) => {
+      const groups = [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', reasoning },
+      ] }]
+      const directory = createSnapshotStore(state({
+        current: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+        groups,
+        advisor: { enabled: true, model: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } },
+      }))
+      const pending = Promise.withResolvers<undefined>()
+      const select = vi.fn<ComponentProps<typeof ModelSelectView>['select']>(() => pending.promise)
+      const setAdvisorModel = vi.fn<ComponentProps<typeof ModelSelectView>['setAdvisorModel']>(() => pending.promise)
+      render(<ModelSelect
+        locked={false}
+        available
+        directory={directory}
+        load={vi.fn()}
+        select={select}
+        setAdvisorModel={setAdvisorModel}
+        t={t}
+      />)
+      const triggers = screen.getAllByRole('button', { name: /^选择模型/ })
+      const advisor = action.startsWith('advisor')
+      const trigger = triggers[advisor ? 0 : 1]!
+      trigger.focus()
+      fireEvent.click(trigger)
+      const openSelection = (): void => {
+        fireEvent.click(screen.getByRole('menuitem', {
+          name: action.endsWith('effort') ? /推理等级/ : /^模型/,
+        }))
+      }
+      openSelection()
+      fireEvent.click(screen.getByRole('menuitemradio', {
+        name: action.endsWith('effort') ? /Max/ : 'DeepSeek-V4-Pro',
+      }))
+      const submit = advisor ? setAdvisorModel : select
+      expect(submit).toHaveBeenCalledTimes(1)
+      const currentMenu = screen.getByRole('menu')
+      fireEvent.keyDown(currentMenu, { key: 'Escape' })
+      fireEvent.keyDown(currentMenu, { key: 'Escape' })
+      expect(screen.queryByRole('menu')).toBeNull()
+      await act(async () => {})
+
+      trigger.focus()
+      fireEvent.click(trigger)
+      openSelection()
+      const reopened = screen.getByRole('menu')
+      const row = screen.getByRole('menuitemradio', { name: /DeepSeek-V4-Flash|High/ })
+      row.focus()
+      await act(async () => { pending.resolve(undefined) })
+      expect(screen.getByRole('menu')).toBe(reopened)
+      expect(document.activeElement).toBe(row)
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    },
+  )
+
+  it('ignores a late model response after a newer effort request settles', async () => {
+    const pending = Promise.withResolvers<Awaited<ReturnType<ComponentProps<typeof ModelSelectView>['select']>>>()
+    const groups = [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+      { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+      { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', reasoning },
+    ] }]
+    const directory = createSnapshotStore(state({ groups }))
+    const select = vi.fn((selection: ModelSelection) => {
+      if (selection.model === 'deepseek-v4-pro') return pending.promise
+      return Promise.resolve({ ok: true as const, value: undefined })
+    })
+    render(<ModelSelect
+      locked={false}
+      available
+      directory={directory}
+      load={vi.fn()}
+      select={select}
+      t={t}
+    />)
+    const trigger = screen.getByRole('button', { name: /^选择模型/ })
+    trigger.focus()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Pro' }))
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    fireEvent.keyDown(trigger, { key: 'Escape' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Max/ }))
+    expect(select).toHaveBeenNthCalledWith(2, {
+      provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: 'max',
+    })
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull() })
+
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    pending.resolve({ ok: true, value: undefined })
+    await pending.promise
+    await waitFor(() => { expect(document.activeElement).toBe(outside) })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    outside.remove()
+  })
+
+  it.each(['success', 'failure'] as const)(
+    'ignores a late selection %s after an outside pointer closes the menu',
+    async (outcome) => {
+      const groups = [{ id: 'deepseek-official', name: 'DeepSeek', models: [
+        { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', reasoning },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', reasoning },
+      ] }]
+      const directory = createSnapshotStore(state({ groups }))
+      const pending = Promise.withResolvers<Awaited<ReturnType<ComponentProps<typeof ModelSelectView>['select']>>>()
+      const select = vi.fn(() => pending.promise)
+      render(<ModelSelect
+        locked={false}
+        available
+        directory={directory}
+        load={vi.fn()}
+        select={select}
+        t={t}
+      />)
+      const trigger = screen.getByRole('button', { name: /^选择模型/ })
+      trigger.focus()
+      fireEvent.click(trigger)
+      fireEvent.click(screen.getByRole('menuitem', { name: /^模型/ }))
+      fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek-V4-Pro' }))
+      expect(select).toHaveBeenCalledTimes(1)
+
+      const outside = document.createElement('button')
+      document.body.appendChild(outside)
+      outside.focus()
+      fireEvent.mouseDown(document.body)
+      expect(screen.queryByRole('menu')).toBeNull()
+      await act(async () => {
+        pending.resolve(outcome === 'success'
+          ? { ok: true, value: undefined }
+          : { ok: false, error: new RemoteError('gateway/internal', 'late failure', {}) })
+      })
+
+      expect(document.activeElement).toBe(outside)
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+      outside.remove()
+    },
+  )
+
   it('selects once and presents no second interruption action', async () => {
     const select = vi.fn().mockResolvedValue({ ok: true, value: undefined })
     const directory = createSnapshotStore(state({

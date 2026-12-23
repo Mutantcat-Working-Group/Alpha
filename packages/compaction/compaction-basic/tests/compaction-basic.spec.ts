@@ -20,7 +20,7 @@ import {
   resolveSummaryCompletionBudget,
 } from '@mutantcat/dsh-compaction-basic/src/index.ts'
 import type { CompactionResult } from '@mutantcat/dsh-compaction'
-import LlmRuntime, { requestImageHandleText, createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage } from '@mutantcat/dsh-llm'
+import LlmRuntime, { requestImageHandleText, createUserMessage, ToolCallId, CONTEXT_WINDOW_EXCEEDED_CODE, createSystemMessage, createToolResultMessage, LlmAdapter , createMessage, LlmError } from '@mutantcat/dsh-llm'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
 import type {
   ContentBlock,
@@ -1936,6 +1936,13 @@ describe('default one-shot summarizer', () => {
 })
 
 describe('automatic listener and loader composition', () => {
+  function request(ctx: Context, owner: Agent, signal = SIGNAL): Promise<import('@mutantcat/dsh-llm').LlmCallConfig> {
+    return agentEvents(ctx, owner).waterfall(
+      'agent/request', { turn: 1, step: 1, signal },
+      () => Promise.resolve({ provider: 'small', model: 'small' }),
+    )
+  }
+
   function preStep(ctx: Context, owner: Agent, signal = SIGNAL) {
     return agentEvents(ctx, owner).waterfall(
       'agent/pre-step', { messages: [], turn: 1, step: 1, signal, inboxPreserved: false },
@@ -1977,6 +1984,77 @@ describe('automatic listener and loader composition', () => {
     await preStep(ctx, agent(small, MODEL))
     expect(small.snapshotEvents().some(event => event.type === 'compaction/start')).toBe(false)
     expect(compact.calls).toHaveLength(1)
+  })
+
+  it('requires history below the target threshold before switching models', async () => {
+    const ctx = createContext(100_000)
+    new TestCompactionEngine(ctx, { thresholdRatio: 0.8, retainTokens: 180 })
+    ctx.llm.registerAdapter(['small'], new ContextAdapter(100))
+    const session = conversation(4)
+
+    await expect(request(ctx, agent(session, MODEL))).rejects.toMatchObject({
+      code: 'MODEL_SWITCH_COMPACTION_FAILED',
+    })
+    expect(session.requestHeader()?.config.model).toBe(MODEL)
+  })
+
+  it('does not let a retry accept a checkpoint that remains above the target threshold', async () => {
+    const ctx = createContext(100_000)
+    const compact = new TestCompactionEngine(ctx, {
+      thresholdRatio: 0.8,
+      retainTokens: 20,
+      compactionRetries: 0,
+    })
+    compact.summary = [{ type: 'text', text: 'persisted checkpoint '.repeat(30) }]
+    ctx.llm.registerAdapter(['small'], new ContextAdapter(100))
+    const session = conversation(4)
+
+    await expect(request(ctx, agent(session, MODEL))).rejects.toMatchObject({
+      code: 'MODEL_SWITCH_COMPACTION_FAILED',
+    })
+    const calls = compact.calls.length
+    expect(calls).toBeGreaterThan(0)
+    await expect(request(ctx, agent(session, MODEL))).rejects.toMatchObject({
+      code: 'MODEL_SWITCH_COMPACTION_FAILED',
+    })
+    expect(compact.calls).toHaveLength(calls)
+    expect(session.requestHeader()?.config.model).toBe(MODEL)
+  })
+
+  it('switches models after successful target-window compaction', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { thresholdRatio: 0.5, retainTokens: 180 })
+    ctx.llm.registerAdapter(['small'], new ContextAdapter(1000))
+    const session = conversation(4)
+
+    await expect(request(ctx, agent(session, MODEL))).resolves.toEqual({ provider: 'small', model: 'small' })
+    expect(compact.calls).toHaveLength(1)
+    expect(session.requestHeader()?.config.model).toBe(MODEL)
+  })
+
+  it('does not compact when the selected model route is unchanged', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { thresholdRatio: 0.5 })
+    const session = conversation(4)
+
+    await agentEvents(ctx, agent(session, MODEL)).waterfall(
+      'agent/request', { turn: 1, step: 1, signal: SIGNAL },
+      () => Promise.resolve({ provider: MODEL, model: MODEL }),
+    )
+    expect(compact.calls).toHaveLength(0)
+  })
+
+  it('preserves cancellation instead of reporting a model-switch failure', async () => {
+    const ctx = createContext()
+    const compact = new TestCompactionEngine(ctx, { thresholdRatio: 0.5 })
+    ctx.llm.registerAdapter(['small'], new ContextAdapter(1000))
+    compact.error = new LlmError('cancelled', 'CANCELLED')
+    const controller = new AbortController()
+    compact.mutateDuringSummary = () => { controller.abort(new LlmError('cancelled', 'CANCELLED')) }
+    const session = conversation(4)
+
+    await expect(request(ctx, agent(session, MODEL), controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(session.requestHeader()?.config.model).toBe(MODEL)
   })
 
   it('skips pre-step pressure when the step signal is already aborted', async () => {

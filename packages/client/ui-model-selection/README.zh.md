@@ -51,7 +51,7 @@ Web GUI 通过 `/model` 弹窗或 composer 模型控件切换既有会话的模�
 <details>
 <summary>实现细节——点击展开</summary>
 
-两个入口共用一份由 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级目录：`/model` popupSelect 贡献项（经 `ctx.commandUi` 注册）与 composer 的具名 `conversation.input.model` 位都经 `session.models` 加载会话的建议目录、经 `session.selectModel` 通过同一个 `ModelDirectory` 实例提交，因此任一入口所做的切换正是另一个入口接下来显示的。`session.selectModel` 成功后，Host 接受并规范化的选择会立即成为当前选择，并保持到持久投影报告同一路由为止，因此推送流滞后时，切换后模型位不会停留在未选择状态。顾问设置沿用相同的本地确认方式，但外部更新的持久投影会覆盖待确认的本地回显，避免另一客户端的修改被遮蔽。目录加载与选择共享一个代次计数器，旧响应不会覆盖新结果；连接重置丢弃所有常驻投影，并在显示前重新拉取 Host 恢复的选择。目录按会话惰性解析，随会话作用域一并 dispose（资源释放）；已寻址 subagent 会话不公开任一入口。每份常驻目录都会直接在转发的 `llm/adapters-updated` 与 `settings/document-updated` owner 事件上重拉。用户选定模型后立即提交。正在进行的请求保留已组装的路由，下一次提示组装使用新选择，既不取消轮次，也不释放暂停。为兼容旧客户端，已弃用的 `immediate` 请求字段仍会被接收并忽略。
+两个入口共用一份由 `ModelDirectoryResolver`（`ctx.modelDirectories`）持有的会话级目录：`/model` popupSelect 贡献项（经 `ctx.commandUi` 注册）与 composer 的具名 `conversation.input.model` 位都经 `session.models` 加载会话的建议目录、经 `session.selectModel` 通过同一个 `ModelDirectory` 实例提交，因此任一入口所做的切换正是另一个入口接下来显示的。`session.selectModel` 成功后，Host 接受并规范化的选择会立即成为当前选择，并保持到持久投影报告同一路由为止，因此推送流滞后时，切换后模型位不会停留在未选择状态。顾问设置沿用相同的本地确认方式，但外部更新的持久投影会覆盖待确认的本地回显，避免另一客户端的修改被遮蔽。目录加载与选择共享一个代次计数器，旧响应不会覆盖新结果；连接重置丢弃所有常驻投影，并在显示前重新拉取 Host 恢复的选择。composer 菜单同时跟踪打开轮次与最新选择请求，因此关闭或重开之前发出的响应不会关闭新菜单、移动其焦点或报告过期错误；Escape、点击外部和焦点离开菜单都会使待处理请求失效。目录按会话惰性解析，随会话作用域一并 dispose（资源释放）；已寻址 subagent 会话不公开任一入口。每份常驻目录都会直接在转发的 `llm/adapters-updated` 与 `settings/document-updated` owner 事件上重拉。用户选定模型后立即提交。正在进行的请求保留已组装的路由，下一次提示组装使用新选择，既不取消轮次，也不释放暂停。为兼容旧客户端，已弃用的 `immediate` 请求字段仍会被接收并忽略。
 
 </details>
 

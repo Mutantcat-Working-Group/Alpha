@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionEvent, type SessionHeader } from '@mutantcat/dsh-session'
 import { createSessionFormatCatalogWithChildren } from '@mutantcat/dsh-session-format-catalog'
 import JsonlSessionPersistence, { type JsonlCompression } from '@mutantcat/dsh-session-persistence-jsonl'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
@@ -42,6 +42,13 @@ const TURN: readonly RawRow[] = [
   { type: 'request/header', data: { header: { config: { provider: 'mock', model: 'mock' } }, reason: 'initial' } },
   { type: 'step/end', data: { turn: 1, step: 1 } },
   { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+]
+
+const NEXT_TURN: readonly RawRow[] = [
+  { type: 'turn/start', data: { turn: 2 } },
+  { type: 'step/start', data: { turn: 2, step: 1 } },
+  { type: 'step/end', data: { turn: 2, step: 1 } },
+  { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
 ]
 
 const contexts: Context[] = []
@@ -95,6 +102,14 @@ function currentEvents(id: string, rows: readonly RawRow[]): SessionEvent[] {
   )
   rows.forEach((row, seq) => { restore.decodeRow({ ...row, seq, time: 1001 + seq }) })
   return restore.finish().events as unknown as SessionEvent[]
+}
+
+/** Reissue validated events at the continuation sequence of an existing log. */
+function continuedEvents(events: readonly SessionEvent[], start: number): SessionEvent[] {
+  return events.map((event, index) => ({
+    ...event,
+    seq: (start + index) as SessionEvent['seq'],
+  }))
 }
 
 /** Header the production backend writes for a top-level Session. */
@@ -378,6 +393,114 @@ describe('HarnessSessionImport', () => {
 
     expect(raced.results).toMatchObject([{ sessionId: 'raced', status: 'already-present' }])
     expect(hostile.results).toMatchObject([{ sessionId: 'hostile', status: 'refused', reason: 'gateway offline' }])
+  })
+
+  it('resumes a partial import and refuses to overwrite conflicting history', async () => {
+    const b = await bench()
+    await seed(b.source, 'partial', CWD)
+    await seed(b.source, 'conflict', CWD)
+    const partialRequest = await selection(b.operation, 'partial')
+    const conflictRequest = await selection(b.operation, 'conflict')
+    const source = await readStored(await mount(b.source), 'partial')
+    expect(source).toBeDefined()
+    const partialHandle = await b.target.sessionPersistence.create(headerOf('partial', CWD))
+    try {
+      await partialHandle.append(source!.events.slice(0, 2))
+      await partialHandle.flush()
+    }
+    finally {
+      await partialHandle.close()
+    }
+    expect((await readStored(b.target, 'partial'))?.events).toHaveLength(2)
+    const conflicting = currentEvents('conflict', TURN)
+    const conflictHandle = await b.target.sessionPersistence.create(headerOf('conflict', CWD))
+    try {
+      const original = conflicting[2]!
+      const changed = {
+        ...original,
+        seq: 0 as SessionEvent['seq'],
+      }
+      await conflictHandle.append([changed])
+      await conflictHandle.flush()
+    }
+    finally {
+      await conflictHandle.close()
+    }
+
+    const resumed = await b.operation.run(partialRequest, new AbortController().signal)
+    const refused = await b.operation.run(conflictRequest, new AbortController().signal)
+
+    expect(resumed.results).toMatchObject([{ sessionId: 'partial', status: 'imported' }])
+    expect((await readStored(b.target, 'partial'))?.events).toEqual(source!.events)
+    expect(refused.results).toMatchObject([{ sessionId: 'conflict', status: 'refused' }])
+    expect((await readStored(b.target, 'conflict'))?.events).toHaveLength(1)
+  })
+
+  it('refuses longer history, mismatched metadata, and a log changed before resume', async () => {
+    const b = await bench()
+    await seed(b.source, 'longer', CWD)
+    await seed(b.source, 'metadata', CWD)
+    await seed(b.source, 'racing', CWD)
+    const source = await readStored(await mount(b.source), 'longer')
+    const longerRequest = await selection(b.operation, 'longer')
+    const longerHandle = await b.target.sessionPersistence.create(headerOf('longer', CWD))
+    try {
+      await longerHandle.append([
+        ...source!.events,
+        ...continuedEvents(currentEvents('longer', [...TURN, ...NEXT_TURN]).slice(TURN.length), source!.events.length),
+      ])
+      await longerHandle.flush()
+    }
+    finally {
+      await longerHandle.close()
+    }
+    const metadataRequest = await selection(b.operation, 'metadata')
+    const metadataHandle = await b.target.sessionPersistence.create(headerOf('metadata', '/different'))
+    try {
+      await metadataHandle.append((await readStored(await mount(b.source), 'metadata'))!.events)
+      await metadataHandle.flush()
+    }
+    finally {
+      await metadataHandle.close()
+    }
+    const racingRequest = await selection(b.operation, 'racing')
+    const racingHandle = await b.target.sessionPersistence.create(headerOf('racing', CWD))
+    try {
+      await racingHandle.append((await readStored(await mount(b.source), 'racing'))!.events.slice(0, 2))
+      await racingHandle.flush()
+    }
+    finally {
+      await racingHandle.close()
+    }
+    const originalOpen = b.target.sessionPersistence.open.bind(b.target.sessionPersistence)
+    let changed = false
+    const open = vi.spyOn(b.target.sessionPersistence, 'open').mockImplementation(async (id, mode, options) => {
+      const handle = await originalOpen(id, mode, options)
+      if (mode !== 'write') return handle
+      const read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementation(async (...args) => {
+        const result = await read(...args)
+        if (!changed) {
+          changed = true
+          return {
+            ...result,
+            events: result.events.map((event, index) => index === 0 ? { ...event, time: event.time + 1 } : event),
+          }
+        }
+        return result
+      })
+      return handle
+    })
+
+    const longer = await b.operation.run(longerRequest, new AbortController().signal)
+    const metadata = await b.operation.run(metadataRequest, new AbortController().signal)
+    const racing = await b.operation.run(racingRequest, new AbortController().signal)
+
+    expect(longer.results).toMatchObject([{ sessionId: 'longer', status: 'refused', reason: /longer event log/ }])
+    expect(metadata.results).toMatchObject([{ sessionId: 'metadata', status: 'refused', reason: /different metadata/ }])
+    expect(racing.results).toMatchObject([{ sessionId: 'racing', status: 'refused', reason: /changed while/ }])
+    expect((await readStored(b.target, 'racing'))?.events).toHaveLength(2)
+    open.mockRestore()
   })
 
   it('publishes an older generation as a current-format successor without rewriting the source', async () => {

@@ -2,7 +2,8 @@
  * Export a local session as Markdown.
  *
  * Reads the session's events through the persistence backend and converts
- * user and assistant messages to a readable Markdown transcript.
+ * appended user and assistant messages to a readable Markdown transcript.
+ * Replaced context and messages injected by other producers are omitted.
  * @module @mutantcat/dsh-api-session-controller/export-session-markdown
  */
 
@@ -53,9 +54,9 @@ function extractMessages(events: readonly SessionEvent[]): ExportedMessage[] {
   const messages: ExportedMessage[] = []
   for (const event of events) {
     if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
-    const data = event.data as { message?: { role?: string; content?: unknown } } | undefined
-    const message = data?.message
-    if (message === undefined) continue
+    if (event.surfaceOp !== 'append') continue
+    const message = event.type === 'user/message' ? event.data : event.data.message
+    if (event.type === 'user/message' && message.source.kind !== 'user') continue
     const role = message.role === 'assistant' ? 'assistant' : 'user'
     const text = extractText(message.content)
     if (text === '') continue

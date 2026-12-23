@@ -14,6 +14,7 @@ kind: "package-reference"
 
 - [使用本包](#use-this-package)
 - [Client 引用](#client-references)
+- [会话 Markdown 导出](#session-markdown-export)
 - [会话媒体引用](#session-media-references)
 - [Harness 聊天历史导入](#harness-chat-history-import)
 - [配置](#configuration)
@@ -26,6 +27,13 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 ## 使用本包
+
+<a id="session-markdown-export"></a>
+## 会话 Markdown 导出
+
+`session.exportSessionMarkdown` 按事件顺序返回 Session 头信息和可读转录。它只包含来源为 `user` 的追加 `user/message` 事件，以及追加的模型 `assistant/message` 事件。被替换的消息、压缩检查点和其他生产者注入的上下文均会省略；`Messages` 计数只统计导出的消息。
+
+-----
 
 暂停时接收的新消息会作为当前轮次的引导输入并恢复运行；排队轮次继续等待。本地消息回显使用引导位置。
 
@@ -71,7 +79,7 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 `session.harnessSessionList` 列出某个已安装 Agent 存储中可导入的 Session。`session.importHarnessSessions` 随后只导入选中的 `sourcePath`；当同一路径承载多个 Session 时，还要求 `sourceSessionId`。两个操作都读取 `harnessSessionsRoot` Config 字段指定的根目录，或某次请求覆盖的根目录，并且绝不写入该根目录：发现阶段为每个 Session 目录选出最高规范世代，还原阶段通过构建期静态的格式链迁移较旧世代，存储约定则在任何写入之前校验还原出的日志。采纳阶段把校验通过的当前格式事件复制进已挂载的 `ctx.sessionPersistence` 后端，因此目标根目录与物理编码仍归 Alpha 自己所有。
 
-一次导入调用只为选中的 Session 返回零条或一条结果——`imported`、`already-present`，或带原因的 `refused`。不可读或损坏的选择不会导入其同级会话；对同一选择的重复调用不会采纳任何内容。该操作从不监视、轮询或同步。`harnessSessionSources` 列出 Host 机器上已安装的 Agent 会话存储——Alpha 自己的存储取自配置的根目录，外加标记目录存在的每个外来 Agent——使选择器只提供真实存在的选项。Client 侧接口是 `harnessSessionsImport` 服务：`listSessions()` 读取枚举结果，`importSessions()` 导入所选会话，并在 Host 发布采纳结果后重新拉取 Session 列表。
+一次导入调用只为选中的 Session 返回零条或一条结果——`imported`、`already-present`，或带原因的 `refused`。不可读或损坏的选择不会导入其同级会话；对完整选择的重复调用不会采纳任何内容。中断的副本只有在元数据与已存事件构成校验后来源的精确前缀时才会续写；冲突或更长的已有历史会被拒绝且不作修改。该操作从不监视、轮询或同步。`harnessSessionSources` 列出 Host 机器上已安装的 Agent 会话存储——Alpha 自己的存储取自配置的根目录，外加标记目录存在的每个外来 Agent——使选择器只提供真实存在的选项。Client 侧接口是 `harnessSessionsImport` 服务：`listSessions()` 读取枚举结果，`importSessions()` 导入所选会话，并在 Host 发布采纳结果后重新拉取 Session 列表。
 
 当来源根目录不是 DeepSeek Harness 目录树时，枚举与导入会识别外来编码 Agent 的格式，并且只把选中的 Session 转换为 Alpha 的当前格式事件：Codex（`sessions/YYYY/MM/DD/rollout-*.jsonl`）、Claude Code（`projects/<project>/*.jsonl`）、Gemini CLI（`tmp/<project>/chats` 下的 `.jsonl` 追加记录与旧版 `.json` 快照）、OpenCode（当前与旧版 JSON 会话目录，以及以只读方式打开的 `opencode.db`、`opencode-next.db` SQLite 存储），以及 Z.ai ZCode（位于 `cli/db/db.sqlite` 的当前 SQLite 存储，以只读方式打开，以及位于 `v2/sessions/<workspaceHash>/<taskId>.json` 的旧版快照）。识别依据是根目录的目录结构，因此来源根目录应使用工具自己的数据根目录（Gemini CLI 使用其 `tmp` 目录；OpenCode 使用 `XDG_DATA_HOME/opencode` 或 `~/.local/share/opencode`；ZCode 使用 `.zcode` 目录）。
 

@@ -9,7 +9,7 @@ import z from '@mutantcat/schemastery'
 import { CompactionEngine, isCompactCheckpointSource, ManualCompactionError } from '@mutantcat/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@mutantcat/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@mutantcat/dsh-session'
-import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@mutantcat/dsh-llm'
+import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@mutantcat/dsh-llm'
 import { resolveImageAttachmentAccess } from '@mutantcat/dsh-llm'
 import type { ImageAttachmentAccessResolver, LlmCallConfig } from '@mutantcat/dsh-llm'
 import { assertNever } from '@mutantcat/dsh-util-values'
@@ -189,6 +189,29 @@ export class BasicCompactionEngine extends CompactionEngine {
       if (status === 'idle') this.overflowRetries.delete(agent)
     })
 
+    // Price the proposed route before the loop commits its header or new input.
+    ctx.on('agent/request', async ({ agent, signal }, next) => {
+      const config = await next()
+      const previous = agent.session.requestHeader()
+      if (signal.aborted || previous === undefined || config.provider === '' || config.model === ''
+        || (previous.config.provider === config.provider && previous.config.model === config.model)) return config
+      try {
+        const result = await this.compactPressure(agent, { ...previous, config }, signal, true)
+        if (result !== null) logResult(result, 'model switch')
+      }
+      catch (error: unknown) {
+        signal.throwIfAborted()
+        const message = error instanceof Error ? error.message : String(error)
+        throw new LlmError(
+          `Cannot switch to ${config.provider}/${config.model}: context compaction failed: ${message}. `
+          + 'Retry or select a model with a larger context window.',
+          'MODEL_SWITCH_COMPACTION_FAILED',
+          { cause: error },
+        )
+      }
+      return config
+    }, { prepend: true })
+
     // A successful response starts a fresh overflow-recovery sequence even
     // when tool calls continue the same turn into another request.
     ctx.on('session/event', (session, event) => {
@@ -307,35 +330,39 @@ export class BasicCompactionEngine extends CompactionEngine {
     signal: AbortSignal,
     header: EpochHeader,
   ): Promise<CompactionResult | null> {
-    const target = header.config
-    const policy = resolveTargetPolicy(this.config, target)
-    const meter = this.ctx.tokenMeter
-    let measurement = meter.measure(agent.session, header)
     switch (trigger) {
-      case 'context-overflow':
-        break
+      case 'context-overflow': {
+        const prune = this.ctx.get('toolResultPruner')
+        if (prune !== undefined) {
+          prune.pruneSession(agent.session)
+        }
+        const measurement = this.ctx.tokenMeter.measure(agent.session, header)
+        const range = selectCompactableRange(agent.session, measurement, 0)
+        if (range === null) return null
+        return this.withHeaderOverride(agent, header, () =>
+          this.compactRegion(range.start, range.end, agent, signal))
+      }
       case 'pressure':
-        break
+        return this.compactPressure(agent, header, signal, false)
       /* v8 ignore next -- closed-union exhaustiveness guard */
       default:
         assertNever(trigger, 'compaction trigger')
     }
+  }
 
-    // Pruning is optional so compaction-basic remains independently composable.
-    // Overflow always qualifies; pressure first resolves the routed model's
-    // capacity and checks its target-specific threshold.
+  /** Compact against one resolved target, optionally requiring it to fit after a model switch. */
+  private async compactPressure(
+    agent: Agent,
+    header: EpochHeader,
+    signal: AbortSignal,
+    requireBelowThreshold: boolean,
+  ): Promise<CompactionResult | null> {
+    const target = header.config
+    const policy = resolveTargetPolicy(this.config, target)
+    const meter = this.ctx.tokenMeter
+    let measurement = meter.measure(agent.session, header)
+
     const prune = this.ctx.get('toolResultPruner')
-
-    if (trigger === 'context-overflow') {
-      if (prune !== undefined) {
-        prune.pruneSession(agent.session)
-        measurement = meter.measure(agent.session, header)
-      }
-      const range = selectCompactableRange(agent.session, measurement, 0)
-      if (range === null) return null
-      return this.withHeaderOverride(agent, header, () =>
-        this.compactRegion(range.start, range.end, agent, signal))
-    }
 
     const info = await this.ctx.llm.resolveModelInfo(target.provider, target.model, signal)
     const context = info.context
@@ -368,13 +395,14 @@ export class BasicCompactionEngine extends CompactionEngine {
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
       const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
       if (range === null) {
-        /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
-        if (result === null) return null
-        /* v8 ignore next -- paired with the defensive post-success branch above. */
-        break
+        if (result === null && !requireBelowThreshold) return null
+        throw new Error(
+          'no safe compaction range can reduce context below threshold '
+          + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
+        )
       }
       if (isCompactCheckpointRange(agent.session, range.start, range.end)) {
-        if (result === null) return null
+        if (result === null && !requireBelowThreshold) return null
         break
       }
       result = await this.withHeaderOverride(agent, header, () =>

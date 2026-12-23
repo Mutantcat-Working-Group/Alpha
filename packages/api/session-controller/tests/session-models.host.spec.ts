@@ -910,27 +910,52 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
-  it('reads the Agent default live for a session whose log names no selection', async () => {
-    const { ctx, sessionId } = await harness()
+  it('reads the latest saved default live for an installed empty session', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    const otherSession = ctx.sessions.create()
+    const otherAgent = {
+      id: otherSession.id,
+      session: otherSession,
+      status: 'idle',
+      ctx,
+      inbox: { nextTurn: [], nextStep: [] },
+      interruptModelStep: () => false,
+    } as unknown as Agent
+    await ctx.agents.register(otherAgent)
     let stored = { provider: 'deepseek-official', model: 'deepseek-chat' }
-    createSessionTestRemote(ctx, {
+    const remote = createSessionTestRemote(ctx, {
       defaultModelSelection: () => stored,
+      saveDefaultModelSelection: (selection) => { stored = { ...selection } },
       cwd: '/tmp',
     })
+    const controller = new ApiSessionAgentController(ctx)
 
-    expect(currentSelection(ctx, sessionId))
+    expect(controller.selectionFor(agent).current)
       .toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
-    // The default moving after the session exists still reaches it: New
-    // Session reuses a blank session rather than minting another, so a seed
-    // captured at creation would show the superseded model there.
-    stored = { provider: 'deepseek-official', model: 'deepseek-reasoner' }
-    expect(currentSelection(ctx, sessionId))
-      .toEqual({ provider: 'deepseek-official', model: 'deepseek-reasoner' })
+    expect(controller.selectionFor(otherAgent).current)
+      .toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
+
+    expectValue(await remote.selectModel({
+      sessionId, provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'max',
+    }))
+
+    expect(stored).toEqual({
+      provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'max',
+    })
+    expect(ctx.agents.get(sessionId)).toBe(agent)
+    expect(expectValue(await remote.selectModel({
+      sessionId, provider: 'deepseek-official', model: 'deepseek-chat',
+    }))).toEqual({ selected: stored })
+    expect(controller.selectionFor(agent).current).toEqual({
+      provider: stored.provider, model: stored.model,
+      reasoningEffort: 'high',
+    })
+    expect(controller.selectionFor(otherAgent).current).toEqual(stored)
     await ctx.fiber.dispose()
   })
 
   it('keeps a session on its logged selection when the Agent default differs', async () => {
-    const { ctx, sessionId } = await harness({
+    const { ctx, agent, sessionId } = await harness({
       provider: 'deepseek-official',
       model: 'deepseek-chat',
     })
@@ -942,6 +967,8 @@ describe('Web session model selection', () => {
 
     stored = { provider: 'duplicate', model: 'same' }
     expect(currentSelection(ctx, sessionId))
+      .toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
+    expect(new ApiSessionAgentController(ctx).selectionFor(agent).current)
       .toEqual({ provider: 'deepseek-official', model: 'deepseek-chat' })
     await ctx.fiber.dispose()
   })
@@ -1254,7 +1281,7 @@ describe('Web session model selection', () => {
       },
     })
     expect(listProviders).toHaveBeenCalledTimes(2)
-    expect(followup).toHaveBeenCalledTimes(1)
+    expect(followup).toHaveBeenCalledOnce()
     await ctx.fiber.dispose()
   })
 

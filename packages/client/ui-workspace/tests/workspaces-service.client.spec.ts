@@ -8,6 +8,7 @@ import type {
   IWorkspaces, WorkspaceId, WorkspaceSnapshot, WorkspaceView,
 } from '@mutantcat/dsh-api-workspace-controller/client'
 import type { ClientRemote, DirectoryListing } from '@mutantcat/dsh-api-remotes/client'
+import type { ModelSelection } from '@mutantcat/dsh-api-session-controller/types'
 import { RemoteError } from '@mutantcat/dsh-client-test-runtime'
 import type { RemoteResult } from '@mutantcat/dsh-api-remotes/client'
 import { SessionId } from '@mutantcat/dsh-session/types'
@@ -243,6 +244,7 @@ interface BenchOptions {
   readonly workspaces?: WorkspaceSnapshot
   readonly sessions?: SessionListState
   readonly configureSessions?: (sessions: FakeSessions) => void
+  readonly defaultModelSelection?: () => ModelSelection | null
 }
 
 function bench(options: BenchOptions = {}) {
@@ -260,6 +262,24 @@ function bench(options: BenchOptions = {}) {
   ctx.provide('layout', layout)
   ctx.effect(() => () => { layout.dispose() })
   const directoryPicker = new FakeDirectoryPicker()
+  const modelCatalog = vi.fn<ClientRemote['session']['modelCatalog']>(async () => ({
+    ok: true,
+    value: {
+      default: options.defaultModelSelection?.() ?? null,
+      routableProviders: [],
+      groups: [],
+      failures: [],
+    },
+  }))
+  const selectModel = vi.fn<ClientRemote['session']['selectModel']>(async request => ({
+    ok: true,
+    value: { selected: {
+      provider: request.provider,
+      model: request.model,
+      ...request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort },
+    } },
+  }))
+  ctx.provide('remote', { session: { modelCatalog, selectModel } } as never)
   const workspaces = new FakeWorkspaces(options.workspaces ?? workspaceState([], [], 'pending'))
   const sessions = new FakeSessions(options.sessions ?? sessionState([], 'pending'))
   options.configureSessions?.(sessions)
@@ -269,7 +289,7 @@ function bench(options: BenchOptions = {}) {
     workspaces,
     sessions,
   )
-  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel }
+  return { ctx, directoryPicker, sessions, uiWorkspace, workspaces, layout, selectPanel, modelCatalog, selectModel }
 }
 
 describe('UiWorkspaceService', () => {
@@ -408,6 +428,45 @@ describe('UiWorkspaceService', () => {
     await expect(Promise.all([first, second])).resolves.toEqual([sid('new'), sid('new')])
     await expect(b.uiWorkspace.connectWorkspace(wid('missing'))).rejects.toThrow('unknown workspace')
     expect(b.sessions.retain).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the reused blank model when New Session starts', async () => {
+    let selected: ModelSelection = { provider: 'deepseek-official', model: 'deepseek-chat' }
+    const blank = summary('blank', { blank: true, cwd: '/w/a' })
+    const existing = summary('existing', { cwd: '/w/a' })
+    const b = bench({
+      sessions: sessionState([blank, existing], 'pending'),
+      workspaces: workspaceState([workspace('a', [blank.id, existing.id])]),
+      defaultModelSelection: () => selected,
+    })
+
+    b.uiWorkspace.startSession(wid('a'))
+    await vi.waitFor(() => {
+      expect(b.sessions.retain).toHaveBeenCalledWith(blank.id, { source: 'mainView' })
+    })
+    expect(b.selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: blank.id, ...selected })
+
+    selected = { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' }
+    b.uiWorkspace.startSession(wid('a'))
+    await vi.waitFor(() => { expect(b.selectModel).toHaveBeenCalledTimes(2) })
+    expect(b.selectModel).toHaveBeenLastCalledWith({ sessionId: blank.id, ...selected })
+    expect(b.selectModel.mock.calls.every(([request]) => request.sessionId === blank.id)).toBe(true)
+    expect(b.sessions.create).not.toHaveBeenCalled()
+  })
+
+  it('does not refresh a non-empty session when opening its Workspace', async () => {
+    const existing = summary('existing', { cwd: '/w/a' })
+    const b = bench({
+      sessions: sessionState([existing]),
+      workspaces: workspaceState([workspace('a', [existing.id])]),
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-reasoner' }),
+    })
+
+    await b.uiWorkspace.openWorkspace(wid('a'))
+
+    expect(b.sessions.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: wid('a') })
+    expect(b.modelCatalog).not.toHaveBeenCalled()
+    expect(b.selectModel).not.toHaveBeenCalled()
   })
 
   it('uses only an explicit Workspace or the recent-Workspace policy for new Sessions', async () => {

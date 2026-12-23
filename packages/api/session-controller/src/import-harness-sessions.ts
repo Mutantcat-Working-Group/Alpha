@@ -14,6 +14,7 @@
 
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@mutantcat/cordis'
 import { expandHomePath } from '@mutantcat/dsh-home-paths'
 import type { SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
@@ -235,15 +236,29 @@ export class HarnessSessionImport {
     signal.throwIfAborted()
     try {
       const content = await readForeignSession(file, signal)
-      if (await persistence.stat(content.header.id, { signal }) !== undefined) {
-        return { sourceRoot, results: [{ sourcePath: file.path, sessionId: content.header.id, status: 'already-present' }] }
-      }
       await validateStoredLog(content.header, content.events, {
         root: sourceRoot,
         path: file.path,
         version: content.header.version,
         compression: 'none',
       })
+      const existing = await this.completeExisting(
+        persistence,
+        content.header,
+        content.events,
+        content.inheritedEventCount,
+        signal,
+      )
+      if (existing !== 'absent') {
+        return {
+          sourceRoot,
+          results: [{
+            sourcePath: file.path,
+            sessionId: content.header.id,
+            status: existing === 'resumed' ? 'imported' : 'already-present',
+          }],
+        }
+      }
       await this.publish(persistence, content.header, content.events, content.inheritedEventCount, signal)
       return { sourceRoot, results: [{ sourcePath: file.path, sessionId: content.header.id, status: 'imported' }] }
     } catch (error: unknown) {
@@ -312,8 +327,9 @@ export class HarnessSessionImport {
    * Migration runs through the build-static catalog chain, so an older source
    * generation is published in the installed current format without touching
    * the source. Validation runs the storage contract before any write, so a
-   * corrupt source never reaches Alpha's data. A Session already present in
-   * Alpha is reported and left untouched, which makes a repeated run a no-op.
+   * corrupt source never reaches Alpha's data. A complete Session already in
+   * Alpha is left untouched. An identical prefix left by an interrupted copy
+   * is completed, while conflicting existing data is never overwritten.
    * @param persistence - Alpha's mounted persistence backend.
    * @param header - scanned Session header, already restored to the current format.
    * @param corpus - every scanned header, supplying child evidence to a V3 migration.
@@ -328,12 +344,17 @@ export class HarnessSessionImport {
   ): Promise<SessionImportHarnessResult> {
     const generation = header.generation
     try {
-      if (await persistence.stat(header.header.id, { signal }) !== undefined) {
-        return { sourcePath: generation.path, sessionId: header.header.id, status: 'already-present' }
-      }
       const content = await readForeignSessionContent(header, corpus, signal)
       const events = [...content.events]
       await validateStoredLog(content.header, events, generation)
+      const existing = await this.completeExisting(persistence, content.header, events, content.inheritedEventCount, signal)
+      if (existing !== 'absent') {
+        return {
+          sourcePath: generation.path,
+          sessionId: header.header.id,
+          status: existing === 'resumed' ? 'imported' : 'already-present',
+        }
+      }
       await this.publish(persistence, content.header, events, content.inheritedEventCount, signal)
       return { sourcePath: generation.path, sessionId: content.header.id, status: 'imported' }
     } catch (error: unknown) {
@@ -343,6 +364,63 @@ export class HarnessSessionImport {
       signal.throwIfAborted()
       return refused(generation, error, header.header.id)
     }
+  }
+
+  /**
+   * Complete an interrupted copy only when its stored events are an exact
+   * prefix of the validated source. Conflicting and longer logs are refused.
+   * @param persistence - Alpha's mounted persistence backend.
+   * @param header - validated source header.
+   * @param events - complete validated source events.
+   * @param inheritedEventCount - exact source fork-prefix length.
+   * @param signal - caller cancellation for reads and publication.
+   * @returns whether the Session was absent, already complete, or resumed.
+   */
+  private async completeExisting(
+    persistence: SessionPersistence,
+    header: SessionHeader,
+    events: readonly SessionEvent[],
+    inheritedEventCount: SessionLogOffset,
+    signal: AbortSignal,
+  ): Promise<'absent' | 'complete' | 'resumed'> {
+    if (await persistence.stat(header.id, { signal }) === undefined) return 'absent'
+    const reader = await persistence.open(header.id, 'read', { signal })
+    let existing: readonly SessionEvent[]
+    try {
+      existing = (await reader.read(0, undefined, { signal })).events
+    }
+    finally {
+      await reader.close()
+    }
+    if (!isDeepStrictEqual(existing.slice(0, Math.min(existing.length, events.length)), events.slice(0, existing.length))) {
+      throw new Error(`session ${header.id} already exists with different events`)
+    }
+    if (existing.length === events.length) {
+      if (reader.inheritedEventCount !== inheritedEventCount || !isDeepStrictEqual(reader.header, header)) {
+        throw new Error(`session ${header.id} already exists with different metadata`)
+      }
+      return 'complete'
+    }
+    if (existing.length > events.length) {
+      throw new Error(`session ${header.id} already exists with a longer event log`)
+    }
+    const writer = await persistence.open(header.id, 'write', { signal })
+    try {
+      const current = (await writer.read(0, undefined, { signal })).events
+      if (!isDeepStrictEqual(current, existing)) {
+        throw new Error(`session ${header.id} changed while the import was being resumed`)
+      }
+      if (writer.inheritedEventCount !== inheritedEventCount
+        || !isDeepStrictEqual(writer.header, header)) {
+        throw new Error(`session ${header.id} already exists with different metadata`)
+      }
+      await writer.append(events.slice(existing.length))
+      await writer.flush()
+    }
+    finally {
+      await writer.close()
+    }
+    return 'resumed'
   }
 
   /**

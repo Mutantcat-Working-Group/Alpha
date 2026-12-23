@@ -250,6 +250,34 @@ describe('Current session settings', () => {
     expect(write).toHaveBeenCalledTimes(1)
   })
 
+  it('disables every reload entry and performs no read while a save is pending', async () => {
+    const readAll = vi.fn(async () => bytes('# Rules'))
+    const save = Promise.withResolvers<{ ok: true; value: { absolutePath: string; operation: 'update'; version: string } }>()
+    const write = vi.fn(() => save.promise)
+    render(<SessionSection {...props({ readAll, write })} />)
+    fireEvent.click(await screen.findByRole('button', { name: en.source }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '# Changed' } })
+    fireEvent.click(screen.getByRole('button', { name: en.save }))
+
+    const reloadButtons = screen.getAllByRole('button', { name: en.reload }) as HTMLButtonElement[]
+    expect(reloadButtons.length).toBeGreaterThan(0)
+    expect(readAll).toHaveBeenCalledTimes(1)
+    for (const reload of reloadButtons) {
+      expect(reload.disabled).toBe(true)
+      fireEvent.click(reload)
+    }
+    expect(readAll).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      save.resolve({ ok: true, value: { absolutePath: '/work/AGENTS.md', operation: 'update', version: 'v2' } })
+      await save.promise
+    })
+    const reload = screen.getByRole('button', { name: en.reload }) as HTMLButtonElement
+    expect(reload.disabled).toBe(false)
+    fireEvent.click(reload)
+    expect(readAll).toHaveBeenCalledTimes(2)
+  })
+
   it('blocks duplicate saves after a version conflict', async () => {
     const stale = vi.fn(async () => ({ ok: false as const, error: new RemoteError('workspace-file/stale-version', 'stale', { path: 'AGENTS.md' }) }))
     render(<SessionSection {...props({ write: stale })} />)

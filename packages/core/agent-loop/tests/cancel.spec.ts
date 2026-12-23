@@ -3,7 +3,8 @@ import { ToolCallId, createUserMessage, expandAssistantStream } from '@mutantcat
  * Tests for the queue-aware `Agent.cancel()` primitive. The default clears
  * queued and steering work, while `keepInbox` preserves pending input for a
  * later wake after the active turn reaches quiescence. The suite
- * covers every landing window plus signal reset and `whenIdle()` quiescence.
+ * covers every landing window plus signal reset, `whenIdle()` quiescence, and
+ * the cause each cancelled turn records.
  * @module dsh-agent-loop/tests/cancel
  */
 
@@ -13,7 +14,7 @@ import LlmRuntime from '@mutantcat/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset, TurnEndReason, UserMessage } from '@mutantcat/dsh-session'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime, { defineContentToolFixture, TOOL_ABORTED_BEFORE_DISPATCH } from '@mutantcat/dsh-tools'
-import AgentRegistry, { AgentBusyError, AgentDisposedError, type Agent } from '@mutantcat/dsh-agent'
+import AgentRegistry, { AgentBusyError, AgentDisposedError, type Agent, type AgentCancelCause } from '@mutantcat/dsh-agent'
 import AgentLoop from '@mutantcat/dsh-agent-loop'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
 import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from './mock-adapter.ts'
@@ -73,6 +74,79 @@ function textOf(message: UserMessage): string[] {
 }
 
 describe('Agent.cancel()', () => {
+  /** Cancel a turn, mutate its live cause as a transport can, and let a second turn prove it closed. */
+  async function endingsAfterMutatingCancel(
+    cause: AgentCancelCause,
+    mutate: (cause: AgentCancelCause) => void,
+  ): Promise<{ endings: TurnEndReason[]; errors: unknown[]; requests: number }> {
+    const adapter = new MockAdapter([textResponse('next turn')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = await ctx.agentLoop.create(SessionId('cancel-mutated-cause'), { provider: 'mock', model: 'mock' })
+      const errors: unknown[] = []
+      ctx.on('agent/error', ({ error }) => { errors.push(error) })
+      ctx.on('agent/request', ({ signal, turn }, next) => {
+        if (turn === 1) {
+          signal.addEventListener('abort', () => { mutate(cause) }, { once: true })
+          agent.cancel(cause)
+        }
+        return next()
+      })
+      send(agent, 'cancel this turn')
+      await agent.whenIdle()
+      // Disposal is terminal, so its closing event is the proof available for that cause.
+      if (cause.kind !== 'disposed') {
+        send(agent, 'continue')
+        await agent.whenIdle()
+      }
+      return {
+        endings: agent.session.snapshotEvents()
+          .flatMap(event => event.type === 'turn/end' ? [event.data.reason] : []),
+        errors,
+        requests: adapter.requests.length,
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+
+  /** Reproduce the enumerable stack property assigned onto abort reasons by Node fetch. */
+  function assignTransportStack(cause: AgentCancelCause): void {
+    Object.defineProperty(cause, 'stack', {
+      value: 'Error\n    at node:internal/deps/undici/undici',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  it.each<AgentCancelCause>([
+    { kind: 'user' },
+    { kind: 'parent' },
+    { kind: 'hook', reason: 'policy stopped this turn' },
+    { kind: 'disposed' },
+  ])('records $kind cancellation without transport-added stack', async (cause) => {
+    const expectedCause = { ...cause }
+    const { endings, errors, requests } = await endingsAfterMutatingCancel(cause, assignTransportStack)
+    expect(Object.getOwnPropertyDescriptor(cause, 'stack')?.enumerable).toBe(true)
+    expect(errors).toEqual([])
+    expect(endings).toEqual([
+      { kind: 'aborted', reason: expectedCause },
+      ...cause.kind === 'disposed' ? [] : [{ kind: 'completed' }],
+    ])
+    expect(requests).toBe(cause.kind === 'disposed' ? 0 : 1)
+  })
+
+  it('closes a cancelled turn whose abort reason acquired a non-enumerable stack', async () => {
+    const cause: AgentCancelCause = { kind: 'user' }
+    const { endings, errors } = await endingsAfterMutatingCancel(cause, (reason) => {
+      Error.captureStackTrace(reason)
+    })
+    expect(Object.getOwnPropertyDescriptor(cause, 'stack')?.enumerable).toBe(false)
+    expect(errors).toEqual([])
+    expect(endings).toEqual([{ kind: 'aborted', reason: { kind: 'user' } }, { kind: 'completed' }])
+  })
+
   it.each((['followup', 'steer'] as const).flatMap(method =>
     (['unwinding', 'idle-listener', 'settled'] as const).map(window => ({ method, window }))))(
     'the first $method leads preserved work during $window and later sends remain FIFO',
