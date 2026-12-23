@@ -14,6 +14,7 @@
     "@mutantcat/alpha": "workspace:^",
     "@mutantcat/dsh-acp": "workspace:^",
     "@mutantcat/dsh-acp-app": "workspace:^",
+    "@mutantcat/dsh-advisor": "workspace:^",
     "@mutantcat/dsh-advisor-mode": "workspace:^",
     "@mutantcat/dsh-agent": "workspace:^",
     "@mutantcat/dsh-agent-team": "workspace:^",

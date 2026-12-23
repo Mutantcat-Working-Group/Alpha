@@ -295,6 +295,8 @@
       "@mutantcat/dsh-session-format-catalog/message-projections": ["./packages/session/session-format-catalog/src/message-projections.ts"],
       // Read-only foreign sessions-root access for the explicit Harness chat-history import.
       "@mutantcat/dsh-session-persistence-jsonl/foreign": ["./packages/session/session-persistence-jsonl/src/foreign.ts"],
+      "@mutantcat/dsh-collaboration-mode/types": ["./packages/settings/collaboration-mode/src/types.ts"],
+      "@mutantcat/dsh-collaboration-mode/write": ["./packages/settings/collaboration-mode/src/write.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@mutantcat/dsh-acp": ["./packages/acp/acp/src"],
       "@mutantcat/dsh-acp-app": ["./packages/bundle/acp-app/src"],
@@ -659,6 +661,8 @@
       "@deepseek-ai/dsh-client-web/injections": ["./packages/client/web/src/apply-injections.ts"],
       "@deepseek-ai/dsh-cmdline": ["./packages/boot/cmdline/src"],
       "@deepseek-ai/dsh-collaboration-mode": ["./packages/settings/collaboration-mode/src"],
+      "@deepseek-ai/dsh-collaboration-mode/types": ["./packages/settings/collaboration-mode/src/types.ts"],
+      "@deepseek-ai/dsh-collaboration-mode/write": ["./packages/settings/collaboration-mode/src/write.ts"],
       "@deepseek-ai/dsh-command-compact": ["./packages/compaction/command-compact/src"],
       "@deepseek-ai/dsh-command-feedback": ["./packages/feedback/command-feedback/src"],
       "@deepseek-ai/dsh-command-feedback/types": ["./packages/feedback/command-feedback/src/types.ts"],

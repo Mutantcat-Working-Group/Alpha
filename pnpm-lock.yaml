@@ -12938,6 +12938,9 @@ importers:
       '@mutantcat/dsh-acp-app':
         specifier: workspace:^
         version: link:../../packages/bundle/acp-app
+      '@mutantcat/dsh-advisor':
+        specifier: workspace:^
+        version: link:../../packages/subagent/advisor
       '@mutantcat/dsh-advisor-mode':
         specifier: workspace:^
         version: link:../../packages/settings/advisor-mode
