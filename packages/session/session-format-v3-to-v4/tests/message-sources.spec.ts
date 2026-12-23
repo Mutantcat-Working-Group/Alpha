@@ -43,7 +43,7 @@ describe('V4 source admission', () => {
 
   it('rejects retired wrappers in every declared message slot before recovery can discard them', () => {
     const message = event({ kind: 'plugin', plugin: 'compact' }).data
-    const rows = [event({ kind: 'plugin', plugin: 'compact' }), ...['system/message', 'assistant/message', 'tool/result'].map(type => ({ type, seq: 0, time: 1, data: { message } })), { type: 'agent/inbox/spliced', seq: 0, time: 1, data: { inserted: [message] } }, { type: 'session/title-llm-request', seq: 0, time: 1, data: { messages: [message] } }]
+    const rows = [event({ kind: 'plugin', plugin: 'compact' }), ...['system/message', 'assistant/message', 'tool/result'].map(type => ({ type, seq: 0, time: 1, data: { message } })), { type: 'agent/inbox/spliced', seq: 0, time: 1, data: { inserted: [message] } }, { type: 'agent/inbox/moved', seq: 0, time: 1, data: { messages: [message], moves: [] } }, { type: 'session/title-llm-request', seq: 0, time: 1, data: { messages: [message] } }]
     for (const row of rows) {
       const decoder = releasedV4SessionFormatCodec.createDecoder(header, 'recoverable')
       const output = new SessionFormatEventCollector()
@@ -54,7 +54,7 @@ describe('V4 source admission', () => {
   })
 
   it('leaves malformed incomplete rows for normal scanner corruption handling', () => {
-    for (const row of [null, { type: 'user/message', data: null }, { type: 'system/message', data: {} }, { type: 'agent/inbox/spliced', data: { inserted: false } }, { type: 'agent/inbox/spliced', data: { inserted: [null] } }, { type: 'session/title-llm-request', data: { messages: [event({ kind: 'user' }).data] } }, { type: 'external/event', data: { source: { kind: 'plugin' } } }]) {
+    for (const row of [null, { type: 'user/message', data: null }, { type: 'system/message', data: {} }, { type: 'agent/inbox/spliced', data: { inserted: false } }, { type: 'agent/inbox/spliced', data: { inserted: [null] } }, { type: 'agent/inbox/moved', data: { messages: false } }, { type: 'agent/inbox/moved', data: { messages: [null] } }, { type: 'session/title-llm-request', data: { messages: [event({ kind: 'user' }).data] } }, { type: 'external/event', data: { source: { kind: 'plugin' } } }]) {
       expect(() => { assertV4SourceRowAdmission(row) }).not.toThrow()
     }
   })

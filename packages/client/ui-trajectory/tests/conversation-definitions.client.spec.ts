@@ -637,6 +637,44 @@ describe('Trajectory conversation Definitions', () => {
     expect(snapshot(value).eventNodes.find(node => node.seq === 5)?.kind).toBe('steering')
   })
 
+  it('keeps existing next-step messages when a turn-queue message moves ahead of them', () => {
+    const existing = {
+      id: 'existing-steering', role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'already queued for the next step' }],
+      source: { kind: 'user' as const },
+    }
+    const moved = {
+      id: 'moved-steering', role: 'user' as const,
+      content: [{ type: 'text' as const, text: 'move ahead of the existing steering' }],
+      source: { kind: 'user' as const },
+    }
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, inserted: [existing],
+      }),
+      at(4, 'agent/inbox/moved', {
+        messages: [moved],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      }),
+      at(5, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(6, 'user/message', moved),
+      at(7, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(8, 'user/message', existing),
+    ])
+    value.flush()
+    expect(snapshot(value).eventNodes.filter(node => node.kind === 'user' || node.kind === 'steering')
+      .map(node => ({ kind: node.kind, seq: node.seq }))).toEqual([
+      { kind: 'steering', seq: 6 },
+      { kind: 'steering', seq: 8 },
+    ])
+  })
+
   it('removes a message moved out of next-step before a later claim', () => {
     const movedOut = {
       id: 'moved-out', role: 'user' as const,

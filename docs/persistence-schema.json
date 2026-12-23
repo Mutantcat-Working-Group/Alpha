@@ -34773,7 +34773,7 @@
       "names": [],
       "sources": [
         "packages/plan/plan-mode/src/index.ts:53",
-        "packages/settings/collaboration-mode/lib/types/types.d.ts:16"
+        "packages/settings/collaboration-mode/src/types.ts:17"
       ]
     },
     {
@@ -36061,7 +36061,7 @@
       },
       "names": [],
       "sources": [
-        "packages/settings/collaboration-mode/lib/types/types.d.ts:12"
+        "packages/settings/collaboration-mode/src/types.ts:15"
       ]
     },
     {
@@ -80315,10 +80315,10 @@
         ]
       },
       "names": [
-        "packages/settings/collaboration-mode/lib/types/types.d.ts#CollaborationMode"
+        "packages/settings/collaboration-mode/src/types.ts#CollaborationMode"
       ],
       "sources": [
-        "packages/settings/collaboration-mode/lib/types/types.d.ts:3"
+        "packages/settings/collaboration-mode/src/types.ts:4"
       ]
     },
     {

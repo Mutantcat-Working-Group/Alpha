@@ -110,6 +110,7 @@ The [message walker](src/sources.ts) visits only these payload positions. It con
 | `user/message` | `data` |
 | `system/message`, `assistant/message`, `tool/result` | `data.message` |
 | `agent/inbox/spliced` | Each `data.inserted[]` member |
+| `agent/inbox/moved` | Each `data.messages[]` member |
 | `session/title-llm-request` | Each `data.messages[]` member |
 | `developer/message` | Native walker only; an unknown ignorable V3 event is namespaced and its payload is not visited |
 
@@ -188,7 +189,7 @@ Only the canonical V3 `tool/result` wrapper has a preserving conversion. A retir
 |---|---|
 | `user/message` | `data.content[]` |
 | `system/message`, `developer/message`, `assistant/message`, `tool/result` | `data.message.content[]`; the canonical source tool/result wrapper is lifted before target checking |
-| `agent/inbox/spliced`, `session/title-llm-request` | `data.inserted[].content[]` and `data.messages[].content[]`, respectively |
+| `agent/inbox/spliced`, `agent/inbox/moved`, `session/title-llm-request` | `data.inserted[].content[]`, `data.messages[].content[]`, and `data.messages[].content[]`, respectively |
 | `team/message/queued` | `data.message.content[]` |
 | `compaction/summary`, `tool/ptc-dispatch` | `data.summary[]`, optional `data.rawOutput[]`, and `data.content[]`, respectively |
 | Embedded assistant streams | `assistant/message.data.stream[]` and `assistant/attempt.data.stream[]` entries with `type: 'chunk'`: `chunk.block.type` for `block-end`, and `chunk.blockType` for `block-start` |

@@ -32,11 +32,14 @@ describe('mapEventMessages', () => {
     expect(() => mapEventMessages(event('system/message', { message: 'nope' }), identity)).toThrow(/requires a message/)
   })
 
-  it('transforms message arrays on spliced and title-request rows', () => {
+  it('transforms message arrays on spliced, moved, and title-request rows', () => {
     const message: SessionFormatJsonObject = { id: 'u', role: 'user', source: { kind: 'user' }, content: [] }
     const spliced = event('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     expect(mapEventMessages(spliced, identity)).toBe(spliced)
     expect((mapEventMessages(spliced, value => ({ ...value, id: 'u2' })).data as SessionFormatJsonObject)['inserted']).toEqual([{ ...message, id: 'u2' }])
+    const moved = event('agent/inbox/moved', { messages: [message], moves: [] })
+    expect(mapEventMessages(moved, identity)).toBe(moved)
+    expect((mapEventMessages(moved, value => ({ ...value, id: 'u2' })).data as SessionFormatJsonObject)['messages']).toEqual([{ ...message, id: 'u2' }])
     const title = event('session/title-llm-request', { messages: [message] })
     expect(mapEventMessages(title, identity)).toBe(title)
     expect((mapEventMessages(title, value => ({ ...value, id: 'u2' })).data as SessionFormatJsonObject)['messages']).toEqual([{ ...message, id: 'u2' }])
@@ -45,6 +48,8 @@ describe('mapEventMessages', () => {
   it('refuses a message array that is not an array and members that are not objects', () => {
     expect(() => mapEventMessages(event('agent/inbox/spliced', { inserted: 'nope' }), identity)).toThrow(/requires message array/)
     expect(() => mapEventMessages(event('agent/inbox/spliced', { inserted: ['nope'] }), identity)).toThrow(/requires message objects/)
+    expect(() => mapEventMessages(event('agent/inbox/moved', { messages: 'nope' }), identity)).toThrow(/requires message array/)
+    expect(() => mapEventMessages(event('agent/inbox/moved', { messages: ['nope'] }), identity)).toThrow(/requires message objects/)
   })
 
   it('returns unrelated events unchanged', () => {

@@ -24,6 +24,7 @@ const cases: readonly { name: string; type: string; data: SessionFormatJsonObjec
   })),
   { name: 'native tool message', type: 'tool/result', data: { turn: 1, step: 1, message: message('tool') } },
   { name: 'queued input', type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: [user] } },
+  { name: 'moved input', type: 'agent/inbox/moved', data: { messages: [user], moves: [] } },
   { name: 'title request', type: 'session/title-llm-request', data: { messages: [user] } },
   { name: 'compaction summary', type: 'compaction/summary', data: { summary: content } },
   { name: 'compaction raw output', type: 'compaction/summary', data: { summary: [], rawOutput: content } },

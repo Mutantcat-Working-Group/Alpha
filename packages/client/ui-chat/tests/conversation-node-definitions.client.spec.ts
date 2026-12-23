@@ -580,6 +580,37 @@ describe('built-in conversation node Definitions', () => {
     ])
   })
 
+  it('keeps existing next-step messages when a turn-queue message moves ahead of them', () => {
+    const existing = textMessage('existing-steering', 'already queued for the next step')
+    const moved = textMessage('moved-steering', 'move ahead of the existing steering')
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, inserted: [existing],
+      }),
+      at(4, 'agent/inbox/moved', {
+        messages: [moved],
+        moves: [{ target: 'next-turn', start: 0, destination: { target: 'next-step', start: 0 } }],
+      }),
+      at(5, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(6, 'user/message', moved, { surfaceOp: 'append' }),
+      at(7, 'agent/inbox/spliced', {
+        target: 'next-step', start: 0, removedCount: 1, inserted: [],
+      }),
+      at(8, 'user/message', existing, { surfaceOp: 'append' }),
+      at(9, 'step/end', { turn: 1, step: 1 }),
+      at(10, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]))
+    expect(current.order.map(key => current.nodes.get(key)).filter(node =>
+      node?.kind === 'user' || node?.kind === 'steering')).toMatchObject([
+      { kind: 'steering', data: { seq: 6 } },
+      { kind: 'steering', data: { seq: 8 } },
+    ])
+  })
+
   it('removes a message moved out of next-step before a later claim', () => {
     const movedOut = textMessage('moved-out', 'back to the turn queue')
     const current = snapshot(assembler([

@@ -3593,11 +3593,11 @@ SHA-256: `5f020aec092c3c863d03b015d9903214bcc2bbc42151286c4ec5e2be4920bca2`
 
 SHA-256: `2ad8512070e49263ca1157150ccc0629b6f33ea0b712ab8481c0c996501217bd`
 
-来源：[`packages/settings/collaboration-mode/lib/types/types.d.ts:12`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
+来源：[`packages/settings/collaboration-mode/src/types.ts:15`](../packages/settings/collaboration-mode/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `mode` | 必需 | [`packages/settings/collaboration-mode/lib/types/types.d.ts#CollaborationMode`](#persistence-type-packagessettingscollaboration-modelibtypestypesdtscollaborationmode) |
+| `mode` | 必需 | [`packages/settings/collaboration-mode/src/types.ts#CollaborationMode`](#persistence-type-packagessettingscollaboration-modesrctypestscollaborationmode) |
 
 <a id="persistence-type-eventcommanddone"></a>
 
@@ -4211,7 +4211,7 @@ SHA-256: `a7cf43ce7c2a4c038feed1885cd7a00d5c6ee2d90a7e0d56b46f78a3e1ca327f`
 
 SHA-256: `20a57544bbf204dacd1ae6beb2ab29444365c3c869f2afdf489dcdcbc3d9c8c5`
 
-来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts) · [`packages/settings/collaboration-mode/lib/types/types.d.ts:16`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
+来源：[`packages/plan/plan-mode/src/index.ts:53`](../packages/plan/plan-mode/src/index.ts) · [`packages/settings/collaboration-mode/src/types.ts:17`](../packages/settings/collaboration-mode/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7132,13 +7132,13 @@ SHA-256: `683dc683c007753148510717714a84c950451cf544ea5326a7ac53c593d8f772`
 | `enabled` | 必需 | `boolean` |
 | `model` | 可选 | [`packages/api/session-controller/src/types.ts#ModelSelection`](#persistence-type-packagesapisession-controllersrctypestsmodelselection) |
 
-<a id="persistence-type-packagessettingscollaboration-modelibtypestypesdtscollaborationmode"></a>
+<a id="persistence-type-packagessettingscollaboration-modesrctypestscollaborationmode"></a>
 
-### `packages/settings/collaboration-mode/lib/types/types.d.ts#CollaborationMode`
+### `packages/settings/collaboration-mode/src/types.ts#CollaborationMode`
 
 SHA-256: `ba4c41a023b2febdd841f97029f72ab43effad9c205949817b6268c22297a077`
 
-来源：[`packages/settings/collaboration-mode/lib/types/types.d.ts:3`](../packages/settings/collaboration-mode/lib/types/types.d.ts)
+来源：[`packages/settings/collaboration-mode/src/types.ts:4`](../packages/settings/collaboration-mode/src/types.ts)
 
 以下类型之一：
 

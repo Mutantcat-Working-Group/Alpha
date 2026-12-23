@@ -24,7 +24,9 @@ export function mapEventMessages(
     const message = transform(data['message'])
     return message === data['message'] ? event : { ...event, data: { ...data, message } }
   }
-  const key = event.type === 'agent/inbox/spliced' ? 'inserted' : event.type === 'session/title-llm-request' ? 'messages' : undefined
+  const key = event.type === 'agent/inbox/spliced' ? 'inserted'
+    : event.type === 'agent/inbox/moved' || event.type === 'session/title-llm-request' ? 'messages'
+      : undefined
   if (key === undefined) return event
   const messages = data[key]
   if (!Array.isArray(messages)) throw new SessionFormatError(event.type + ' requires message array')

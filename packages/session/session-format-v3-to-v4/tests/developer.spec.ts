@@ -150,7 +150,7 @@ describe('V4 developer messages', () => {
     }) }).not.toThrow()
   })
 
-  it.each(['agent/inbox/spliced', 'session/title-llm-request'])('leaves malformed ordinary arrays in %s to canonical decoding', (type) => {
+  it.each(['agent/inbox/spliced', 'agent/inbox/moved', 'session/title-llm-request'])('leaves malformed ordinary arrays in %s to canonical decoding', (type) => {
     const key = type === 'agent/inbox/spliced' ? 'inserted' : 'messages'
     expect(() => { assertV4RowAdmission({ type, seq: 2, time: 3, data: { [key]: null } }) }).not.toThrow()
   })
@@ -256,9 +256,9 @@ describe('V4 developer messages', () => {
     expect(() => { decoder.decodeRow(row, new SessionFormatEventCollector()) }).toThrow('must occur together')
   })
 
-  it.each(['agent/inbox/spliced', 'session/title-llm-request'])('rejects developer role in %s message arrays', (type) => {
+  it.each(['agent/inbox/spliced', 'agent/inbox/moved', 'session/title-llm-request'])('rejects developer role in %s message arrays', (type) => {
     const key = type === 'agent/inbox/spliced' ? 'inserted' : 'messages'
-    const row = { type, seq: 3, time: 4, data: { [key]: [null, message] } }
+    const row = { type, seq: 3, time: 4, data: { [key]: [null, message], ...(type === 'agent/inbox/moved' ? { moves: [] } : {}) } }
     expect(() => codec.encodeEvent(row)).toThrow('must occur together')
     expect(() => { assertV4RowAdmission(row) }).toThrow('must occur together')
     const decoder = codec.createDecoder(codec.encodeHeader(header, 0), 'strict')
@@ -293,6 +293,7 @@ describe('V4 developer messages', () => {
       { type: 'assistant/attempt', data: { stream: [{ type: 'chunk', chunk: { type: 'block-end', block } }] } },
       { type: 'assistant/attempt', data: { stream: [{ type: 'chunk', chunk: { type: 'block-start', blockType: type } }] } },
       { type: 'agent/inbox/spliced', data: { inserted: [{ ...message, role: 'user', content: [block] }] } },
+      { type: 'agent/inbox/moved', data: { messages: [{ ...message, role: 'user', content: [block] }], moves: [] } },
       { type: 'session/title-llm-request', data: { messages: [{ ...message, role: 'user', content: [block] }] } },
     ]
     for (const payload of payloads) {

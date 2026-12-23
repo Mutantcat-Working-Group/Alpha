@@ -155,8 +155,10 @@ function applyMoveState(
     for (const { move } of resolved
       .filter(item => item.move.target === target)
       .toSorted((left, right) => right.move.start - left.move.start)) {
-      if (target === 'next-step') removed.push(...pending.slice(move.start, move.start + 1))
-      pending.splice(move.start, 1)
+      if (target === 'next-step') {
+        removed.push(...pending.slice(move.start, move.start + 1))
+        pending.splice(move.start, 1)
+      }
     }
   }
   for (const { move, message } of resolved

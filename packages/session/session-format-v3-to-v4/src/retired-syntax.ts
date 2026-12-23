@@ -48,6 +48,7 @@ export function assertV4RetiredSyntax(row: unknown): void {
       assertMessageContent(data['message'], subject)
       break
     case 'agent/inbox/spliced':
+    case 'agent/inbox/moved':
     case 'session/title-llm-request': {
       const messages = data[row['type'] === 'agent/inbox/spliced' ? 'inserted' : 'messages']
       if (Array.isArray(messages)) messages.forEach((message) => { assertMessageContent(message, subject) })

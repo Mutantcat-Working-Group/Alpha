@@ -78,6 +78,7 @@ export function assertV4DeveloperData(event: SessionFormatEvent): void {
         assertOrdinaryMessage(data['message'])
         break
       case 'agent/inbox/spliced':
+      case 'agent/inbox/moved':
       case 'session/title-llm-request': {
         const messages = data[event.type === 'agent/inbox/spliced' ? 'inserted' : 'messages']
         if (Array.isArray(messages)) messages.forEach(assertOrdinaryMessage)

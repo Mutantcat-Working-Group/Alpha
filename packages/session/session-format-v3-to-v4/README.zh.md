@@ -110,6 +110,7 @@ V3 未知内容标签变为 `plugin:<original-type>`，其他字段原样保留�
 | `user/message` | `data` |
 | `system/message`、`assistant/message`、`tool/result` | `data.message` |
 | `agent/inbox/spliced` | 每个 `data.inserted[]` 成员 |
+| `agent/inbox/moved` | 每个 `data.messages[]` 成员 |
 | `session/title-llm-request` | 每个 `data.messages[]` 成员 |
 | `developer/message` | 仅由原生遍历器处理；未知可忽略 V3 事件被命名空间化，其 payload 不被访问 |
 
@@ -188,7 +189,7 @@ Stage 之前先执行 V3 物理解码与 header 校验。Stage 按上述规范�
 |---|---|
 | `user/message` | `data.content[]` |
 | `system/message`、`developer/message`、`assistant/message`、`tool/result` | `data.message.content[]`；canonical 源 tool/result wrapper 在目标检查前已提升 |
-| `agent/inbox/spliced`、`session/title-llm-request` | 分别为 `data.inserted[].content[]` 与 `data.messages[].content[]` |
+| `agent/inbox/spliced`、`agent/inbox/moved`、`session/title-llm-request` | 分别为 `data.inserted[].content[]`、`data.messages[].content[]` 与 `data.messages[].content[]` |
 | `team/message/queued` | `data.message.content[]` |
 | `compaction/summary`、`tool/ptc-dispatch` | 分别为 `data.summary[]`、可选 `data.rawOutput[]` 与 `data.content[]` |
 | 内嵌 assistant 流 | `assistant/message.data.stream[]` 和 `assistant/attempt.data.stream[]` 中 `type: 'chunk'` 的条目：`block-end` 的 `chunk.block.type`，以及 `block-start` 的 `chunk.blockType` |
