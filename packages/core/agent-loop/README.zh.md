@@ -70,7 +70,7 @@ const handle = await ctx.agents.create({
 
 每次 inbox 变更都会提交一条规范化事件。插入、编辑、移除、重排、领取与取消使用 `agent/inbox/spliced`。投影注册表会同步折叠每个事件，因此 `Session.append()` 返回时，实时投影已经反映该变更。重排把一条待处理消息在它自己所属列表内向前移动一位，因此它提交为一条 splice，把该消息与其前一条交换；已经在列表首位的消息保持原位，且不提交任何事件。重排从不在两个列表之间移动消息，因为 `next-step` 是步骤边界输入，`next-turn` 是轮次输入。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除，并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message }`。`MessageId` 在两个待处理列表之间保持唯一。需要被移除消息的消费方应使用 claimed 或 discarded 通知，而不依赖 splice 前的 `session/event` 投影视图。销毁会清除待处理输入并关闭公开变更入口。销毁后才接纳的工具结果上下文仍会提交到 `next-step`，供之后恢复的 Agent 使用，但已销毁的 inbox 不会报告待处理工作，也不会唤醒其驱动器。
 
-`Agent.steerPending(messageId)` 与 `Agent.steerPendingBatch(messageIds)` 用一条必需的 `agent/inbox/moved` 事件，把排队轮次按 FIFO 原子移动到 `next-step` 的头部。每个移动坐标都相对事件前的状态；所有来源删除先于目标插入。它保留消息身份且不发出 discarded 通知，因此持久化追加失败时，原轮次仍保持待处理。移动提交后会发出 `agent/inbox/inserted { message }`，供观察新 next-step 输入的消费方使用，但移动不算领取。早于该必需事件的读取方会拒绝会话，避免在过期的队列投影上应用后续 splice。
+`Agent.steerPending(messageId)` 与 `Agent.steerPendingBatch(messageIds)` 用一条必需的 `agent/inbox/moved` 事件，把排队轮次按 FIFO 原子移动到 `next-step` 的头部。每个移动坐标都相对事件前的状态；所有来源删除先于目标插入。它保留消息身份且不发出 discarded 通知，因此持久化追加失败时，原轮次仍保持待处理。移动提交后会发出 `agent/inbox/inserted { message }`，供观察新 next-step 输入的消费方使用，但移动不算领取。当前轮次处于暂停态时，移动会恢复该轮次，让停放的轮次在下一步领取被移动的输入。早于该必需事件的读取方会拒绝会话，避免在过期的队列投影上应用后续 splice。
 
 ### 一个步骤做什么
 

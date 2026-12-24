@@ -3,7 +3,7 @@ import { Context } from '@mutantcat/cordis'
 import AgentRegistry, { type Agent } from '@mutantcat/dsh-agent'
 import SystemPrompt from '@mutantcat/dsh-system-prompt'
 import ToolRuntime, { type ToolRunContext } from '@mutantcat/dsh-tools'
-import SessionStore, { Session, SessionId } from '@mutantcat/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
 import { createScope, scopeOf } from '@mutantcat/dsh-scope'
 import {
@@ -73,11 +73,18 @@ async function createAgent(
     parent?: Context
     meta?: { origin: 'subagent' }
     seed?: readonly import('@mutantcat/dsh-session').SessionEvent[]
+    inheritedEventCount?: number
   } = {},
 ): Promise<Agent & { detach: () => void }> {
   const session = ctx.sessions.prepare(SessionId(`advisor-parent-${++nextAgent}`), {
-    ...options.meta === undefined ? {} : { meta: options.meta },
+    meta: {
+      ...options.meta,
+      ...(options.inheritedEventCount === undefined ? {} : { isSeeded: true }),
+    },
     ...options.seed === undefined ? {} : { seed: options.seed },
+    ...options.inheritedEventCount === undefined
+      ? {}
+      : { inheritedEventCount: SessionLogOffset(options.inheritedEventCount) },
   })
   const agent = { id: session.id, session, options: {} } as unknown as Agent
   const parentScope = options.parent === undefined ? undefined : scopeOf(options.parent)
@@ -260,7 +267,7 @@ describe('advisor', () => {
     const first = await createAgent(ctx)
     await setAdvisor(ctx, first, { provider: 'restored', model: 'advisor' })
     await vi.waitFor(() => {
-      expect(ctx.sessionProjections.stateOf(first.session, 'advisorMode')).toEqual({
+      expect(ctx.sessionProjections.stateOf(first.session, 'advisorMode')).toMatchObject({
         enabled: true,
         model: { provider: 'restored', model: 'advisor' },
       })
@@ -958,9 +965,9 @@ describe('advisor', () => {
     await setAdvisor(ctx, a.agent, { provider: 'a', model: 'advisor-a-new' })
     await vi.waitFor(() => { expect(ctx.tools.get('ask_advisor', scopeOf(a.agent.ctx))).toBeDefined() })
     expect(ctx.sessionProjections.stateOf(a.agent.session, 'advisorMode'))
-      .toEqual({ enabled: true, model: { provider: 'a', model: 'advisor-a-new' } })
+      .toMatchObject({ enabled: true, model: { provider: 'a', model: 'advisor-a-new' } })
     expect(ctx.sessionProjections.stateOf(b.agent.session, 'advisorMode'))
-      .toEqual({ enabled: true, model: { provider: 'b', model: 'advisor-b' } })
+      .toMatchObject({ enabled: true, model: { provider: 'b', model: 'advisor-b' } })
   })
 
   it('installs advisor tools for scoped compositions, ignores unrelated agents, and cleans up disposed agents', async () => {
@@ -989,6 +996,7 @@ describe('advisor', () => {
     const child = await createAgent(ctx, {
       meta: { origin: 'subagent' },
       seed: parent.agent.session.snapshotEvents(),
+      inheritedEventCount: parent.agent.session.snapshotEvents().length,
     })
     expect(ctx.sessionProjections.stateOf(child.session, 'advisorMode')?.enabled).toBe(true)
     expect(ctx.tools.get('ask_advisor', scopeOf(child.ctx))).toBeUndefined()

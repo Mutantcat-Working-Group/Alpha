@@ -16,7 +16,7 @@ import { LocaleRuntime } from '@mutantcat/dsh-client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@mutantcat/dsh-client-store'
 import { RemoteError, TestRemote } from '@mutantcat/dsh-client-test-runtime'
 import type { RemoteResult } from '@mutantcat/dsh-typert-protocol'
-import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode/types'
 import type { SessionCapabilities } from '@mutantcat/dsh-api-session-controller/types'
 import type {
   ModelProviderGroup, ModelSelection, ModelSelectionProjection,

@@ -201,6 +201,10 @@
   width: min(640px, 100%);
   max-height: calc(100vh - 48px);
   border-radius: 12px;
+  /* The body portal does not inherit the dock panel's variables; the dialog
+     itself owns the elevated layer-2 surface that its scrolling content uses. */
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
 
 .editDialog > div:first-child {

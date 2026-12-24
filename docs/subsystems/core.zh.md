@@ -196,7 +196,8 @@ interface Agent {
 
   /**
    * Atomically move queued turns into leading steering in FIFO order, then
-   * wake the driver once after the complete batch is durable.
+   * wake the driver once after the complete batch is durable. A paused
+   * current turn resumes so its next step claims the moved input.
    * @param messageIds - queued turn identities in FIFO order.
    */
   steerPendingBatch(messageIds: readonly MessageId[]): void

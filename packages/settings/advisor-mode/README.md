@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package defines the advisor configuration stored in each Session's `advisor/mode` event and exposed through the `advisorMode` projection. It has no UI or Host runtime dependency.
+This package defines the advisor configuration stored in each Session's `advisor/mode` event and exposed through the `advisorMode` projection. It has no UI or Host runtime dependency. Host writers import `writeAdvisorMode` from `@mutantcat/dsh-advisor-mode/write` to serialize per-Session selections and flush durable storage; clients import shared advisor types from the browser-safe `@mutantcat/dsh-advisor-mode/types` entry and read the projection without importing Host services.
 
 ## Table of Contents
 
@@ -24,7 +24,7 @@ This package defines the advisor configuration stored in each Session's `advisor
 
 <a id="use-this-package"></a>
 
-`enabled` defaults to false. `model` is optional and contains `provider`, `model`, and optional `reasoningEffort`. The advisor route is stored independently of the Session execution selection. The Session Controller resolves the route when advisor mode is enabled and persists changes; disabling preserves the stored route without requiring it to resolve. When a saved reasoning effort is no longer supported by the selected model, enabling advisor mode discards that stale effort and persists the normalized route. Each Session starts with `{ enabled: false }` and restores the latest complete configuration from its log.
+`enabled` defaults to false. `model` is optional and contains `provider`, `model`, and optional `reasoningEffort`. The advisor route is stored independently of the Session execution selection. `writeAdvisorMode` resolves each target against the latest committed configuration and appends only when the value changes. The Session Controller resolves the route when advisor mode is enabled and persists changes; disabling preserves the stored route without requiring it to resolve. When a saved reasoning effort is no longer supported by the selected model, enabling advisor mode discards that stale effort and persists the normalized route. Each Session starts with `{ enabled: false }` and restores the latest complete configuration from its log.
 
 The Agent-scoped advisor runtime provides the `advisorModeCapability` marker. Clients use it to hide advisor controls when the selected Agent composition does not mount that runtime. The Session Controller also rejects enabling advisor mode through the Remote API when the marker is absent.
 

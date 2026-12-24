@@ -343,6 +343,20 @@ describe('ApiSession model selection', () => {
     const untouched = agent(ctx, header('uninstalled-model'))
     expect(agents.consumeSelection(untouched, 'fixture', 'fixture-model', undefined)).toBe(false)
   })
+
+  it('does not append a duplicate selection when the durable route already matches', async () => {
+    const { ctx, agents } = await harness()
+    const live = agent(ctx, header('unchanged-model'))
+    live.session.append('request/header', {
+      header: { config: { provider: 'fixture', model: 'fixture-model' } },
+      reason: 'initial',
+    })
+
+    agents.selectForNextRequest(live, { provider: 'fixture', model: 'fixture-model' })
+
+    expect(live.session.snapshotEvents().filter(event => event.type === 'model/selection')).toEqual([])
+    expect(agents.selectionFor(live).current).toEqual({ provider: 'fixture', model: 'fixture-model' })
+  })
 })
 
 describe('ApiSession create or adoption', () => {

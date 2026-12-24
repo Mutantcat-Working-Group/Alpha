@@ -924,6 +924,81 @@ describe('same-session goal driving', () => {
     expect(requestText(test.adapter.requests[1]!)).toContain('<goal_round>')
   })
 
+  it('makes a reserved round stale when human steering arrives before its claim', async () => {
+    const test = await harness([textResponse('human steering'), textResponse('later goal')])
+    let inserted = false
+    onInboxMessage(test.ctx, test.agent, (message) => {
+      if (message.source.kind !== 'goal' || inserted) return
+      inserted = true
+      test.agent.inbox.append('next-step', createUserMessage({
+        content: [{ type: 'text', text: 'human steering goes first' }],
+        source: { kind: 'user' },
+      }))
+    })
+    test.ctx.goals.create(test.agent, { objective: 'yield to human steering', maxGoalRounds: 1 })
+
+    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(requestText(test.adapter.requests[0]!)).toContain('human steering goes first')
+    expect(requestText(test.adapter.requests[0]!)).not.toContain('<goal_round>')
+    expect(requestText(test.adapter.requests[1]!)).toContain('<goal_round>')
+  })
+
+  it('keeps a reserved round live when non-user step context arrives', async () => {
+    const test = await harness([textResponse('goal with context')])
+    let inserted = false
+    onInboxMessage(test.ctx, test.agent, (message) => {
+      if (message.source.kind !== 'goal' || inserted) return
+      inserted = true
+      test.agent.inbox.append('next-step', createUserMessage({
+        content: [{ type: 'text', text: 'automatic context' }],
+        source: { kind: 'test' },
+      }))
+    })
+    test.ctx.goals.create(test.agent, { objective: 'accept context', maxGoalRounds: 1 })
+
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+
+    expect(goal).toMatchObject({ roundsStarted: 1 })
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(requestText(test.adapter.requests[0]!)).toContain('<goal_round>')
+    expect(requestText(test.adapter.requests[0]!)).toContain('automatic context')
+  })
+
+  it('restores an extra human message instead of mixing it into a reserved goal round', async () => {
+    const test = await harness([textResponse('human reply'), textResponse('goal reply')])
+    const human = createUserMessage({
+      content: [{ type: 'text', text: 'human message rewritten into the goal step' }],
+      source: { kind: 'user' },
+    })
+    let rewritten = false
+    test.ctx.on('agent/pre-step', ({ messages }, next) => {
+      const reserved = messages.find(message =>
+        message.source.kind === 'goal' && message.source.round > 0)
+      if (reserved === undefined || rewritten) return next()
+      rewritten = true
+      return Promise.resolve<PreStepDecision>({
+        kind: 'enter',
+        messages: [...messages, human],
+      })
+    })
+    test.ctx.goals.create(test.agent, { objective: 'do not mix human and goal', maxGoalRounds: 1 })
+
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await test.agent.whenIdle()
+
+    expect(goal).toMatchObject({
+      roundsStarted: 0,
+      blockedReason: { code: 'prompt-rejected' },
+    })
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(requestText(test.adapter.requests[0]!)).toContain('human message rewritten into the goal step')
+    expect(requestText(test.adapter.requests[0]!)).not.toContain('<goal_round>')
+    expect(test.agent.inbox.nextStep).toEqual([])
+    expect(test.agent.inbox.nextTurn).toEqual([])
+  })
+
   it('blocks a queued reservation made stale by a goal edit and continues the new revision', async () => {
     const test = await harness([textResponse('new revision')])
     let edited = false

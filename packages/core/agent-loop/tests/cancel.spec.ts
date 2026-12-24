@@ -2053,6 +2053,42 @@ describe('Agent.wake()', () => {
     await ctx.fiber.dispose()
   })
 
+  it('does not replay a wake latched behind maintenance after keepInbox cancellation', async () => {
+    const adapter = new MockAdapter([textResponse('unexpected after cancel')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cancel-maintenance-wake'), {
+      provider: 'mock',
+      model: 'mock',
+    })
+    agent.inbox.append('next-turn', createUserMessage({
+      content: [{ type: 'text', text: 'preserved queued work' }],
+      source: { kind: 'user' },
+    }))
+    const gate = Promise.withResolvers<undefined>()
+
+    try {
+      const maintenance = agent.runMaintenance(() => gate.promise)
+      agent.wake()
+      agent.cancel({ kind: 'user' }, { keepInbox: true })
+      gate.resolve(undefined)
+      await maintenance
+      await agent.whenIdle()
+
+      expect(adapter.requests).toEqual([])
+      expect(agent.inbox.nextTurn).toHaveLength(1)
+
+      send(agent, 'new wake')
+      await agent.whenIdle()
+      expect(userTexts(agent)).toEqual(['new wake', 'preserved queued work'])
+      expect(adapter.requests).toHaveLength(2)
+    } finally {
+      gate.resolve(undefined)
+      agent.cancel({ kind: 'user' })
+      await agent.whenIdle()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps an in-flight whenIdle waiter pending through maintenance replay', async () => {
     const adapter = new MockAdapter([textResponse('after maintenance')])
     const ctx = await harness(adapter)

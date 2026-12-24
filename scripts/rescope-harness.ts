@@ -115,7 +115,7 @@ const LEGACY_COMPAT_LINES: readonly GuardedLine[] = [
   { file: 'scripts/gen-tsconfig-paths.spec.ts', line: 49, reason: 'asserts the legacy twin beside a hand-written invariant alias' },
   { file: 'scripts/gen-tsconfig-paths.spec.ts', line: 50, reason: 'asserts the legacy twin a generated alias earns' },
   { file: 'scripts/verify-default-product-isolation.ts', line: 135, reason: 'tolerates the external engine packages, which stay in the legacy scope on the registry' },
-  { file: 'packages/session/session-format-v3-to-v4/src/sources.ts', line: 47, reason: 'recognizes the released scope of a historical Session producer identity' },
+  { file: 'packages/session/session-format-v3-to-v4/src/sources.ts', line: 49, reason: 'recognizes the released scope of a historical Session producer identity' },
 ]
 
 /** Every line the substitution skips. */

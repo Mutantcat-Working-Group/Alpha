@@ -169,6 +169,8 @@ export function QueueDock({
   }, [pendingSubmissions, queue])
   const rowCount = queue.length + pendingQueue.length
   const running = useSession(s => s.running)
+  const paused = useSession(s => s.paused)
+  const steerAvailable = running || paused
   const queueMutable = useSession(s => s.subagent === null || s.subagent.address.mode === 'continuable')
   const editVersion = useRef(0)
   const [editing, setEditing] = useState<{
@@ -339,13 +341,13 @@ export function QueueDock({
                       <IconChevronUpOutline14 />
                     </button>
                   </Tooltip>
-                  <Tooltip label={t('queue.steer')} side="bottom" delayMs={500} disabled={!running}>
+                  <Tooltip label={t('queue.steer')} side="bottom" delayMs={500} disabled={!steerAvailable}>
                     <button
                       type="button"
                       className={css.action}
                       aria-label={t('queue.steer')}
-                      title={running ? undefined : t('queue.steer.unavailable')}
-                      disabled={busy !== null || !running}
+                      title={steerAvailable ? undefined : t('queue.steer.unavailable')}
+                      disabled={busy !== null || !steerAvailable}
                       onClick={() => {
                         void applyAction(
                           row.id,

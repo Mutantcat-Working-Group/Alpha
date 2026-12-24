@@ -18,6 +18,7 @@ import type {
 } from '@mutantcat/dsh-llm'
 import SessionStore, { Session } from '@mutantcat/dsh-session'
 import type { SessionId } from '@mutantcat/dsh-session'
+import { advisorSettings } from '@mutantcat/dsh-advisor-mode/write'
 import type { SessionPromptRequest, SessionRequestId } from '../src/types.ts'
 import { ApiSessionAgentController } from '../src/agent.ts'
 import { buildModelCatalog } from '../src/catalog.ts'
@@ -88,7 +89,7 @@ async function harness(logged?: {
   model: string
   reasoningEffort?: ReasoningEffortId
   adapterDefaults?: LlmCallConfigAdapterDefaults
-}): Promise<{
+}, durable: boolean | 'no-writer' = true): Promise<{
   ctx: Context
   agent: Agent
   sessionId: SessionId
@@ -100,6 +101,11 @@ async function harness(logged?: {
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(AgentRegistry)
   ctx.provide('advisorModeCapability', true)
+  if (durable === 'no-writer') {
+    ctx.provide('sessionPersistence', { flushSession: async () => false } as never)
+  } else if (durable) {
+    ctx.provide('sessionPersistence', { flushSession: async () => true } as never)
+  }
   ctx.llm.registerAdapter(['deepseek-official'], new CatalogAdapter('DeepSeek', [
     { provider: 'deepseek-official', id: 'deepseek-chat', name: 'DeepSeek Chat' },
     { provider: 'deepseek-official', id: 'deepseek-reasoner', name: 'DeepSeek Reasoner', description: 'Reasoning model' },
@@ -746,6 +752,73 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('rejects a model selection when the mounted persistence writer reports no active session', async () => {
+    const { ctx, agent, sessionId } = await harness(undefined, 'no-writer')
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+
+    expect(await remote.selectModel(request({
+      sessionId,
+      provider: 'deepseek-official',
+      model: 'private-preview',
+    }))).toMatchObject({
+      ok: false,
+      error: {
+        code: 'gateway/internal',
+        message: expect.stringContaining('no active session durability writer') as string,
+      },
+    })
+    expect(currentSelection(ctx, sessionId)).toEqual({
+      provider: 'deepseek-official',
+      model: 'private-preview',
+      reasoningEffort: 'high',
+    })
+    expect(agent.status).toBe('running')
+    await ctx.fiber.dispose()
+  })
+
+  it('reports a persistence flush failure without interrupting the active Agent', async () => {
+    const { ctx, agent, sessionId } = await harness(undefined, false)
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    ctx.provide('sessionPersistence', {
+      flushSession: async () => { throw new Error('disk unavailable') },
+    } as never)
+
+    expect(await remote.selectModel(request({
+      sessionId,
+      provider: 'deepseek-official',
+      model: 'private-preview',
+    }))).toMatchObject({
+      ok: false,
+      error: { code: 'gateway/internal', message: /disk unavailable/ },
+    })
+    expect(agent.status).toBe('running')
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps listener-only durability compatible when no persistence service is mounted', async () => {
+    const { ctx, sessionId } = await harness(undefined, false)
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    let flushed = 0
+    ctx.on('session/flush', () => { flushed += 1 })
+
+    expect(await remote.selectModel(request({
+      sessionId,
+      provider: 'deepseek-official',
+      model: 'private-preview',
+    }))).toMatchObject({ ok: true })
+    expect(flushed).toBe(1)
+    await ctx.fiber.dispose()
+  })
+
   it('persists isolated advisor routes and validates unavailable models', async () => {
     const { ctx, agent, sessionId } = await harness()
     const other = ctx.sessions.create()
@@ -761,13 +834,38 @@ describe('Web session model selection', () => {
       enabled: true,
       model: { provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'high' },
     })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(first.settings)
-    expect(ctx.sessionProjections.stateOf(other, 'advisorMode')).toEqual({ enabled: false })
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(first.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(other, 'advisorMode'))).toEqual({ enabled: false })
     expect(await remote.setAdvisorMode({
       sessionId,
       settings: { enabled: true, model: { provider: 'missing', model: 'advisor' } },
     })).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(first.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(first.settings)
+    await ctx.fiber.dispose()
+  })
+
+  it('requires a durability writer for advisor mode changes', async () => {
+    const { ctx, agent, sessionId } = await harness(undefined, false)
+    const remote = createSessionTestRemote(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+
+    expect(await remote.setAdvisorMode({
+      sessionId,
+      settings: {
+        enabled: true,
+        model: { provider: 'deepseek-official', model: 'deepseek-reasoner' },
+      },
+    })).toMatchObject({
+      ok: false,
+      error: {
+        code: 'gateway/internal',
+        message: expect.stringContaining('no session durability listener') as string,
+      },
+    })
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')))
+      .toMatchObject({ enabled: true })
     await ctx.fiber.dispose()
   })
 
@@ -783,13 +881,13 @@ describe('Web session model selection', () => {
       settings: { enabled: false, model: stale },
     }))
     expect(disabled.settings).toEqual({ enabled: false, model: stale })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(disabled.settings)
 
     expect(await remote.setAdvisorMode({
       sessionId,
       settings: { enabled: true, model: stale },
     })).toMatchObject({ ok: false, error: { code: 'session/model-unavailable' } })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(disabled.settings)
     await ctx.fiber.dispose()
   })
 
@@ -818,7 +916,7 @@ describe('Web session model selection', () => {
       enabled: true,
       model: { provider: 'mutantcat', model: 'super' },
     })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(enabled.settings)
 
     expect(await remote.setAdvisorMode({
       sessionId,
@@ -827,7 +925,7 @@ describe('Web session model selection', () => {
       ok: false,
       error: { code: 'session/model-unavailable' },
     })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(enabled.settings)
     await ctx.fiber.dispose()
   })
 
@@ -857,7 +955,7 @@ describe('Web session model selection', () => {
         ok: false,
         error: { code: 'session/model-unavailable', message: 'advisor model route fields must be non-empty' },
       })
-      expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+      expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(enabled.settings)
     }
     await ctx.fiber.dispose()
   })
@@ -881,7 +979,7 @@ describe('Web session model selection', () => {
       settings: { enabled: false },
     }))
     expect(disabled.settings).toEqual({ enabled: false, model: enabled.settings.model })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(disabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(disabled.settings)
     await ctx.fiber.dispose()
   })
 
@@ -906,7 +1004,7 @@ describe('Web session model selection', () => {
       ok: false,
       error: { code: 'session/model-unavailable', message: 'advisor mode requires a model' },
     })
-    expect(ctx.sessionProjections.stateOf(agent.session, 'advisorMode')).toEqual(enabled.settings)
+    expect(advisorSettings(ctx.sessionProjections.stateOf(agent.session, 'advisorMode'))).toEqual(enabled.settings)
     await ctx.fiber.dispose()
   })
 

@@ -235,6 +235,15 @@ describe('AgentPresets.compositionInventory', () => {
         rows: [{ entryId: 'beta', moduleName: '../../plugins/contribute.js', enabled: true }],
       },
       {
+        id: 'modes',
+        trust: 'system',
+        isDefault: false,
+        rows: [
+          { entryId: 'advisor', moduleName: '../../plugins/contribute.js', enabled: true },
+          { entryId: 'team', moduleName: '../../plugins/contribute.js', enabled: true },
+        ],
+      },
+      {
         id: 'standard',
         trust: 'system',
         isDefault: false,

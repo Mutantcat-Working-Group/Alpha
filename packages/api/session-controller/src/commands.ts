@@ -8,6 +8,7 @@ import {
   AttachmentAdmissionPart, AttachmentError, FileAttachmentRef, ImageAttachmentRef,
 } from '@mutantcat/dsh-attachment'
 import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import { writeAdvisorMode } from '@mutantcat/dsh-advisor-mode/write'
 import type { FileUploadReceiptId } from '@mutantcat/dsh-client-file-upload/types'
 import type {} from '@mutantcat/dsh-client-file-upload'
 import type {} from '@mutantcat/dsh-agent-presets'
@@ -18,7 +19,7 @@ import {
 } from '@mutantcat/dsh-llm'
 import type { LlmCallConfig, MessageId, MessageSource } from '@mutantcat/dsh-llm'
 import { SessionLogOffset, SessionSeq } from '@mutantcat/dsh-session'
-import type { SessionEvent, SessionHeader, SessionId, UserMessage } from '@mutantcat/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId, UserMessage } from '@mutantcat/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@mutantcat/dsh-session-query'
 import { SessionTitleInvalidError } from '@mutantcat/dsh-session-title'
 import type {} from '@mutantcat/dsh-subagent'
@@ -203,30 +204,12 @@ export class SessionCommandController {
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
+      let resolved: LlmCallConfig
       try {
-        const resolved = await this.resolveModelRoute({
+        resolved = await this.resolveModelRoute({
           provider: request.provider,
           model: request.model,
         }, request.reasoningEffort)
-        this.requireLiveAgent(agent)
-        const selected: AgentModelSelection = {
-          provider: resolved.provider,
-          model: resolved.model,
-          ...(resolved.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: resolved.reasoningEffort }),
-        }
-        this.agents.selectForNextRequest(agent, selected)
-        // The active request keeps its assembled route. Later prompt
-        // assemblies read this selection without cancelling or resuming work.
-        try {
-          await this.ctx.agentDefaultModel.saveSelection(selected)
-        } catch (error) {
-          this.ctx.logger.warn(
-            `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
-          )
-        }
-        return { selected: { ...selected } }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error
         throw new RemoteError(
@@ -235,6 +218,42 @@ export class SessionCommandController {
           { provider: request.provider, model: request.model },
         )
       }
+      this.requireLiveAgent(agent)
+      const selected: AgentModelSelection = {
+        provider: resolved.provider,
+        model: resolved.model,
+        ...(resolved.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: resolved.reasoningEffort }),
+      }
+      this.agents.selectForNextRequest(agent, selected)
+      // The active request keeps its assembled route. Later prompt assemblies
+      // read this selection without cancelling or resuming work.
+      let persisted: boolean
+      try {
+        persisted = await this.flushSessionDurability(agent.session, false)
+      } catch (error) {
+        throw new RemoteError(
+          'gateway/internal',
+          `failed to persist model selection for session "${request.sessionId}": ${String(error)}`,
+          { sessionId: request.sessionId },
+        )
+      }
+      if (!persisted) {
+        throw new RemoteError(
+          'gateway/internal',
+          `model selection for session "${request.sessionId}" was not persisted: this deployment mounts no active session durability writer`,
+          { sessionId: request.sessionId },
+        )
+      }
+      try {
+        await this.ctx.agentDefaultModel.saveSelection(selected)
+      } catch (error) {
+        this.ctx.logger.warn(
+          `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
+        )
+      }
+      return { selected: { ...selected } }
     })
   }
 
@@ -246,9 +265,10 @@ export class SessionCommandController {
   async setAdvisorMode(request: SessionSetAdvisorModeRequest): Promise<SessionSetAdvisorModeValue> {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
+      const input = request.settings
+      let resolvedSettings: AdvisorSettings | undefined
       try {
-        if (request.settings.enabled) this.requireCapability(agent, 'advisor')
-        const input = request.settings
+        if (input.enabled) this.requireCapability(agent, 'advisor')
         if (input.model !== undefined && (
           input.model.provider.trim().length === 0
           || input.model.model.trim().length === 0
@@ -270,7 +290,6 @@ export class SessionCommandController {
             model: '',
           })
         }
-        let settings: AdvisorSettings = { enabled: input.enabled }
         if (input.model !== undefined) {
           if (input.enabled) {
             const route = {
@@ -281,7 +300,7 @@ export class SessionCommandController {
               route,
               input.model.reasoningEffort,
             )
-            settings = {
+            resolvedSettings = {
               enabled: true,
               model: {
                 provider: resolved.provider,
@@ -295,7 +314,7 @@ export class SessionCommandController {
           else {
             // Disabling keeps the stored route so re-enabling can restore it,
             // without requiring that retired or unconfigured route to resolve.
-            settings = {
+            resolvedSettings = {
               enabled: false,
               model: {
                 provider: input.model.provider,
@@ -306,18 +325,7 @@ export class SessionCommandController {
               },
             }
           }
-          this.requireLiveAgent(agent)
         }
-        else if (!input.enabled) {
-          const current = this.ctx.sessionProjections.stateOf(agent.session, 'advisorMode')
-          settings = {
-            enabled: false,
-            ...(current?.model === undefined ? {} : { model: { ...current.model } }),
-          }
-        }
-        this.requireLiveAgent(agent)
-        agent.session.appendIgnorable('advisor/mode', settings)
-        return { settings }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error
         throw new RemoteError(
@@ -326,6 +334,40 @@ export class SessionCommandController {
           { provider: request.settings.model?.provider ?? '', model: request.settings.model?.model ?? '' },
         )
       }
+      let settings: AdvisorSettings
+      try {
+        const result = await writeAdvisorMode(
+          agent.session,
+          {
+            flush: session => this.flushSessionDurability(session, true),
+          },
+          this.ctx.sessionProjections,
+          (current) => {
+            this.requireLiveAgent(agent)
+            if (resolvedSettings !== undefined) return resolvedSettings
+            return {
+              enabled: false,
+              ...(current.model === undefined ? {} : { model: { ...current.model } }),
+            }
+          },
+        )
+        if (!result.participated) {
+          throw new RemoteError(
+            'gateway/internal',
+            `advisor mode for session "${request.sessionId}" was not persisted: this deployment mounts no session durability listener`,
+            { sessionId: request.sessionId },
+          )
+        }
+        settings = result.settings
+      } catch (error) {
+        if (remoteErrorOf(error) !== undefined) throw error
+        throw new RemoteError(
+          'gateway/internal',
+          `failed to persist advisor mode for session "${request.sessionId}": ${String(error)}`,
+          { sessionId: request.sessionId },
+        )
+      }
+      return { settings }
     })
   }
 
@@ -352,14 +394,7 @@ export class SessionCommandController {
       const result = await writeCollaborationMode(
         agent.session,
         {
-          flush: async (session) => {
-            const persistence = this.ctx.get('sessionPersistence')
-            if (persistence === undefined) return false
-            const durable = await persistence.flushSession(session.id)
-            if (!durable) return false
-            await this.ctx.sessions.flush(session)
-            return durable
-          },
+          flush: session => this.flushSessionDurability(session, true),
         },
         this.ctx.sessionProjections,
         () => mode,
@@ -713,7 +748,8 @@ export class SessionCommandController {
       throw new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', { itemId: request.itemId })
     }
     const { target, message } = located
-    if (request.action.kind === 'steer' && (target !== 'next-turn' || agent.status !== 'running')) {
+    if (request.action.kind === 'steer'
+      && (target !== 'next-turn' || (agent.status !== 'running' && agent.status !== 'paused'))) {
       throw new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId: request.itemId })
     }
     switch (request.action.kind) {
@@ -804,7 +840,7 @@ export class SessionCommandController {
         itemId: missing,
       }))
     }
-    if (agent.status !== 'running') {
+    if (agent.status !== 'running' && agent.status !== 'paused') {
       return Promise.reject(new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId }))
     }
     agent.steerPendingBatch(request.itemIds)
@@ -904,6 +940,28 @@ export class SessionCommandController {
         { sessionId: agent.id },
       )
     }
+  }
+
+  /**
+   * Confirm a Session mutation through the mounted persistence writer, then
+   * run Session flush listeners. A deployment without a persistence service
+   * keeps the listener barrier when the caller permits it; a mounted writer
+   * that reports no active handle always fails the durability check.
+   * @param session - live Session whose mutation must become durable.
+   * @param requireWriter - whether the absence of a persistence writer is fatal.
+   * @returns whether the durability barrier succeeded.
+   */
+  private async flushSessionDurability(session: Session, requireWriter: boolean): Promise<boolean> {
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence === undefined) {
+      if (requireWriter) return false
+      await this.ctx.sessions.flush(session)
+      return true
+    }
+    const durable = await persistence.flushSession(session.id)
+    if (!durable) return false
+    await this.ctx.sessions.flush(session)
+    return true
   }
 
   /**

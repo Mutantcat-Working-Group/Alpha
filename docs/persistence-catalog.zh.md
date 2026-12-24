@@ -176,7 +176,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 'advisor/mode': AdvisorSettings
 ```
 
-来源：[`packages/settings/advisor-mode/src/index.ts:59`](../packages/settings/advisor-mode/src/index.ts)
+来源：[`packages/settings/advisor-mode/src/types.ts:24`](../packages/settings/advisor-mode/src/types.ts)
 
 ### `agent/*`
 
@@ -1867,7 +1867,7 @@ SHA-256: `b0b0ac5a16696419d87f857323188a4a995719b02f54330b37db3a47139455f7`
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
-| `data` | 必需 | [`packages/settings/advisor-mode/src/index.ts#AdvisorSettings`](#persistence-type-packagessettingsadvisor-modesrcindextsadvisorsettings) |
+| `data` | 必需 | [`packages/settings/advisor-mode/src/types.ts#AdvisorSettings`](#persistence-type-packagessettingsadvisor-modesrctypestsadvisorsettings) |
 | `ignorable` | 可选 | `true` |
 | `seq` | 必需 | `number` |
 | `time` | 必需 | `number` |
@@ -5755,7 +5755,7 @@ SHA-256: `9d80129e13edfb6feb03ed327e6085c6ef60b97ad074244b2f5fd4667424a6a4`
 
 SHA-256: `f09e5e7acf5ff5ccd193ff2eeec015fa2ff7c29d98bc465f8c3302058d47e29b`
 
-来源：[`packages/api/session-controller/src/types.ts:87`](../packages/api/session-controller/src/types.ts) · [`packages/settings/advisor-mode/src/index.ts:15`](../packages/settings/advisor-mode/src/index.ts)
+来源：[`packages/api/session-controller/src/types.ts:87`](../packages/api/session-controller/src/types.ts) · [`packages/settings/advisor-mode/src/types.ts:4`](../packages/settings/advisor-mode/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -7119,13 +7119,13 @@ SHA-256: `30d5a537b296685770b1241c4b4bbde19d5a31ff81aa23df73fab5e90b8fc65f`
 - [`event:session/title.data.source.variant-1`](#persistence-type-eventsessiontitledatasourcevariant-1)
 - [`packages/interaction/commands/src/types.ts#CommandSource`](#persistence-type-packagesinteractioncommandssrctypestscommandsource)
 
-<a id="persistence-type-packagessettingsadvisor-modesrcindextsadvisorsettings"></a>
+<a id="persistence-type-packagessettingsadvisor-modesrctypestsadvisorsettings"></a>
 
-### `packages/settings/advisor-mode/src/index.ts#AdvisorSettings`
+### `packages/settings/advisor-mode/src/types.ts#AdvisorSettings`
 
 SHA-256: `683dc683c007753148510717714a84c950451cf544ea5326a7ac53c593d8f772`
 
-来源：[`packages/settings/advisor-mode/src/index.ts:25`](../packages/settings/advisor-mode/src/index.ts)
+来源：[`packages/settings/advisor-mode/src/types.ts:14`](../packages/settings/advisor-mode/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

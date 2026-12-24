@@ -361,8 +361,16 @@ export class ApiSessionAgentController {
    * @param selection - validated selection to record and apply.
    */
   selectForNextRequest(agent: Agent, selection: AgentModelSelection): void {
-    agent.session.append('model/selection', selection)
-    this.selectionFor(agent).current = selection
+    const installed = this.selectionFor(agent)
+    const state = this.ctx.sessionProjections.stateOf(agent.session, 'modelSelection')
+    const current = state?.pending ?? state?.lastUsed
+    if (current === null || current === undefined
+      || current.provider !== selection.provider
+      || current.model !== selection.model
+      || current.reasoningEffort !== selection.reasoningEffort) {
+      agent.session.append('model/selection', selection)
+    }
+    installed.current = selection
   }
 
   /**

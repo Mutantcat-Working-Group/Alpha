@@ -12,7 +12,7 @@ import { RemoteError, remoteErrorOf, type RemoteResult, type TypertClientRemote 
 import type { ObservableSnapshot, SnapshotStore } from '@mutantcat/dsh-client-store'
 import { createSnapshotStore } from '@mutantcat/dsh-client-store'
 import type { ModelCatalogDirectory } from './catalog.ts'
-import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode/types'
 import type { SessionSetAdvisorModeRequest } from '@mutantcat/dsh-api-session-controller/types'
 import type { CollaborationMode, CollaborationModeProjection } from '@mutantcat/dsh-collaboration-mode/types'
 import type {
@@ -87,10 +87,12 @@ export class ModelDirectory {
   private collaborationGeneration = 0
   private capabilitiesGeneration = 0
   private collaborationProjectionEpoch = 0
+  private selectionProjectionEpoch = 0
   private confirmedCollaboration: CollaborationModeProjection | undefined
   private disposed = false
   private resolved = false
   private lastAdvisorProjection: AdvisorSettings | undefined
+  private lastSelectionProjection: ModelSelectionProjection | undefined
   /**
    * Selection the Host accepted over the wire, shown before the durable
    * projection reports it. The frame carrying the same value arrives later
@@ -127,6 +129,7 @@ export class ModelDirectory {
   ) {
     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
+    this.lastSelectionProjection = modelSelectionProjection(projected.getSnapshot())
     this.lastAdvisorProjection = advisorProjected.getSnapshot() as AdvisorSettings | undefined
     this.unsubscribeAdvisor = advisorProjected.subscribe(() => { this.syncAdvisor() })
     this.lastCollaborationProjection = collaborationModeProjection(collaborationProjected?.getSnapshot())
@@ -160,6 +163,13 @@ export class ModelDirectory {
   /** Refresh controls from this exact Agent composition. */
   private async loadCapabilities(): Promise<void> {
     const generation = ++this.capabilitiesGeneration
+    // A preset can remove a capability while the refreshed RPC is in flight.
+    // Never leave the previous preset's controls active in the meantime.
+    this.store.update((state) => {
+      state.advisorAvailable = false
+      state.teamAvailable = false
+      state.swarmAvailable = false
+    })
     try {
       const result = await this.sessions.capabilities({ sessionId: this.sessionId })
       if (this.disposed || generation !== this.capabilitiesGeneration || !result.ok) return
@@ -306,6 +316,7 @@ export class ModelDirectory {
   private async submit(selection: ModelSelection): Promise<RemoteResult<void>> {
     this.assertAvailable()
     const generation = ++this.generation
+    const projectionEpoch = this.selectionProjectionEpoch
     this.store.update((s) => { s.status = 'selecting'; s.error = null })
     let result: Awaited<ReturnType<typeof this.sessions.selectModel>>
     try {
@@ -343,6 +354,11 @@ export class ModelDirectory {
       })
       return result
     }
+    if (projectionEpoch !== this.selectionProjectionEpoch) {
+      this.store.update((s) => { s.status = 'ready'; s.error = null })
+      this.syncInputs()
+      return { ok: true, value: undefined }
+    }
     this.confirmed = { ...result.value.selected }
     this.store.update((s) => { s.status = 'ready'; s.error = null })
     this.syncInputs()
@@ -356,6 +372,7 @@ export class ModelDirectory {
     if (this.disposed) return
     ++this.capabilitiesGeneration
     ++this.generation
+    ++this.selectionProjectionEpoch
     ++this.advisorSequence
     ++this.advisorEpoch
     ++this.advisorGeneration
@@ -375,6 +392,7 @@ export class ModelDirectory {
     this.lastCollaborationProjection = collaborationModeProjection(this.collaborationProjected?.getSnapshot())
       ?? OFF_COLLABORATION
     this.lastAdvisorProjection = this.advisorProjected.getSnapshot() as AdvisorSettings | undefined
+    this.lastSelectionProjection = modelSelectionProjection(this.projected.getSnapshot())
     this.store.update((state) => {
       if (state.status === 'selecting') state.status = 'idle'
       state.error = null
@@ -391,12 +409,14 @@ export class ModelDirectory {
     this.disposed = true
     ++this.capabilitiesGeneration
     ++this.generation
+    ++this.selectionProjectionEpoch
     ++this.advisorSequence
     ++this.advisorEpoch
     ++this.advisorGeneration
     ++this.collaborationGeneration
     this.confirmedAdvisor = undefined
     this.confirmedCollaboration = undefined
+    this.confirmed = null
     this.store.update((state) => {
       state.collaboration = OFF_COLLABORATION
       state.collaborationPending = false
@@ -418,12 +438,21 @@ export class ModelDirectory {
     if (this.disposed) return
     const catalog = this.catalog.store.getSnapshot()
     const projected = modelSelectionProjection(this.projected.getSnapshot())
+    const nextChanged = !sameSelection(
+      this.lastSelectionProjection?.next ?? null,
+      projected?.next ?? null,
+    )
+    this.lastSelectionProjection = projected
     // The durable projection is the record of what the Session will request; a
     // wire confirmation stands in only until that record reports the same route.
-    if (this.confirmed !== null && projected !== undefined
-      && sameSelection(projected.next, this.confirmed)) {
-      this.confirmed = null
+    if (this.confirmed !== null) {
+      const caughtUp = projected !== undefined && sameSelection(projected.next, this.confirmed)
+      // Only a different next-request value supersedes a local confirmation.
+      // A completed request updates lastUsed while next may still name the
+      // route the user just selected.
+      if (caughtUp || nextChanged) this.confirmed = null
     }
+    if (nextChanged) this.selectionProjectionEpoch += 1
     const confirmed = this.confirmed
     if (catalog.status !== 'ready' || catalog.value === null || projected === undefined) {
       if (confirmed !== null) {

@@ -125,7 +125,9 @@ export class ScheduleRuntime {
         if (persistence === undefined || !await persistence.flushSession(resolved.agent.session.id)) {
           throw new Error('Session persistence did not acknowledge the reminder')
         }
-        await this.ctx.sessions.flush(resolved.agent.session)
+        if (!await this.ctx.sessions.flush(resolved.agent.session)) {
+          throw new Error('Session flush listeners did not acknowledge the reminder')
+        }
         const deliveredAt = new Date(Date.now()).toISOString()
         if (!isRecurringScheduleRecord(task.record)) {
           await this.commit({

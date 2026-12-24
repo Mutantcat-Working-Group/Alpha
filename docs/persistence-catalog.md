@@ -174,7 +174,7 @@ Sources: [`packages/core/session/src/types.ts:440`](../packages/core/session/src
 'advisor/mode': AdvisorSettings
 ```
 
-Source: [`packages/settings/advisor-mode/src/index.ts:59`](../packages/settings/advisor-mode/src/index.ts)
+Source: [`packages/settings/advisor-mode/src/types.ts:24`](../packages/settings/advisor-mode/src/types.ts)
 
 ### `agent/*`
 
@@ -1865,7 +1865,7 @@ SHA-256: `b0b0ac5a16696419d87f857323188a4a995719b02f54330b37db3a47139455f7`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`packages/settings/advisor-mode/src/index.ts#AdvisorSettings`](#persistence-type-packagessettingsadvisor-modesrcindextsadvisorsettings) |
+| `data` | required | [`packages/settings/advisor-mode/src/types.ts#AdvisorSettings`](#persistence-type-packagessettingsadvisor-modesrctypestsadvisorsettings) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |
@@ -5753,7 +5753,7 @@ SHA-256: `9d80129e13edfb6feb03ed327e6085c6ef60b97ad074244b2f5fd4667424a6a4`
 
 SHA-256: `f09e5e7acf5ff5ccd193ff2eeec015fa2ff7c29d98bc465f8c3302058d47e29b`
 
-Sources: [`packages/api/session-controller/src/types.ts:87`](../packages/api/session-controller/src/types.ts) · [`packages/settings/advisor-mode/src/index.ts:15`](../packages/settings/advisor-mode/src/index.ts)
+Sources: [`packages/api/session-controller/src/types.ts:87`](../packages/api/session-controller/src/types.ts) · [`packages/settings/advisor-mode/src/types.ts:4`](../packages/settings/advisor-mode/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -7117,13 +7117,13 @@ One of:
 - [`event:session/title.data.source.variant-1`](#persistence-type-eventsessiontitledatasourcevariant-1)
 - [`packages/interaction/commands/src/types.ts#CommandSource`](#persistence-type-packagesinteractioncommandssrctypestscommandsource)
 
-<a id="persistence-type-packagessettingsadvisor-modesrcindextsadvisorsettings"></a>
+<a id="persistence-type-packagessettingsadvisor-modesrctypestsadvisorsettings"></a>
 
-### `packages/settings/advisor-mode/src/index.ts#AdvisorSettings`
+### `packages/settings/advisor-mode/src/types.ts#AdvisorSettings`
 
 SHA-256: `683dc683c007753148510717714a84c950451cf544ea5326a7ac53c593d8f772`
 
-Sources: [`packages/settings/advisor-mode/src/index.ts:25`](../packages/settings/advisor-mode/src/index.ts)
+Sources: [`packages/settings/advisor-mode/src/types.ts:14`](../packages/settings/advisor-mode/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

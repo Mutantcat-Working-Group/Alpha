@@ -59,7 +59,7 @@ describe('Release app workflow', () => {
 
   it('creates a missing release before any package uploads artifacts', () => {
     const prepare = prepareReleaseJob()
-    expect(prepare.outputs).toMatchObject({ source_ref: '${{ github.sha }}' })
+    expect(prepare.outputs).toMatchObject({ source_ref: '${{ steps.release.outputs.source_ref }}' })
     const steps = jobSteps(prepare, 'prepare-release')
     const ensure = stepNamed(steps, 'Ensure the GitHub release exists')
     expect(ensure.env).toMatchObject({
@@ -74,7 +74,35 @@ describe('Release app workflow', () => {
     expect(packageJob().needs).toBe('prepare-release')
   })
 
-  it('builds the dispatched commit and uploads to the tag resolved by the preparation job', () => {
+  it('checks out the complete tagged history before validating the release commit', () => {
+    const prepare = prepareReleaseJob()
+    const steps = jobSteps(prepare, 'prepare-release')
+    const checkout = stepUsing(steps, 'actions/checkout@')
+    expect(stepInput(checkout, 'ref')).toBe('${{ github.sha }}')
+    expect(stepInput(checkout, 'fetch-depth')).toBe(0)
+    expect(stepInput(checkout, 'persist-credentials')).toBe(false)
+    expect(stepInput(checkout, 'clean')).toBe(true)
+
+    const resolve = stepNamed(steps, 'Resolve the release tag')
+    expect(resolve.run).toContain('git rev-parse --verify')
+    expect(resolve.run).toContain('source_ref=')
+
+    const verify = stepNamed(steps, 'Verify the release tag commit and version')
+    expect(verify.run).toContain('git checkout --detach')
+    expect(verify.run).toContain('$SOURCE_REF')
+    for (const manifest of [
+      'package.json',
+      'apps/desktop/package.json',
+      'apps/desktop/src-tauri/tauri.conf.json',
+      'apps/desktop/src-tauri/Cargo.toml',
+      'apps/desktop/src-tauri/Cargo.lock',
+    ]) {
+      expect(verify.run).toContain(manifest)
+    }
+    expect(verify.run).toContain('alpha-desktop')
+  })
+
+  it('builds the tag commit and uploads to the tag resolved by the preparation job', () => {
     const steps = packageSteps()
     const checkout = stepUsing(steps, 'actions/checkout@')
     expect(stepInput(checkout, 'ref')).toBe('${{ needs.prepare-release.outputs.source_ref }}')
@@ -118,11 +146,11 @@ describe('Release app workflow', () => {
  * @param key - Input name to read.
  * @returns Input value as YAML parsed it.
  */
-function stepInput(step: Record<string, unknown>, key: string): string | boolean {
+function stepInput(step: Record<string, unknown>, key: string): string | boolean | number {
   const inputs: unknown = step.with
   if (!isRecord(inputs)) throw new TypeError('every action step must declare inputs')
   const value: unknown = inputs[key]
-  if (typeof value !== 'string' && typeof value !== 'boolean') {
+  if (typeof value !== 'string' && typeof value !== 'boolean' && typeof value !== 'number') {
     throw new TypeError(`every action step must declare the ${key} input`)
   }
   return value

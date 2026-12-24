@@ -11,7 +11,7 @@ import type { SessionProjectionMap } from '@mutantcat/dsh-session-projection/typ
 import type { JobId } from '@mutantcat/dsh-jobs/brand'
 import type { JsonValue } from '@mutantcat/dsh-util-values'
 import type { WorkspaceId } from '@mutantcat/dsh-workspace/types'
-import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode'
+import type { AdvisorSettings } from '@mutantcat/dsh-advisor-mode/types'
 
 declare module '@mutantcat/dsh-session-projection/types' {
   interface SessionProjectionStateMap {

@@ -13,6 +13,7 @@ type SessionWireOverrides = Pick<SessionWire, 'selectModel' | 'setAdvisorMode'> 
 const SESSION = SessionId('session-1')
 const FLASH = { provider: 'deepseek-official', model: 'deepseek-v4-flash' }
 const PRO = { provider: 'deepseek-official', model: 'deepseek-v4-pro' }
+const MINI = { provider: 'deepseek-official', model: 'deepseek-v4-mini' }
 const CATALOG: ModelCatalog = {
   default: null,
   routableProviders: ['deepseek-official'],
@@ -189,6 +190,92 @@ describe('ModelDirectory', () => {
     expect(result.ok).toBe(true)
     expect(selectModel).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION, ...PRO })
     expect(dir.store.getSnapshot().current).toEqual(PRO)
+  })
+
+  it('adopts an external model projection that supersedes a pending local confirmation', async () => {
+    const projected = createSnapshotStore<unknown>({ lastUsed: PRO, next: PRO })
+    const dir = directory(projected, undefined, {
+      selectModel: vi.fn(async () => ({ ok: true as const, value: { selected: FLASH } })),
+      setAdvisorMode: vi.fn(),
+    })
+    await dir.select(FLASH)
+    expect(dir.store.getSnapshot().current).toEqual(FLASH)
+
+    projected.set({ lastUsed: FLASH, next: MINI })
+    expect(dir.store.getSnapshot().current).toEqual(MINI)
+  })
+
+  it('does not let a late model response overwrite an external projection update', async () => {
+    const projected = createSnapshotStore<unknown>({ lastUsed: PRO, next: PRO })
+    const pending = Promise.withResolvers<{ ok: true; value: { selected: typeof FLASH } }>()
+    const dir = directory(projected, undefined, {
+      selectModel: vi.fn(() => pending.promise),
+      setAdvisorMode: vi.fn(),
+    })
+
+    const operation = dir.select(FLASH)
+    await Promise.resolve()
+    projected.set({ lastUsed: FLASH, next: MINI })
+    pending.resolve({ ok: true, value: { selected: FLASH } })
+    await operation
+
+    expect(dir.store.getSnapshot().current).toEqual(MINI)
+  })
+
+  it('keeps a pending local confirmation when only lastUsed advances', async () => {
+    const projected = createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH })
+    const pending = Promise.withResolvers<{ ok: true; value: { selected: typeof PRO } }>()
+    const dir = directory(projected, undefined, {
+      selectModel: vi.fn(() => pending.promise),
+      setAdvisorMode: vi.fn(),
+    })
+
+    const operation = dir.select(PRO)
+    await Promise.resolve()
+    projected.set({ lastUsed: PRO, next: FLASH })
+    pending.resolve({ ok: true, value: { selected: PRO } })
+    await operation
+
+    expect(dir.store.getSnapshot().current).toEqual(PRO)
+  })
+
+  it('ignores a duplicate model projection notification while a confirmation is pending', async () => {
+    const projected = createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH })
+    const dir = directory(projected)
+    await dir.select(PRO)
+    projected.set({ lastUsed: FLASH, next: FLASH })
+    expect(dir.store.getSnapshot().current).toEqual(PRO)
+  })
+
+  it('clears capability controls when a refreshed capability request fails or is rejected', async () => {
+    const capabilities = vi.fn()
+      .mockResolvedValueOnce({ ok: true, value: { advisor: true, team: true, swarm: true } })
+      .mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/internal', 'offline', {}) })
+      .mockRejectedValueOnce(new Error('disconnected'))
+    const preset = createSnapshotStore<unknown>('standard')
+    const dir = new ModelDirectory(
+      {
+        selectModel: vi.fn(), setAdvisorMode: vi.fn(), capabilities,
+        setCollaborationMode: vi.fn(),
+      },
+      SESSION, () => true, readyCatalog(),
+      createSnapshotStore<unknown>({ lastUsed: FLASH, next: FLASH }),
+      createSnapshotStore<unknown>({ enabled: false }),
+      undefined, preset,
+    )
+    await vi.waitFor(() => { expect(dir.store.getSnapshot().advisorAvailable).toBe(true) })
+    preset.set('next')
+    await vi.waitFor(() => {
+      expect(capabilities).toHaveBeenCalledTimes(2)
+      expect(dir.store.getSnapshot()).toMatchObject({
+        advisorAvailable: false, teamAvailable: false, swarmAvailable: false,
+      })
+    })
+    preset.set('last')
+    await vi.waitFor(() => { expect(capabilities).toHaveBeenCalledTimes(3) })
+    expect(dir.store.getSnapshot()).toMatchObject({
+      advisorAvailable: false, teamAvailable: false, swarmAvailable: false,
+    })
   })
 
   it('confirms advisor settings until the session projection catches up', async () => {

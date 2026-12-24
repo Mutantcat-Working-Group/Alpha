@@ -385,6 +385,8 @@ export function apply(ctx: Context): void {
     const preserved = submitted.length === 1 && reserved !== undefined && reservationValid
       && decision.kind === 'enter' && finalGoals.length === 1
       && isDeepStrictEqual(finalGoals[0], reserved)
+      && !decision.messages.some(message =>
+        message.id !== reserved.id && message.source.kind === 'user')
       && decision.startsRequestSeries === true
     if (preserved) return
 
@@ -621,7 +623,9 @@ export function apply(ctx: Context): void {
     })
 
     ctx.on('agent/inbox/inserted', ({ agent, message }) => {
-      if (!agent.inbox.nextTurn.some(candidate => candidate.id === message.id)) return
+      const nextTurn = agent.inbox.nextTurn.some(candidate => candidate.id === message.id)
+      const nextStep = agent.inbox.nextStep.some(candidate => candidate.id === message.id)
+      if (!nextTurn && !nextStep) return
       const state = liveStateFor(agent)
       if (state === undefined) return
       const attempt = state.attempt
@@ -634,7 +638,7 @@ export function apply(ctx: Context): void {
             ctx.logger.warn(`goal-round-driver: could not remove cloned round for agent "${agent.id}": ${renderThrown(error)}`)
           }
         }
-        attempt.stale = true
+        if (nextTurn || message.source.kind === 'user') attempt.stale = true
       }
     })
     ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {

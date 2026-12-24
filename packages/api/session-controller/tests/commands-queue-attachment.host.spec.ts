@@ -467,6 +467,25 @@ describe('Session queue commands', () => {
     await ctx.fiber.dispose()
   })
 
+  it('steers queued messages while the current turn is paused', async () => {
+    const { ctx, controller, agent, inbox, steerPending, steerPendingBatch } = await commandHarness('continuable')
+    const first = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
+    const second = createUserMessage({ content: [{ type: 'text', text: 'second' }], source: { kind: 'user' } })
+    inbox.append('next-turn', first)
+    inbox.append('next-turn', second)
+    Object.assign(agent, { status: 'paused' })
+
+    expect(await controller.updateQueue({
+      sessionId: agent.id, itemId: first.id, action: { kind: 'steer' },
+    })).toEqual({ accepted: true })
+    expect(await controller.steerQueue({
+      sessionId: agent.id, itemIds: [second.id],
+    })).toEqual({ accepted: true })
+    expect(steerPending).toHaveBeenCalledWith(first.id)
+    expect(steerPendingBatch).toHaveBeenCalledWith([second.id])
+    await ctx.fiber.dispose()
+  })
+
   it('rejects duplicate batch ids before reading queue state', async () => {
     const { ctx, controller, agent, inbox, steerPendingBatch } = await commandHarness('continuable')
     const queued = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })

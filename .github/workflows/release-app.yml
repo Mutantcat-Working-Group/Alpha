@@ -29,10 +29,16 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
-      # A tag push builds the tagged commit. A manual publication builds the
-      # dispatched commit while attaching its artifacts to the requested tag.
-      source_ref: ${{ github.sha }}
+      # Packaging always builds the exact commit the release tag names.
+      source_ref: ${{ steps.release.outputs.source_ref }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: true
+
       - name: Resolve the release tag
         id: release
         shell: bash
@@ -45,7 +51,44 @@ jobs:
             echo "::error::expected a release tag such as v1.0.20261121, got '$tag'"
             exit 1
           fi
+          if ! source_ref="$(git rev-parse --verify "${tag}^{commit}" 2>/dev/null)"; then
+            echo "::error::release tag '$tag' does not exist"
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "source_ref=$source_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the release tag commit and version
+        shell: bash
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          SOURCE_REF: ${{ steps.release.outputs.source_ref }}
+        run: |
+          set -euo pipefail
+          git checkout --detach "$SOURCE_REF"
+          expected="${TAG#v}"
+          for manifest in package.json apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json; do
+            actual="$(node -p "require('./${manifest}').version")"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::${manifest} version '$actual' does not match release tag '$TAG' (expected '$expected')"
+              exit 1
+            fi
+          done
+          cargo_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' apps/desktop/src-tauri/Cargo.toml | head -n 1)"
+          if [[ "$cargo_version" != "$expected" ]]; then
+            echo "::error::apps/desktop/src-tauri/Cargo.toml version '$cargo_version' does not match release tag '$TAG' (expected '$expected')"
+            exit 1
+          fi
+          cargo_lock_version="$(awk '
+            /^\[\[package\]\]$/ { in_package = 1; name = ""; version = ""; next }
+            in_package && /^name = / { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name); next }
+            in_package && /^version = / { version = $0; sub(/^version = "/, "", version); sub(/"$/, "", version); next }
+            in_package && name == "alpha-desktop" && version != "" { print version; exit }
+          ' apps/desktop/src-tauri/Cargo.lock)"
+          if [[ "$cargo_lock_version" != "$expected" ]]; then
+            echo "::error::apps/desktop/src-tauri/Cargo.lock alpha-desktop version '$cargo_lock_version' does not match release tag '$TAG' (expected '$expected')"
+            exit 1
+          fi
 
       # A tag only publishes source. Create its Release up front so every target
       # can upload, and so a dropped release event cannot strand the tag.

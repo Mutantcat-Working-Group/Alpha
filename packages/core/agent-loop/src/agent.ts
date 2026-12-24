@@ -287,6 +287,13 @@ export class ReactLoopAgent implements Agent {
     }
     this.leftoverQueueLeads = false
     this.leftoverQueueLeadId = wakingAfterStop ? messageIds[0] : undefined
+    if (this.phase.kind === 'running' && this.phase.paused) {
+      this.phase.paused = false
+      const gate = this.pauseGate
+      this.pauseGate = null
+      gate?.resolve()
+      this.dispatch.emit('agent/status', { status: 'running' })
+    }
     this.wakeDriver(wakingAfterStop)
   }
 
@@ -309,6 +316,10 @@ export class ReactLoopAgent implements Agent {
         this.phase.cancelStarted = true
         this.phase.abortKeepInbox = keepInbox
         this.phase.inboxPreserved = keepInbox
+        // A wake latched behind maintenance or an earlier stopping activity
+        // belongs to the activity being cancelled. Preserved inbox work stays
+        // queued, but it must not start a replacement turn on its own.
+        this.phase.wakeRequested = false
       } else {
         // Later cancellations may revoke preservation, never restore input
         // that an earlier cancellation in this abort generation cleared.

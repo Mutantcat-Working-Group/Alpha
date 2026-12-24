@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本包定义存储在各 Session 的 `advisor/mode` 事件中、并通过 `advisorMode` 投影公开的顾问配置，不依赖 UI 或 Host 运行时。
+本包定义存储在各 Session 的 `advisor/mode` 事件中、并通过 `advisorMode` 投影公开的顾问配置，不依赖 UI 或 Host 运行时。Host 写入方从 `@mutantcat/dsh-advisor-mode/write` 导入 `writeAdvisorMode`，按会话串行化选择并刷新持久存储；客户端从浏览器安全的 `@mutantcat/dsh-advisor-mode/types` 入口导入共享顾问类型并读取投影，无需导入 Host 服务。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 
-`enabled` 默认为 false。可选 `model` 包含 `provider`、`model` 与可选 `reasoningEffort`。顾问路由独立于 Session 执行选择存储。Session Controller 在开启顾问模式时解析路由并持久化修改；关闭时会保留已存路由，不要求该路由仍可解析。如果保存的推理强度不再受所选模型支持，开启顾问模式会丢弃这个过期强度并持久化规范化后的路由。每个 Session 从 `{ enabled: false }` 开始，并从日志恢复最新完整配置。
+`enabled` 默认为 false。可选 `model` 包含 `provider`、`model` 与可选 `reasoningEffort`。顾问路由独立于 Session 执行选择存储。`writeAdvisorMode` 根据最新已提交配置计算每次目标，仅在值发生变化时追加事件。Session Controller 在开启顾问模式时解析路由并持久化修改；关闭时会保留已存路由，不要求该路由仍可解析。如果保存的推理强度不再受所选模型支持，开启顾问模式会丢弃这个过期强度并持久化规范化后的路由。每个 Session 从 `{ enabled: false }` 开始，并从日志恢复最新完整配置。
 
 Agent 作用域的顾问运行时提供 `advisorModeCapability` 标记。客户端用它在所选 Agent 组合未挂载该运行时的时候隐藏顾问控件。标记缺失时，Session Controller 也会拒绝通过 Remote API 启用顾问模式。
 

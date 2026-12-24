@@ -58644,10 +58644,10 @@
         ]
       },
       "names": [
-        "packages/settings/advisor-mode/src/index.ts#AdvisorSettings"
+        "packages/settings/advisor-mode/src/types.ts#AdvisorSettings"
       ],
       "sources": [
-        "packages/settings/advisor-mode/src/index.ts:25"
+        "packages/settings/advisor-mode/src/types.ts:14"
       ]
     },
     {
@@ -96685,11 +96685,11 @@
       },
       "names": [
         "packages/api/session-controller/src/types.ts#ModelSelection",
-        "packages/settings/advisor-mode/src/index.ts#AdvisorModelSelection"
+        "packages/settings/advisor-mode/src/types.ts#AdvisorModelSelection"
       ],
       "sources": [
         "packages/api/session-controller/src/types.ts:87",
-        "packages/settings/advisor-mode/src/index.ts:15"
+        "packages/settings/advisor-mode/src/types.ts:4"
       ]
     },
     {

@@ -147,6 +147,38 @@ describe('Agent.pause() / resume()', () => {
     expect(userMessages).toHaveLength(2)
   })
 
+  it('steering a queued turn while parked resumes the current turn', async () => {
+    const adapter = new MockAdapter(['hang', textResponse('steered while paused')])
+    const ctx = await harness(adapter)
+    const statuses: string[] = []
+    ctx.on('agent/status', ({ status }) => { statuses.push(status) })
+    const agent = await ctx.agentLoop.create(SessionId('pause-steer'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'first')
+    await awaitRequests(adapter, 1)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    agent.pause()
+    await awaitEventCount(agent, 'assistant/message', 1)
+    expect(agent.status).toBe('paused')
+
+    const queued = createUserMessage({
+      content: [{ type: 'text', text: 'queued while paused' }],
+      source: { kind: 'user' },
+    })
+    agent.followup(queued)
+    agent.steerPending(queued.id)
+
+    expect(agent.status).toBe('running')
+    await agent.whenIdle()
+    expect(statuses).toContain('paused')
+    expect(adapter.requests).toHaveLength(2)
+    expect(agent.inbox.hasPending).toBe(false)
+    const prompts = agent.session.snapshotEvents()
+      .filter(event => event.type === 'user/message')
+      .flatMap(event => event.data.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+    expect(prompts).toEqual(['first', 'queued while paused'])
+  })
+
   it('runs only the first follow-up submitted while paused ahead of older queued turns', async () => {
     const adapter = new MockAdapter([
       'hang',

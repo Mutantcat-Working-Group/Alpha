@@ -120,6 +120,7 @@ describe('the roster a client reads', () => {
     expect(roster.modeSelectionEnabled).toBe(true)
     expect(roster.presets).toEqual([
       { id: 'minimal', trust: 'system', isDefault: true },
+      { id: 'modes', trust: 'system', isDefault: false },
       { id: 'standard', trust: 'system', isDefault: false },
       { id: 'documented', trust: 'user', isDefault: false, name: '我的模式', description: '只做检索。' },
     ])
