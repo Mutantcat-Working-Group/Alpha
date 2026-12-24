@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-agent-team",
   "description": "Shared task DAG and Team policy state for subagent trees",
-  "version": "1.0.20270115",
+  "version": "1.0.20270116",
   "publishConfig": {
     "access": "public"
   },

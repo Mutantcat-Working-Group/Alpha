@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-collaboration-mode",
   "description": "Shared durable collaboration-mode schema and Session projection",
-  "version": "1.0.20270115",
+  "version": "1.0.20270116",
   "publishConfig": {
     "access": "public"
   },

@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "alpha-desktop"
-version = "1.0.20270115"
+version = "1.0.20270116"
 dependencies = [
  "base64 0.22.1",
  "objc2",
