@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/alpha",
   "description": "Alpha CLI: profile launch, plugin management, and configuration inspection",
-  "version": "1.0.20270116",
+  "version": "1.0.20270117",
   "publishConfig": {
     "access": "public"
   },

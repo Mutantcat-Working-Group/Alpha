@@ -1,7 +1,7 @@
 {
   "name": "@mutantcat/dsh-desktop-host",
   "description": "Private Node-mode host process for the Alpha desktop application",
-  "version": "1.0.20270116",
+  "version": "1.0.20270117",
   "private": true,
   "license": "MIT",
   "type": "module",
