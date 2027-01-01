@@ -83,7 +83,7 @@ describe('preset discovery', () => {
   it('reports one preset per directory holding a composition, ordered by id', async () => {
     const found = await scanRoot(SYSTEM, HARNESS)
 
-    expect(found.map(preset => preset.id)).toEqual(['minimal', 'standard'])
+    expect(found.map(preset => preset.id)).toEqual(['minimal', 'modes', 'standard'])
     expect(found[0]).toEqual({
       id: 'minimal',
       trust: 'system',
