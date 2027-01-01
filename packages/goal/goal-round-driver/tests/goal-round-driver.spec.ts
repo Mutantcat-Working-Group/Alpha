@@ -1021,7 +1021,10 @@ describe('same-session goal driving', () => {
   })
 
   it('makes a reserved round stale when human steering arrives before its claim', async () => {
-    const test = await harness([textResponse('human steering'), textResponse('later goal')])
+    const test = await harness([
+      textResponse('human steering'),
+      pauseGoalOnRequest(() => test, textResponse('later goal')),
+    ])
     let inserted = false
     onInboxMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || inserted) return
@@ -1031,9 +1034,11 @@ describe('same-session goal driving', () => {
         source: { kind: 'user' },
       }))
     })
-    test.ctx.goals.create(test.agent, { objective: 'yield to human steering', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'yield to human steering' })
 
-    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    await waitForGoal(test.ctx, test.agent, goal =>
+      goal?.phase === 'paused' && goal.roundsStarted === 1)
 
     expect(test.adapter.requests).toHaveLength(2)
     expect(requestText(test.adapter.requests[0]!)).toContain('human steering goes first')
@@ -1042,7 +1047,9 @@ describe('same-session goal driving', () => {
   })
 
   it('keeps a reserved round live when non-user step context arrives', async () => {
-    const test = await harness([textResponse('goal with context')])
+    const test = await harness([
+      pauseGoalOnRequest(() => test, textResponse('goal with context')),
+    ])
     let inserted = false
     onInboxMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || inserted) return
@@ -1052,9 +1059,10 @@ describe('same-session goal driving', () => {
         source: { kind: 'test' },
       }))
     })
-    test.ctx.goals.create(test.agent, { objective: 'accept context', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'accept context' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'paused' && current.roundsStarted === 1)
 
     expect(goal).toMatchObject({ roundsStarted: 1 })
     expect(test.adapter.requests).toHaveLength(1)
@@ -1079,7 +1087,7 @@ describe('same-session goal driving', () => {
         messages: [...messages, human],
       })
     })
-    test.ctx.goals.create(test.agent, { objective: 'do not mix human and goal', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'do not mix human and goal' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
     await test.agent.whenIdle()
