@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`ralph` 针对一个不可变目标运行由多个全新子 agent 组成的前台序列，每个 Round 只接收上一份有界报告与共享工作区状态。它会在 worker 报告完成或具体阻塞，或达到配置的 Round 上限时返回；这些报告不会得到独立验证。父级对话与先前子 agent 会话绝不会复制到新的 Round。仅当直接用户明确要求 Ralph 式全新 agent 迭代时使用它；普通的长期工作请使用 goal 工具，有界委派请使用 subagent 或工作流。
+`ralph` 针对一个不可变目标运行由多个全新子 agent 组成的前台序列，每个 Round 只接收上一份有界报告与共享工作区状态。它会在 worker 报告完成或具体阻塞，或调用方取消时返回；这些报告不会得到独立验证。父级对话与先前子 agent 会话绝不会复制到新的 Round。仅当直接用户明确要求 Ralph 式全新 agent 迭代时使用它；普通的长期工作请使用 goal 工具，有界委派请使用 subagent 或工作流。
 
 ## 目录
 
@@ -29,18 +29,17 @@ kind: "package-reference"
 
 ### 调用工具
 
-模型提交 `{ objective, maxRounds? }`，调用会阻塞到整个运行结算。部署配置中的 `maxRounds` 既是默认值，也是调用覆盖值的上限。终态结果为 `complete`、`blocked` 或 `budget-limited`，携带最后一份有界报告与已启动的 Round 数量；普通子 agent 失败会返回错误，其中标明失败的 Round，并在存在时保留上一次成功交接。
+模型提交 `{ objective }`，调用会阻塞到整个运行结算。循环没有 Round 数量上限。终态结果为 `complete` 或 `blocked`，携带最后一份有界报告与已启动的 Round 数量；取消会中止运行，普通子 agent 失败会返回错误，其中标明失败的 Round，并在存在时保留上一次成功交接。
 
 ### 每个 Round 看到什么
 
-每个子 agent 只接收不可变目标、当前 Round 及其上限、一条「共享工作区是权威状态」指令与上一份结构化交接；父级对话与先前子 agent 会话绝不会作为种子。工作区是跨 Round 的长期记忆。报告携带状态（`continue`、`complete` 或 `blocked`）、非空摘要、证据、后续步骤与阻塞文本；无效或过大的报告会使工作流失败，而不会被截断或误认为上限耗尽。
+每个子 agent 只接收不可变目标、当前 Round 编号、一条「共享工作区是权威状态」指令与上一份结构化交接；父级对话与先前子 agent 会话绝不会作为种子。工作区是跨 Round 的长期记忆。报告携带状态（`continue`、`complete` 或 `blocked`）、非空摘要、证据、后续步骤与阻塞文本；无效或过大的报告会使工作流失败，而不会被截断。
 
 ### 配置
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `subagentProvider` | `spawn` | 每个 Round 使用的全新结构化输出提供方。 |
-| `maxRounds` | `256` | 一次 Ralph 运行的默认值和部署上限。 |
 | `maxHandoffChars` | `16384` | 一份 Round 报告序列化后的最大字符数。 |
 | `maxResultChars` | `16384` | 返回给父级的完整成功结果最大字符数。 |
 
@@ -62,7 +61,7 @@ kind: "package-reference"
 
 ### 固定脚本与路由
 
-配置的提供方以 `WorkflowStartRequest.subagentProvider` 传递，因此固定脚本无法检查或更改路由，普通的模型编写 `workflow` 工具也不会因此获得提供方选择器。解析后的 Round 上限以 `WorkflowStartRequest.maxTotalAgents` 传递，使固定循环与引擎的子 agent 总数后备上限协同；上限超过引擎部署上限时，引擎会在发布运行前拒绝。
+配置的提供方以 `WorkflowStartRequest.subagentProvider` 传递，因此固定脚本无法检查或更改路由，普通的模型编写 `workflow` 工具也不会因此获得提供方选择器。Ralph 传递 `WorkflowStartRequest.maxTotalAgents: null`，令该固定循环退出引擎默认的 agent 总数后备上限；取消、进程限制与 worker 报告仍会控制运行。
 
 ### 报告校验
 
@@ -128,7 +127,7 @@ Use the ralph tool ONLY when the direct human explicitly asks for a Ralph loop o
 
 #### 模型看到什么
 
-已生成的 [`ralph` schema](../../../docs/tool-catalog.zh.md#mutantcatdsh-tool-ralph) 公开一个必填 `objective` 字符串与一个可选 `maxRounds` 数字。提供方选择、交接大小、报告 schema、工作流脚本与编排行为均由部署侧控制，不在调用 schema 中。
+已生成的 [`ralph` schema](../../../docs/tool-catalog.zh.md#mutantcatdsh-tool-ralph) 公开一个必填 `objective` 字符串。提供方选择、交接大小、报告 schema、工作流脚本与编排行为均由部署侧控制，不在调用 schema 中。
 
 #### Token 影响
 
@@ -164,7 +163,7 @@ Use the ralph tool ONLY when the direct human explicitly asks for a Ralph loop o
 - **工作区是唯一的跨 Round 长期记忆**——一份有界报告作为显式交接，每个子 agent 结束后，未提交的对话推理都会消失。
 - **一个 Round 对应一个全新子 agent**——Round 内没有扇出、模型或提供方切换、fork 上下文或由模型调用选择的提供方。
 - **普通子 agent 失败会终止运行**——固定脚本报告失败的 Round 与上一次成功交接，但不会重试；致命的工作流基础设施失败可能在该状态返回前结束。
-- **聚合工作量仅受 Round 数量限制**——token、价格与耗时预算均暂缓。
+- **没有聚合资源预算**——token、价格与耗时预算均暂缓。
 
 <a id="dev-note"></a>
 ### 开发备注
@@ -174,6 +173,6 @@ Use the ralph tool ONLY when the direct human explicitly asks for a Ralph loop o
 
 本开发备注是维护者的工作上下文：尚未决定的开放方向。它明确不具权威性——已交付的行为、限制与既定理由以上文、包代码与相关 Agent Note 为准。
 
-开放方向：带评估器驱动延续的独立评估器；Round 内扇出与提供方选择；以及 Round 上限之外的 token、价格与耗时预算。
+开放方向：带评估器驱动延续的独立评估器；Round 内扇出与提供方选择；以及 token、价格与耗时预算。
 
 </details>

@@ -95,8 +95,6 @@ class BashOutput2(TypedDict):
 class CreateGoalArgs(TypedDict):
     # The concrete completion objective inferred from the direct human request.
     objective: str
-    # Optional positive safe-integer limit on automatic continuation rounds.
-    max_goal_rounds: NotRequired[float]
     # Additional keys beyond those declared are allowed.
 
 class CreateGoalOutput1(TypedDict):
@@ -112,7 +110,6 @@ class CreateGoalOutput2Goal(TypedDict):
     objective: str
     phase: Literal["active", "paused", "blocked", "complete"]
     roundsStarted: int
-    maxGoalRounds: int
     blockedReason: NotRequired[CreateGoalOutput2GoalBlockedReason]
 
 class CreateGoalOutput2(TypedDict):
@@ -160,7 +157,6 @@ class GetGoalOutput2Goal(TypedDict):
     objective: str
     phase: Literal["active", "paused", "blocked", "complete"]
     roundsStarted: int
-    maxGoalRounds: int
     blockedReason: NotRequired[GetGoalOutput2GoalBlockedReason]
 
 class GetGoalOutput2(TypedDict):
@@ -423,8 +419,6 @@ class UpdateGoalArgs(TypedDict):
     action: Literal["edit", "pause", "resume", "complete", "blocked"]
     # Replacement objective; valid only with action edit.
     objective: NotRequired[str]
-    # Replacement cap; valid only with action edit.
-    max_goal_rounds: NotRequired[float]
     # Concrete blocking condition; required only with action blocked.
     blocked_reason: NotRequired[str]
     # Additional keys beyond those declared are allowed.
@@ -442,7 +436,6 @@ class UpdateGoalOutput2Goal(TypedDict):
     objective: str
     phase: Literal["active", "paused", "blocked", "complete"]
     roundsStarted: int
-    maxGoalRounds: int
     blockedReason: NotRequired[UpdateGoalOutput2GoalBlockedReason]
 
 class UpdateGoalOutput2(TypedDict):
@@ -495,7 +488,7 @@ class Tools(Protocol):
     async def exit_plan_mode(self, args: ExitPlanModeArgs) -> ExitPlanModeOutput:
         """Use only in plan mode. Present your plan for the user's review and, on approval, leave plan mode. Send the COMPLETE plan as markdown, starting with a # heading that names it. The user may approve (carry out the plan from your next step) or keep planning — their feedback comes back in the tool result; revise and present again."""
     async def get_goal(self, args: dict[str, Any]) -> GetGoalOutput1 | GetGoalOutput2:
-        """Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, round limit, blocker reason when present, and whether another continuation is armed. Call this before updating a goal."""
+        """Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, blocker reason when present, and whether another continuation is armed. Call this before updating a goal."""
     async def glob(self, args: GlobArgs) -> GlobOutput:
         """Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden and ignored files (VCS metadata directories are excluded). Up to 100 paths come back in modification-time order; a larger result returns the first 100 paths in modification-time order, says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries."""
     async def grep(self, args: GrepArgs) -> GrepOutput:

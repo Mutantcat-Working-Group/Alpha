@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/workflow/workflow-ptc/README.md
-README.md: 5b151fefbc862e7b2a7d94ce0edb994fb9e7ee50
-README.zh.md: acfcf3862a9248d4d9878782d0c5b140641f26da
+README.md: 601832fc081f0feb4c63daea8a69ea421fac8282
+README.zh.md: 8c0d641a164ea017e217e87fa9c982bf5b0b09a5

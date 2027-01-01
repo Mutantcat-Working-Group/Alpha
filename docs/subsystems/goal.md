@@ -50,8 +50,11 @@ interface GoalSnapshot extends GoalRef {
   readonly phase: GoalPhase
   /** Present exactly while `phase` is `blocked`. */
   readonly blockedReason?: GoalBlockReason
-  /** Total admitted goal-round cap. */
-  readonly maxGoalRounds: number
+  /**
+   * Legacy round cap retained only when replaying sessions written before
+   * same-session goals became unlimited. It no longer limits continuation.
+   */
+  readonly maxGoalRounds?: number
 }
 ```
 
@@ -116,7 +119,7 @@ interface GoalClearChangeMeta {
 }
 ```
 
-A continuation consumer attributes each admitted user-message turn with a positive, sequential round number and the current revision; only these admitted `user/message` events advance `roundsStarted`. Replay rejects non-positive rounds, gaps, stale revisions, stopped phases, and cap overflow.
+A continuation consumer attributes each admitted user-message turn with a positive, sequential round number and the current revision; only these admitted `user/message` events advance `roundsStarted`. Replay rejects non-positive rounds, gaps, stale revisions, and stopped phases.
 
 ```ts type-equiv
 /** Message attribution for admitted continuation rounds. */
@@ -131,21 +134,19 @@ interface GoalMessageSource {
 
 ## Requests and notifications
 
-Creation separates caller omission from the deployment choice, which `create()` resolves internally. An edit is a partial replacement whose runtime validator requires at least one field. Every mutation notification carries the accepted operation and exact revision; clear omits `goal`.
+Creation accepts only an objective, and an edit replaces that objective without changing the phase. Every mutation notification carries the accepted operation and exact revision; clear omits `goal`.
 
 ```ts type-equiv
-/** Input whose omitted round cap is resolved by the service configuration. */
+/** Input for one new same-session completion goal. */
 interface CreateGoalRequest {
   readonly objective: string
-  readonly maxGoalRounds?: number
 }
 ```
 
 ```ts type-equiv
-/** Fields changed by an edit; at least one must be present. */
+/** Replacement objective for an existing goal. */
 interface EditGoalRequest {
   readonly objective?: string
-  readonly maxGoalRounds?: number
 }
 ```
 
@@ -161,7 +162,7 @@ interface GoalChanged {
 
 ## Service behavior
 
-[`GoalService`](../../packages/goal/goal/src/index.ts) resolves creation defaults, reads strict replay from the optionally registered `goal` projection, enforces exact-live-agent identity and compare-and-set mutations, and emits contained `goal/changed` notifications. Its first dependent access fails if the projection registry or key is absent. The package [README](../../packages/goal/goal/README.md) defines the callable API and model-visible contract.
+[`GoalService`](../../packages/goal/goal/src/index.ts) reads strict replay from the required `goal` projection, enforces exact-live-agent identity and compare-and-set mutations, and emits contained `goal/changed` notifications. Its first dependent access fails if the projection registry or key is absent. The package [README](../../packages/goal/goal/README.md) defines the callable API and model-visible contract.
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -199,16 +200,16 @@ disarm(agent: Agent): GoalView | undefined
  * Create and arm a goal. A completed goal may be replaced; every other
  * current phase must be cleared or resumed instead.
  * @param agent - owning live agent.
- * @param request - objective and optional round cap.
+ * @param request - completion objective.
  * @returns the created live view.
  */
 create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
- * Edit objective and/or round cap without changing phase.
+ * Edit the objective without changing phase.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
- * @param request - at least one replacement field.
+ * @param request - replacement objective.
  * @returns the edited view.
  */
 @Remote('edit') edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
@@ -223,7 +224,7 @@ create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
  * Resume and arm a stopped goal, or rearm an active goal after a
- * session-start edge, while its round budget still has capacity.
+ * session-start edge.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @returns the active view.
@@ -258,7 +259,7 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
 /**
  * Create one Goal through the remote boundary.
  * @param agent - exact live Agent resolved from the wire identity.
- * @param request - objective and optional round cap.
+ * @param request - completion objective.
  * @returns the created Goal identity.
  */
 @Remote('create') remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult

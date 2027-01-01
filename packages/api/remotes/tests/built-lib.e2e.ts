@@ -186,7 +186,7 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
         { objective: 'edited root goal' },
       )
       const agentContext = client.extend({ builtAgentId: scopedAgent.id })
-      const scopedResult = await agentContext.remote.goals.create({ objective: 'scoped goal', maxGoalRounds: 3 })
+      const scopedResult = await agentContext.remote.goals.create({ objective: 'scoped goal' })
       const result = {
         invalidResult,
         rootResult: rootResult.value,

@@ -56,7 +56,7 @@ const CREATE_DESCRIPTION =
 
 const GET_DESCRIPTION =
   'Read the current same-session goal, including its exact id/revision, objective, phase, completed '
-  + 'continuation rounds, round limit, blocker reason when present, and whether another continuation is armed. '
+  + 'continuation rounds, blocker reason when present, and whether another continuation is armed. '
   + 'Call this before updating a goal.'
 
 /** Canonical goal-tool output, matching the existing compact Native JSON. */
@@ -69,7 +69,6 @@ type GoalToolValue =
       objective: string
       phase: GoalView['phase']
       roundsStarted: number
-      maxGoalRounds: number
       blockedReason?: { code: string; message: string }
     }
     activation: GoalView['activation']
@@ -98,7 +97,6 @@ const GOAL_VALUE_SCHEMA = {
             objective: { type: 'string', required: true },
             phase: { type: 'string', required: true, enum: ['active', 'paused', 'blocked', 'complete'] },
             roundsStarted: { type: 'integer', required: true },
-            maxGoalRounds: { type: 'integer', required: true },
             blockedReason: {
               type: 'object',
               additionalProperties: false,
@@ -142,11 +140,6 @@ function hasText(value: string | undefined): value is string {
   return value !== undefined && value !== ''
 }
 
-/** Whether an optional round cap is meaningful rather than a strict-schema zero filler. */
-function hasRoundCap(value: number | undefined): value is number {
-  return value !== undefined && value !== 0
-}
-
 /** Build the exact compare-and-set ref from model arguments. */
 function goalRef(goalId: string, revision: number): GoalRef {
   if (goalId.length === 0 || goalId !== goalId.trim()
@@ -169,7 +162,6 @@ function goalValue(goal: GoalView | undefined): GoalToolValue {
       objective: goal.objective,
       phase: goal.phase,
       roundsStarted: goal.roundsStarted,
-      maxGoalRounds: goal.maxGoalRounds,
       ...goal.blockedReason === undefined ? {} : {
         blockedReason: { code: goal.blockedReason.code, message: goal.blockedReason.message },
       },
@@ -219,10 +211,6 @@ export function apply(ctx: Context, config: Config): void {
         required: true,
         description: 'The concrete completion objective inferred from the direct human request.',
       },
-      max_goal_rounds: {
-        type: 'number',
-        description: 'Optional positive safe-integer limit on automatic continuation rounds.',
-      },
     },
     output: GOAL_OUTPUT,
     execute(args, exec) {
@@ -230,7 +218,6 @@ export function apply(ctx: Context, config: Config): void {
       requireDirectHuman(ctx, execution)
       const goal = ctx.goals.create(execution.agent, {
         objective: args.objective,
-        ...args.max_goal_rounds === undefined ? {} : { maxGoalRounds: args.max_goal_rounds },
       })
       return Promise.resolve(goalValue(goal))
     },
@@ -253,7 +240,6 @@ export function apply(ctx: Context, config: Config): void {
         description: 'edit | pause | resume | complete | blocked',
       },
       objective: { type: 'string', description: 'Replacement objective; valid only with action edit.' },
-      max_goal_rounds: { type: 'number', description: 'Replacement cap; valid only with action edit.' },
       blocked_reason: {
         type: 'string',
         description: 'Concrete blocking condition; required only with action blocked.',
@@ -265,7 +251,6 @@ export function apply(ctx: Context, config: Config): void {
       const ref = goalRef(args.goal_id, args.revision)
       const replacements = {
         ...hasText(args.objective) ? { objective: args.objective } : {},
-        ...hasRoundCap(args.max_goal_rounds) ? { maxGoalRounds: args.max_goal_rounds } : {},
       }
       if (args.action === 'edit') {
         requireDirectHuman(ctx, execution)
@@ -277,9 +262,9 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (args.action === 'pause' || args.action === 'resume') {
         requireDirectHuman(ctx, execution)
-        if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds) || hasText(args.blocked_reason)) {
+        if (hasText(args.objective) || hasText(args.blocked_reason)) {
           throw new HarnessError(
-            'objective and max_goal_rounds are valid only with action edit; blocked_reason is valid only with action blocked',
+            'objective is valid only with action edit; blocked_reason is valid only with action blocked',
             'GOAL_TOOL_INVALID_UPDATE',
           )
         }
@@ -297,9 +282,9 @@ export function apply(ctx: Context, config: Config): void {
         return Promise.resolve(goalValue(goal))
       }
       const authority = completionAuthority(ctx, execution)
-      if (hasText(args.objective) || hasRoundCap(args.max_goal_rounds)) {
+      if (hasText(args.objective)) {
         throw new HarnessError(
-          'objective and max_goal_rounds are valid only with action edit',
+          'objective is valid only with action edit',
           'GOAL_TOOL_INVALID_UPDATE',
         )
       }
@@ -345,7 +330,7 @@ export function apply(ctx: Context, config: Config): void {
         ? args.blocked_reason
         : hasText(args.objective)
           ? args.objective
-          : hasRoundCap(args.max_goal_rounds) ? args.max_goal_rounds : args.goal_id,
+          : args.goal_id,
     ),
   }))
 }

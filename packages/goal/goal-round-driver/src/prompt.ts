@@ -14,7 +14,7 @@ export function renderGoalRoundPrompt(goal: GoalView, round: number): ContentBlo
     type: 'text',
     text: '<goal_round>\n'
       + `Objective: ${JSON.stringify(goal.objective)}\n`
-      + `Round: ${round}/${goal.maxGoalRounds}\n\n`
+      + `Round: ${round}\n\n`
       + 'Continue working toward the objective in this same session. Treat the current workspace, '
       + 'tool results, and durable session state as authoritative; inspect them instead of assuming '
       + 'earlier narration is still current. Make concrete progress and verify the result. Before '

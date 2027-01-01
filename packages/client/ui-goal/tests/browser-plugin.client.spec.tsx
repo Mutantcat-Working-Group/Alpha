@@ -39,7 +39,6 @@ function makeProjection(revision = 3): GoalProjection {
       revision,
       objective: 'Ship it',
       phase: 'active',
-      maxGoalRounds: 8,
     },
     roundsStarted: 1,
     createdAt: 10,

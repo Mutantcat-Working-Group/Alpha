@@ -160,7 +160,7 @@ describe('goal projection unit', () => {
     })
     const user = { type: 'user/message', seq: 0, time: 1, data: plainUser } as never
     const current: GoalProjection = {
-      goal: { id: GoalId('g1'), revision: 1, objective: 'x', phase: 'active', maxGoalRounds: 4 },
+      goal: { id: GoalId('g1'), revision: 1, objective: 'x', phase: 'active' },
       roundsStarted: 0,
       createdAt: 1,
       updatedAt: 1,
@@ -171,14 +171,19 @@ describe('goal projection unit', () => {
       failure: null,
     }
     expect(goalProjectionDefinition.stateSchema.parse(state)).toEqual(state)
+    const legacyState: GoalProjectionState = {
+      ...state,
+      current: {
+        ...current,
+        goal: { ...current.goal, maxGoalRounds: 2 },
+        roundsStarted: 3,
+      },
+    }
+    expect(goalProjectionDefinition.stateSchema.parse(legacyState)).toEqual(legacyState)
     expect(goalProjectionDefinition.stateSchema.safeParse({ ...state, seenGoalIds: [] }).success).toBe(false)
     expect(goalProjectionDefinition.stateSchema.safeParse({
       ...state,
       current: { ...current, createdAt: 2, updatedAt: 1 },
-    }).success).toBe(false)
-    expect(goalProjectionDefinition.stateSchema.safeParse({
-      ...state,
-      current: { ...current, roundsStarted: current.goal.maxGoalRounds + 1 },
     }).success).toBe(false)
     const empty = goalProjectionDefinition.init()
     expect(goalProjectionDefinition.stateSchema.parse(empty)).toEqual(empty)

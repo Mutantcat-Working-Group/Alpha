@@ -14,7 +14,6 @@ function projection(): GoalProjection {
       revision: 1,
       objective: 'ship it',
       phase: 'active',
-      maxGoalRounds: 8,
     },
     roundsStarted: 0,
     createdAt: 1,

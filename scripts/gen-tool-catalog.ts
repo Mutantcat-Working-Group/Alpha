@@ -492,7 +492,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolRalph, { subagentProvider: 'mock' })
     },
     note:
-      'A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap.',
+      'A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective.',
   },
   {
     pkg: '@mutantcat/dsh-tool-swarm',

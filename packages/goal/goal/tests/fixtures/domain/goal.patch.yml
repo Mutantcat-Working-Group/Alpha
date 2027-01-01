@@ -8,7 +8,6 @@
 
 - id: goal
   config:
-    defaultMaxGoalRounds: 11
 
 - id: agent-loop
   config:

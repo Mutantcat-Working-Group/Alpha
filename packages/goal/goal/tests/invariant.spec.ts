@@ -18,7 +18,6 @@ const change: GoalSnapshotChangeMeta = {
     revision: 1,
     objective: 'check the stream',
     phase: 'active',
-    maxGoalRounds: 2,
   },
   roundsStarted: 0,
   createdAt: 1,

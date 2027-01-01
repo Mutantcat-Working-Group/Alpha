@@ -336,6 +336,22 @@ describe('dsh-workflow-ptc', { timeout: 120_000 }, () => {
       await handle.dispose()
     })
 
+    it('allows an internal caller to opt out of total-agent counting', async () => {
+      const { ctx, parent } = await setup({ config: { maxTotalAgents: 1 } })
+      const handle = ctx.workflowEngine.start({
+        ...scripted("await agent('first'); await agent('second'); return 'completed'"),
+        parent,
+        maxTotalAgents: null,
+      })
+      const result = await handle.result
+      expect(result).toMatchObject({
+        value: 'completed',
+        stopReason: 'completed',
+        agentsStarted: 2,
+      })
+      await handle.dispose()
+    })
+
     it('a fatal hook error inside the guest kills the script and reports the error', async () => {
       const { ctx, parent } = await setup()
       const result = await run(ctx, parent, scripted("return await parallel([() => agent('x', { isolation: 'worktree' })])"))

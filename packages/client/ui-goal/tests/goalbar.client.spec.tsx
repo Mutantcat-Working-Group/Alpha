@@ -19,7 +19,6 @@ function makeGoal(over: Partial<GoalSnapshot> = {}): GoalSnapshot {
     revision: 1,
     objective: 'Ship the redesign',
     phase: 'active',
-    maxGoalRounds: 4,
     ...over,
   }
 }

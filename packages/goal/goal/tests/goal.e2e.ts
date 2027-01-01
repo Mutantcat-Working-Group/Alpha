@@ -63,7 +63,6 @@ describe('goal domain through the production headless profile and process', () =
         revision: 1,
         objective: 'Prove the composed goal survives in the session log',
         phase: 'active',
-        maxGoalRounds: 7,
       },
     })
     expect(JSON.stringify(context)).not.toContain('activation')

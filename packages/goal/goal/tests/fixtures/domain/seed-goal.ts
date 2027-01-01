@@ -11,7 +11,6 @@ export function apply(ctx: Context): void {
     if (ctx.goals.get(agent) === undefined) {
       ctx.goals.create(agent, {
         objective: 'Prove the composed goal survives in the session log',
-        maxGoalRounds: 7,
       })
     }
     return next()

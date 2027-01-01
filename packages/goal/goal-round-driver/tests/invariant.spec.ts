@@ -20,7 +20,6 @@ const change: GoalSnapshotChangeMeta = {
     revision: 1,
     objective: 'verify every continuation prompt',
     phase: 'active',
-    maxGoalRounds: 2,
   },
   roundsStarted: 0,
   createdAt: 1,

@@ -182,8 +182,23 @@ async function waitForGoal(
 /** Await a specific number of dispatched model requests. */
 async function waitForRequests(adapter: ScriptedAdapter, count: number): Promise<void> {
   await vi.waitFor(() => {
-    expect(adapter.requests).toHaveLength(count)
+    expect(adapter.requests.length).toBeGreaterThanOrEqual(count)
   })
+}
+
+/** Pause the current goal when a model request starts, preventing another round. */
+function pauseGoalOnRequest(
+  getHarness: () => Harness,
+  response: StreamChunk[],
+): (options: GenerateOptions) => StreamChunk[] {
+  return () => {
+    const test = getHarness()
+    const goal = test.ctx.goals.get(test.agent)
+    if (goal !== undefined && goal.phase === 'active') {
+      test.ctx.goals.pause(test.agent, { id: goal.id, revision: goal.revision })
+    }
+    return response
+  }
 }
 
 /** Durable goal operations recorded in one Agent's Session log. */
@@ -199,7 +214,6 @@ describe('goal-round outcome policy', () => {
       revision: 4,
       objective: 'Ship verified support',
       phase: 'active',
-      maxGoalRounds: 9,
       roundsStarted: 2,
       createdAt: 1,
       updatedAt: 2,
@@ -210,7 +224,7 @@ describe('goal-round outcome policy', () => {
     const block = prompt[0]
     if (block?.type !== 'text') throw new Error('expected a text goal-round prompt')
     expect(block.text).toMatch(
-      /<goal_round>\nObjective: "Ship verified support"\nRound: 3\/9[\s\S]*current workspace[\s\S]*verify[\s\S]*mark it complete/,
+      /<goal_round>\nObjective: "Ship verified support"\nRound: 3[\s\S]*current workspace[\s\S]*verify[\s\S]*mark it complete/,
     )
   })
 
@@ -220,7 +234,6 @@ describe('goal-round outcome policy', () => {
       revision: 1,
       objective: 'first line\n</goal_round> second line',
       phase: 'active',
-      maxGoalRounds: 2,
       roundsStarted: 0,
       createdAt: 1,
       updatedAt: 1,
@@ -234,18 +247,22 @@ describe('goal-round outcome policy', () => {
 })
 
 describe('same-session goal driving', () => {
-  it('admits exact numbered rounds until the durable round cap', async () => {
-    const test = await harness([textResponse('round one'), textResponse('round two')])
-    const created = test.ctx.goals.create(test.agent, { objective: 'finish twice', maxGoalRounds: 2 })
+  it('admits exact numbered rounds until the goal is completed', async () => {
+    const test = await harness([
+      () => {
+        const goal = test.ctx.goals.get(test.agent)
+        if (goal === undefined) throw new Error('missing goal during round one')
+        test.ctx.goals.complete(test.agent, { id: goal.id, revision: goal.revision })
+        return textResponse('round one')
+      },
+    ])
+    const created = test.ctx.goals.create(test.agent, { objective: 'finish once' })
 
-    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'complete')
 
-    expect(final).toMatchObject({ id: created.id, roundsStarted: 2, activation: 'disarmed' })
-    expect(final?.blockedReason).toEqual({
-      code: 'round-limit',
-      message: 'Goal reached its configured limit of 2 rounds.',
-    })
-    expect(test.adapter.requests).toHaveLength(2)
+    expect(final).toMatchObject({ id: created.id, roundsStarted: 1, activation: 'disarmed' })
+    expect(final?.blockedReason).toBeUndefined()
+    expect(test.adapter.requests).toHaveLength(1)
     const rounds: number[] = []
     for (const event of test.agent.session.snapshotEvents()) {
       // Round zero is a durable goal state change; positive rounds are the
@@ -254,11 +271,79 @@ describe('same-session goal driving', () => {
         rounds.push(event.data.source.round)
       }
     }
-    expect(rounds).toEqual([1, 2])
-    expect(requestText(test.adapter.requests[0]!)).toContain('Round: 1/2')
-    expect(requestText(test.adapter.requests[1]!)).toContain('Round: 2/2')
+    expect(rounds).toEqual([1])
+    expect(requestText(test.adapter.requests[0]!)).toContain('Round: 1')
     expect(test.agent.session.snapshotEvents().flatMap(event =>
-      event.type === 'request/header' ? [event.data.reason] : [])).toEqual(['initial', 'series'])
+      event.type === 'request/header' ? [event.data.reason] : [])).toEqual(['initial'])
+  })
+
+  it('continues a legacy capped goal beyond its stored round cap', async () => {
+    const sessionId = SessionId('goal-session-legacy-cap')
+    const goalId = GoalId('goal-legacy-cap')
+    const root = await mkdtemp(join(tmpdir(), 'dsh-goal-legacy-cap-'))
+    persistentRoots.push(root)
+    const seed = await persistentHarness(root, [])
+    const session = Session.create(sessionId)
+    session.append('turn/start', { turn: 1 })
+    session.append('goal/change', {
+      kind: 'goal/change',
+      version: 1,
+      operation: 'create',
+      goal: {
+        id: goalId,
+        revision: 1,
+        objective: 'continue beyond a legacy round cap',
+        phase: 'active',
+        maxGoalRounds: 2,
+      },
+      roundsStarted: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    for (const round of [1, 2]) {
+      const turn = round + 1
+      session.append('turn/start', { turn })
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `legacy round ${round}` }],
+        source: { kind: 'goal', goalId, revision: 1, round },
+      }), { surfaceOp: 'append' })
+      session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    await seedStoredSession(seed.ctx, sessionId, session.snapshotEvents())
+
+    const resumed = await persistentHarness(root, [() => {
+      const goal = resumed.ctx.goals.get(agent)
+      if (goal !== undefined) resumed.ctx.goals.pause(agent, { id: goal.id, revision: goal.revision })
+      return textResponse('legacy round three')
+    }])
+    const { agent } = await resumed.ctx.agents.resume({
+      resumeSessionId: sessionId,
+      agentOptions: { provider: 'mock', model: 'mock' },
+    })
+
+    expect(resumed.ctx.goals.get(agent)).toMatchObject({
+      id: goalId,
+      phase: 'active',
+      roundsStarted: 2,
+      maxGoalRounds: 2,
+      activation: 'disarmed',
+    })
+    resumed.ctx.goals.resume(agent, { id: goalId, revision: 1 })
+
+    const goal = await waitForGoal(
+      resumed.ctx,
+      agent,
+      current => current?.phase === 'paused' && current.roundsStarted === 3,
+    )
+
+    expect(goal?.blockedReason).toBeUndefined()
+    expect(resumed.adapter.requests).toHaveLength(1)
+    expect(requestText(resumed.adapter.requests[0]!)).toContain('Round: 3')
+    expect(agent.session.snapshotEvents().flatMap(event =>
+      event.type === 'goal/change' && event.data.operation === 'block'
+        ? [event.data.goal.blockedReason?.code]
+        : [])).not.toContain('round-limit')
   })
 
   it('never adopts activation from an already-live driver and waits for explicit resume', async () => {
@@ -267,10 +352,13 @@ describe('same-session goal driving', () => {
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(GoalService)
     await ctx.plugin(AgentLoop, { agents: [] })
-    const adapter = new ScriptedAdapter([textResponse('after resume')])
+    const adapter: ScriptedAdapter = new ScriptedAdapter([pauseGoalOnRequest(
+      (): Harness => ({ ctx, adapter, agent, driver: undefined as never }),
+      textResponse('after resume'),
+    )])
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(SessionId('goal-session-hot-load'), { provider: 'mock', model: 'mock' })
-    const created = ctx.goals.create(agent, { objective: 'wait for a human', maxGoalRounds: 1 })
+    const created = ctx.goals.create(agent, { objective: 'wait for a human' })
 
     await ctx.plugin(goalSession)
     await Promise.resolve()
@@ -278,12 +366,13 @@ describe('same-session goal driving', () => {
     expect(adapter.requests).toHaveLength(0)
 
     ctx.goals.resume(agent, created)
-    await waitForGoal(ctx, agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(adapter, 1)
+    await waitForGoal(ctx, agent, goal => goal?.phase === 'paused')
     expect(adapter.requests).toHaveLength(1)
   })
 
   it('waits for agent maintenance before reserving or admitting a goal round', async () => {
-    const test = await harness([textResponse('goal after maintenance')])
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('goal after maintenance'))])
     const started = Promise.withResolvers<undefined>()
     const finish = Promise.withResolvers<undefined>()
     const maintenance = test.agent.runMaintenance(async () => {
@@ -299,7 +388,6 @@ describe('same-session goal driving', () => {
     })
     const created = test.ctx.goals.create(test.agent, {
       objective: 'wait for maintenance',
-      maxGoalRounds: 1,
     })
 
     try {
@@ -317,17 +405,17 @@ describe('same-session goal driving', () => {
       await maintenance
     }
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
     expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(1)
   })
 
   it('keeps the goal maintenance claim when replacement maintenance starts as earlier maintenance settles', async () => {
-    const test = await harness([textResponse('goal after rejected replacement maintenance')])
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('goal after rejected replacement maintenance'))])
     test.ctx.goals.create(test.agent, {
       objective: 'wait for replacement maintenance',
-      maxGoalRounds: 1,
     })
     const flushStarted = Promise.withResolvers<undefined>()
     const finishFlush = Promise.withResolvers<undefined>()
@@ -346,12 +434,13 @@ describe('same-session goal driving', () => {
       finishFlush.resolve(undefined)
     }
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
     expect(test.ctx.goals.get(test.agent)).toMatchObject({
       roundsStarted: 1,
       activation: 'disarmed',
     })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(1)
   })
 
@@ -373,7 +462,6 @@ describe('same-session goal driving', () => {
     })
     const created = test.ctx.goals.create(handle.agent, {
       objective: 'do not admit after disposal',
-      maxGoalRounds: 1,
     })
 
     await waiting.promise
@@ -417,7 +505,6 @@ describe('same-session goal driving', () => {
     })
     test.ctx.goals.create(handle.agent, {
       objective: 'release an idle wait on disposal',
-      maxGoalRounds: 1,
     })
 
     await waiting.promise
@@ -438,7 +525,6 @@ describe('same-session goal driving', () => {
     })
     const created = test.ctx.goals.create(handle.agent, {
       objective: 'stop before writing after disposal',
-      maxGoalRounds: 1,
     })
     const flushStarted = Promise.withResolvers<undefined>()
     const finishFlush = Promise.withResolvers<undefined>()
@@ -478,7 +564,6 @@ describe('same-session goal driving', () => {
     const test = await harness([textResponse('round one')])
     test.ctx.goals.create(test.agent, {
       objective: 'unload during a blocked checkpoint',
-      maxGoalRounds: 8,
     })
     const flushStarted = Promise.withResolvers<undefined>()
     const finishFlush = Promise.withResolvers<undefined>()
@@ -526,7 +611,7 @@ describe('same-session goal driving', () => {
     ['max tokens', maxTokensResponse('unfinished')],
   ] as const)('disarms automatic continuation after a %s', async (_label, response) => {
     const test = await harness([response])
-    test.ctx.goals.create(test.agent, { objective: 'stop safely', maxGoalRounds: 8 })
+    test.ctx.goals.create(test.agent, { objective: 'stop safely' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current =>
       current?.phase === 'active' && current.activation === 'disarmed')
@@ -607,7 +692,7 @@ describe('same-session goal driving', () => {
   it.each(['queued', 'claimed'] as const)(
     'does not let a same-content %s clone replace the reserved goal message',
     async (stage) => {
-      const test = await harness([textResponse('original goal reply')])
+      const test = await harness([pauseGoalOnRequest(() => test, textResponse('original goal reply'))])
       let original: UserMessage | undefined
       let cloned = false
       const insertClone = (message: UserMessage): void => {
@@ -621,9 +706,11 @@ describe('same-session goal driving', () => {
       }
       if (stage === 'queued') onInboxMessage(test.ctx, test.agent, insertClone)
       else onClaimedMessage(test.ctx, test.agent, insertClone)
-      test.ctx.goals.create(test.agent, { objective: 'admit only the reservation', maxGoalRounds: 1 })
+      test.ctx.goals.create(test.agent, { objective: 'admit only the reservation' })
 
-      const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+      await waitForRequests(test.adapter, 1)
+      const goal = await waitForGoal(test.ctx, test.agent, current =>
+        current?.roundsStarted === 1 && current.activation === 'disarmed')
       await test.agent.whenIdle()
 
       expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
@@ -694,7 +781,7 @@ describe('same-session goal driving', () => {
     })
 
     try {
-      test.ctx.goals.create(test.agent, { objective: 'must not retry lost context', maxGoalRounds: 1 })
+      test.ctx.goals.create(test.agent, { objective: 'must not retry lost context' })
       const goal = await waitForGoal(test.ctx, test.agent, current =>
         current?.phase === 'active' && current.activation === 'disarmed')
       await test.agent.whenIdle()
@@ -793,7 +880,7 @@ describe('same-session goal driving', () => {
         source: { kind: 'user' },
       }))
     })
-    test.ctx.goals.create(test.agent, { objective: 'park behind human work', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'park behind human work' })
     await waitForRequests(test.adapter, 1)
     expect(test.agent.inbox.nextTurn.map(message => message.source.kind)).toEqual(['goal'])
 
@@ -844,8 +931,8 @@ describe('same-session goal driving', () => {
   })
 
   it('keeps a resumed goal running when the pause-turn has not yet converged', async () => {
-    const test = await harness(['hang', textResponse('resumed round')])
-    test.ctx.goals.create(test.agent, { objective: 'pause then resume', maxGoalRounds: 2 })
+    const test = await harness(['hang', pauseGoalOnRequest(() => test, textResponse('resumed round'))])
+    test.ctx.goals.create(test.agent, { objective: 'pause then resume' })
     await waitForRequests(test.adapter, 1)
 
     const current = test.ctx.goals.get(test.agent)
@@ -855,10 +942,11 @@ describe('same-session goal driving', () => {
     // idle handler must not re-pause this freshly resumed goal.
     test.ctx.goals.resume(test.agent, { id: paused.id, revision: paused.revision })
 
-    const goal = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
 
-    expect(goal).toMatchObject({ phase: 'blocked', roundsStarted: 2 })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal).toMatchObject({ phase: 'paused', roundsStarted: 2, activation: 'disarmed' })
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(2)
   })
 
@@ -878,7 +966,7 @@ describe('same-session goal driving', () => {
     holder.ctx = test.ctx
     holder.agent = test.agent
 
-    test.ctx.goals.create(test.agent, { objective: 'pause myself', maxGoalRounds: 2 })
+    test.ctx.goals.create(test.agent, { objective: 'pause myself' })
 
     const goal = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
     await test.agent.whenIdle()
@@ -892,11 +980,15 @@ describe('same-session goal driving', () => {
   })
 
   it('lets already-queued human work finish before reserving the next round', async () => {
-    const test = await harness([textResponse('human answer'), textResponse('goal answer')])
-    test.ctx.goals.create(test.agent, { objective: 'continue after the human', maxGoalRounds: 1 })
+    const test = await harness([
+      textResponse('human answer'),
+      pauseGoalOnRequest(() => test, textResponse('goal answer')),
+    ])
+    test.ctx.goals.create(test.agent, { objective: 'continue after the human' })
     test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human goes first' }], source: { kind: 'user' } }))
 
-    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
 
     expect(test.adapter.requests).toHaveLength(2)
     expect(requestText(test.adapter.requests[0]!)).toContain('human goes first')
@@ -907,16 +999,20 @@ describe('same-session goal driving', () => {
   })
 
   it('makes a reserved round stale when a listener queues human work behind it', async () => {
-    const test = await harness([textResponse('human batch'), textResponse('later goal')])
+    const test = await harness([
+      textResponse('human batch'),
+      pauseGoalOnRequest(() => test, textResponse('later goal')),
+    ])
     let inserted = false
     onInboxMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || inserted) return
       inserted = true
       test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human joined the pending batch' }], source: { kind: 'user' } }))
     })
-    test.ctx.goals.create(test.agent, { objective: 'yield to nested human input', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'yield to nested human input' })
 
-    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
 
     expect(test.adapter.requests).toHaveLength(2)
     expect(requestText(test.adapter.requests[0]!)).toContain('human joined the pending batch')
@@ -1000,7 +1096,7 @@ describe('same-session goal driving', () => {
   })
 
   it('blocks a queued reservation made stale by a goal edit and continues the new revision', async () => {
-    const test = await harness([textResponse('new revision')])
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('new revision'))])
     let edited = false
     onInboxMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || edited) return
@@ -1009,9 +1105,10 @@ describe('same-session goal driving', () => {
       if (current === undefined) throw new Error('missing goal during queued edit')
       test.ctx.goals.edit(test.agent, current, { objective: 'new objective' })
     })
-    test.ctx.goals.create(test.agent, { objective: 'old objective', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'old objective' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
 
     expect(goal).toMatchObject({ revision: 3, objective: 'new objective', roundsStarted: 1 })
     const admitted = test.agent.session.snapshotEvents().find(event => event.type === 'user/message'
@@ -1022,7 +1119,7 @@ describe('same-session goal driving', () => {
   })
 
   it('rechecks revision after downstream prompt hooks before admitting', async () => {
-    const test = await harness([textResponse('new revision')])
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('new revision'))])
     let edited = false
     test.ctx.on('agent/pre-step', ({ agent, messages }, next) => {
       if (messages[0]?.source.kind === 'goal' && !edited) {
@@ -1033,9 +1130,10 @@ describe('same-session goal driving', () => {
       }
       return next()
     })
-    test.ctx.goals.create(test.agent, { objective: 'edit during pre-step', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'edit during pre-step' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
 
     expect(goal).toMatchObject({ objective: 'edited downstream', roundsStarted: 1 })
     expect(test.adapter.requests).toHaveLength(1)
@@ -1061,7 +1159,10 @@ describe('same-session goal driving', () => {
   })
 
   it('restores non-goal step context when a claimed reservation becomes stale', async () => {
-    const test = await harness([textResponse('side contexts'), textResponse('revised goal')])
+    const test = await harness([
+      textResponse('side contexts'),
+      pauseGoalOnRequest(() => test, textResponse('revised goal')),
+    ])
     const claimedContext = createUserMessage({
       content: [{ type: 'text', text: 'claimed context to restore' }],
       source: { kind: 'test' },
@@ -1104,9 +1205,11 @@ describe('same-session goal driving', () => {
         messages: [...decision.messages, queuedStepContext, queuedTurnContext, staleRoundContext],
       }
     })
-    test.ctx.goals.create(test.agent, { objective: 'stale before admission', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'stale before admission' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 1 && current.activation === 'disarmed')
     stopInserted()
 
     expect(goal).toMatchObject({ objective: 'revised after claim', roundsStarted: 1 })
@@ -1158,7 +1261,7 @@ describe('same-session goal driving', () => {
       reentered = true
       test.agent.cancel({ kind: 'user' })
     })
-    test.ctx.goals.create(test.agent, { objective: 'stop during restoration', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'stop during restoration' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
     await test.agent.whenIdle()
@@ -1208,9 +1311,11 @@ describe('same-session goal driving', () => {
           }),
         })
       })
-      test.ctx.goals.create(test.agent, { objective: 'reject rewritten reservation', maxGoalRounds: 1 })
+      test.ctx.goals.create(test.agent, { objective: 'reject rewritten reservation' })
 
-      const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+      await waitForRequests(test.adapter, 1)
+      const goal = await waitForGoal(test.ctx, test.agent, current =>
+        current?.roundsStarted === 0 && current.activation === 'disarmed')
       await test.agent.whenIdle()
 
       expect(goal).toMatchObject({ roundsStarted: 0, activation: 'disarmed' })
@@ -1243,7 +1348,7 @@ describe('same-session goal driving', () => {
       flushStarted = true
       return flush.promise
     })
-    test.ctx.goals.create(test.agent, { objective: 'do not outrun cancelled storage', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'do not outrun cancelled storage' })
     await vi.waitFor(() => { expect(flushStarted).toBe(true) })
 
     test.agent.cancel({ kind: 'user' })
@@ -1278,7 +1383,7 @@ describe('same-session goal driving', () => {
       // Flush 1 is goal creation's checkpoint; flush 2 settles round one.
       return flushes >= 2 ? Promise.reject(new Error('round checkpoint failed')) : undefined
     })
-    test.ctx.goals.create(test.agent, { objective: 'no autonomous rounds without durability', maxGoalRounds: 5 })
+    test.ctx.goals.create(test.agent, { objective: 'no autonomous rounds without durability' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
 
@@ -1297,7 +1402,7 @@ describe('same-session goal driving', () => {
       test.agent.cancel({ kind: 'user' })
       return flush.promise
     })
-    test.ctx.goals.create(test.agent, { objective: 'stop after durable round', maxGoalRounds: 2 })
+    test.ctx.goals.create(test.agent, { objective: 'stop after durable round' })
     await vi.waitFor(() => { expect(flushes).toBe(2) })
     flush.resolve(undefined)
     await test.agent.whenIdle()
@@ -1316,7 +1421,10 @@ describe('same-session goal driving', () => {
   })
 
   it('does not disarm a newer goal revision when the previous checkpoint fails', async () => {
-    const test = await harness([textResponse('round one'), textResponse('round two')])
+    const test = await harness([
+      textResponse('round one'),
+      pauseGoalOnRequest(() => test, textResponse('round two')),
+    ])
     let flushes = 0
     test.ctx.on('session/flush', () => {
       flushes += 1
@@ -1326,9 +1434,11 @@ describe('same-session goal driving', () => {
       test.ctx.goals.edit(test.agent, current, { objective: 'new revision after checkpoint began' })
       return Promise.reject(new Error('old revision checkpoint failed'))
     })
-    test.ctx.goals.create(test.agent, { objective: 'old revision', maxGoalRounds: 2 })
+    test.ctx.goals.create(test.agent, { objective: 'old revision' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 2 && current.activation === 'disarmed')
 
     expect(goal).toMatchObject({
       objective: 'new revision after checkpoint began',
@@ -1336,7 +1446,7 @@ describe('same-session goal driving', () => {
       roundsStarted: 2,
       activation: 'disarmed',
     })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(2)
     expect(requestText(test.adapter.requests[1]!)).toContain('new revision after checkpoint began')
     expect(test.agent.session.snapshotEvents().flatMap(event =>
@@ -1349,18 +1459,26 @@ describe('same-session goal driving', () => {
   })
 
   it('reserves the next round only after the settled round checkpoint succeeds', async () => {
-    const test = await harness([textResponse('round one'), textResponse('round two')])
+    const test = await harness([textResponse('round one')])
     const flushes: number[] = []
+    let completed = false
+    test.ctx.on('session/flush', () => {
+      if (completed || test.adapter.requests.length === 0) return
+      completed = true
+      const current = test.ctx.goals.get(test.agent)
+      if (current === undefined) throw new Error('missing goal during checkpoint')
+      test.ctx.goals.complete(test.agent, { id: current.id, revision: current.revision })
+    })
     test.ctx.on('session/flush', () => { flushes.push(test.adapter.requests.length) })
-    test.ctx.goals.create(test.agent, { objective: 'checkpoint between rounds', maxGoalRounds: 2 })
+    test.ctx.goals.create(test.agent, { objective: 'checkpoint between rounds' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'complete' && current.roundsStarted === 1)
 
-    expect(goal?.blockedReason?.code).toBe('round-limit')
-    expect(goal?.roundsStarted).toBe(2)
-    expect(test.adapter.requests).toHaveLength(2)
-    // A flush was observed after round one settled and before round two
-    // dispatched (recorded request count 1 at flush time).
+    expect(goal?.blockedReason).toBeUndefined()
+    expect(goal?.roundsStarted).toBe(1)
+    expect(test.adapter.requests).toHaveLength(1)
+    // The settled round flushed after its request and before completion.
     expect(flushes).toContain(1)
   })
 
@@ -1387,7 +1505,7 @@ describe('same-session goal driving', () => {
   it('settles a goal round from its successful retry turn, not the failed original', async () => {
     const test = await harness([
       new LlmError('transient', 'SERVER'),
-      textResponse('retry succeeded'),
+      pauseGoalOnRequest(() => test, textResponse('retry succeeded')),
     ])
     // The llm-retry shape: schedule one retry for the failed goal-round request.
     let retried = false
@@ -1397,13 +1515,13 @@ describe('same-session goal driving', () => {
         return { kind: 'retry' }
       }
     })
-    test.ctx.goals.create(test.agent, { objective: 'survive a transient failure', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'survive a transient failure' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 1 && current.activation === 'disarmed')
 
-    // The retry turn's completed outcome settles the round: round-limit, not
-    // the failed original turn's turn-error.
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(goal?.roundsStarted).toBe(1)
     expect(test.adapter.requests).toHaveLength(2)
   })
@@ -1448,7 +1566,7 @@ describe('same-session goal driving', () => {
       }
       return next()
     })
-    test.ctx.goals.create(test.agent, { objective: 'survive a throwing hook', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'survive a throwing hook' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
     expect(goal).toMatchObject({ phase: 'active', roundsStarted: 0 })
@@ -1460,7 +1578,7 @@ describe('same-session goal driving', () => {
     const test = await harness([
       new LlmError('transient on human turn', 'SERVER'),
       textResponse('human retry succeeded'),
-      textResponse('goal round ran'),
+      pauseGoalOnRequest(() => test, textResponse('goal round ran')),
     ])
     let retried = false
     test.ctx.on('agent/request-error', async (_payload) => {
@@ -1472,11 +1590,13 @@ describe('same-session goal driving', () => {
     // A human prompt fails and retries while a goal is armed but its round
     // is not yet reserved: the retry trigger must not adopt or clear
     // anything (the attempt is absent), and the goal proceeds normally.
-    test.ctx.goals.create(test.agent, { objective: 'ignore foreign retries', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'ignore foreign retries' })
     test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human work' }], source: { kind: 'user' } }))
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    await waitForRequests(test.adapter, 3)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 1 && current.activation === 'disarmed')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(goal?.roundsStarted).toBe(1)
   })
 
@@ -1522,19 +1642,15 @@ describe('same-session goal driving', () => {
   })
 
   it('contains a mutation failure inside the scheduler loop and fails closed', async () => {
-    const test = await harness([textResponse('the only round')])
-    // The only ctx.goals.block call in a completing one-round run is the
-    // driver's round-limit stop, so the mock fails exactly that drive pass.
-    vi.spyOn(test.ctx.goals, 'block').mockImplementationOnce(() => {
-      throw new Error('round-limit block failed')
-    })
-    test.ctx.goals.create(test.agent, { objective: 'contain a driver failure', maxGoalRounds: 1 })
+    const test = await harness([])
+    vi.spyOn(test.agent, 'runMaintenance').mockRejectedValueOnce(new Error('driver failure'))
+    test.ctx.goals.create(test.agent, { objective: 'contain a driver failure' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
 
-    expect(goal).toMatchObject({ phase: 'active', roundsStarted: 1 })
+    expect(goal).toMatchObject({ phase: 'active', roundsStarted: 0 })
     expect(goal?.blockedReason).toBeUndefined()
-    expect(test.adapter.requests).toHaveLength(1)
+    expect(test.adapter.requests).toHaveLength(0)
   })
 
   it('contains synchronous scheduler startup failure', async () => {
@@ -1564,7 +1680,7 @@ describe('same-session goal driving', () => {
   })
 
   it('fails an initial pre-step read closed even when the first disarm attempt throws', async () => {
-    const test = await harness([textResponse('retry after containment')])
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('retry after containment'))])
     let armed = true
     onClaimedMessage(test.ctx, test.agent, (message) => {
       if (message.source.kind !== 'goal' || message.source.round <= 0 || !armed) return
@@ -1576,9 +1692,11 @@ describe('same-session goal driving', () => {
         throw 'disarm failed'
       })
     })
-    test.ctx.goals.create(test.agent, { objective: 'retry stale pre-step', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'retry stale pre-step' })
 
-    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 1 && current.activation === 'disarmed')
 
     expect(test.adapter.requests).toHaveLength(1)
   })
@@ -1637,35 +1755,42 @@ describe('same-session goal driving', () => {
   })
 
   it('continues the goal when cancellation belongs to unrelated human work', async () => {
-    const test = await harness(['hang', textResponse('goal answer')])
+    const test = await harness(['hang', pauseGoalOnRequest(() => test, textResponse('goal answer'))])
     test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'inspect something first' }], source: { kind: 'user' } }))
     await waitForRequests(test.adapter, 1)
-    const created = test.ctx.goals.create(test.agent, { objective: 'continue after inspection', maxGoalRounds: 1 })
+    const created = test.ctx.goals.create(test.agent, { objective: 'continue after inspection' })
 
     test.agent.cancel({ kind: 'user' })
     await test.agent.whenIdle()
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'paused' && current.roundsStarted === 1)
 
     expect(goal).toMatchObject({
       id: created.id,
-      phase: 'blocked',
+      phase: 'paused',
       activation: 'disarmed',
       roundsStarted: 1,
     })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(2)
   })
 
   it('continues an armed goal when unrelated human work fails before a round is reserved', async () => {
-    const test = await harness([new Error('human turn failed'), textResponse('goal answer')])
+    const test = await harness([
+      new Error('human turn failed'),
+      pauseGoalOnRequest(() => test, textResponse('goal answer')),
+    ])
     test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'human first' }], source: { kind: 'user' } }))
-    test.ctx.goals.create(test.agent, { objective: 'continue after human failure', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'continue after human failure' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'paused' && current.roundsStarted === 1)
 
-    expect(goal).toMatchObject({ phase: 'blocked', roundsStarted: 1, activation: 'disarmed' })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal).toMatchObject({ phase: 'paused', roundsStarted: 1, activation: 'disarmed' })
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests).toHaveLength(2)
   })
 
@@ -1719,7 +1844,7 @@ describe('same-session goal driving', () => {
       agent.cancel({ kind: 'user' })
       return Promise.resolve<PreStepDecision>({ kind: 'enter', messages: [...messages, context] })
     })
-    test.ctx.goals.create(test.agent, { objective: 'drop cancelled context', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'drop cancelled context' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
     await test.agent.whenIdle()
@@ -1743,7 +1868,7 @@ describe('same-session goal driving', () => {
       agent.cancel({ kind: 'user' }, { keepInbox: true })
       return Promise.resolve<PreStepDecision>({ kind: 'enter', messages: [...messages, context] })
     })
-    test.ctx.goals.create(test.agent, { objective: 'preserve cancelled context', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'preserve cancelled context' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'paused')
     await test.agent.whenIdle()
@@ -1772,7 +1897,7 @@ describe('same-session goal driving', () => {
       await release.promise
       return { kind: 'enter' as const, messages: [...messages, context] }
     })
-    test.ctx.goals.create(test.agent, { objective: 'respect the final cancellation', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'respect the final cancellation' })
     await entered.promise
 
     test.agent.cancel({ kind: 'user' }, { keepInbox: true })
@@ -1933,7 +2058,7 @@ describe('same-session goal driving', () => {
       await finish.promise
     })
     await started.promise
-    test.ctx.goals.create(test.agent, { objective: 'unload during maintenance', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'unload during maintenance' })
     await waiting.promise
 
     let disposed = false
@@ -1954,8 +2079,8 @@ describe('same-session goal driving', () => {
   })
 
   it('resets process-local scheduling state at a session-start edge', async () => {
-    const test = await harness([textResponse('after explicit resume')])
-    const created = test.ctx.goals.create(test.agent, { objective: 'restart safely', maxGoalRounds: 1 })
+    const test = await harness([pauseGoalOnRequest(() => test, textResponse('after explicit resume'))])
+    const created = test.ctx.goals.create(test.agent, { objective: 'restart safely' })
     await agentEvents(test.ctx, test.agent).serial('agent/created', { source: 'resume' })
     await Promise.resolve()
 
@@ -1963,7 +2088,8 @@ describe('same-session goal driving', () => {
     expect(test.adapter.requests).toHaveLength(0)
 
     test.ctx.goals.resume(test.agent, created)
-    await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    await waitForRequests(test.adapter, 1)
+    await waitForGoal(test.ctx, test.agent, goal => goal?.roundsStarted === 1 && goal.activation === 'disarmed')
     expect(test.adapter.requests).toHaveLength(1)
   })
 
@@ -1984,7 +2110,6 @@ describe('same-session goal driving', () => {
         revision: 1,
         objective: 'resume without stealing follow-up priority',
         phase: 'active',
-        maxGoalRounds: 2,
       },
       roundsStarted: 0,
       createdAt: 1,
@@ -2046,7 +2171,7 @@ describe('same-session goal driving', () => {
         agentEvents(test.ctx, test.agent).emit('agent/error', { turn: event.data.turn, step: 1, error: new Error('post-turn flush failed') })
       }
     })
-    test.ctx.goals.create(test.agent, { objective: 'stop when durability is lost', maxGoalRounds: 8 })
+    test.ctx.goals.create(test.agent, { objective: 'stop when durability is lost' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current => current?.activation === 'disarmed')
     await test.agent.whenIdle()
@@ -2091,7 +2216,7 @@ describe('same-session goal driving', () => {
       queued = true
       return next()
     })
-    test.ctx.goals.create(test.agent, { objective: 'preserve human input after failure', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'preserve human input after failure' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current =>
       current?.phase === 'active' && current.activation === 'disarmed')
@@ -2130,7 +2255,7 @@ describe('same-session goal driving', () => {
       textResponse('new human reply'),
       textResponse('old first reply'),
       textResponse('old second reply'),
-      textResponse('goal reply'),
+      pauseGoalOnRequest(() => test, textResponse('goal reply')),
     ])
     const oldFirst = createUserMessage({ content: [{ type: 'text', text: 'old first' }], source: { kind: 'user' } })
     const oldSecond = createUserMessage({ content: [{ type: 'text', text: 'old second' }], source: { kind: 'user' } })
@@ -2143,7 +2268,7 @@ describe('same-session goal driving', () => {
       }
       return next()
     })
-    test.ctx.goals.create(test.agent, { objective: 'wait for human work', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'wait for human work' })
     test.agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'failing human turn' }],
       source: { kind: 'user' },
@@ -2158,11 +2283,13 @@ describe('same-session goal driving', () => {
       content: [{ type: 'text', text: 'new human' }],
       source: { kind: 'user' },
     }))
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 5)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'paused' && current.roundsStarted === 1)
     await test.agent.whenIdle()
 
     expect(goal).toMatchObject({ roundsStarted: 1, activation: 'disarmed' })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests.slice(1).map(request => request.messages
       .filter(message => message.role === 'user').at(-1)?.content
       .flatMap(block => block.type === 'text' ? [block.text] : [])))
@@ -2170,7 +2297,7 @@ describe('same-session goal driving', () => {
         ['new human'],
         ['old first'],
         ['old second'],
-        [expect.stringContaining('Round: 1/1')],
+        [expect.stringContaining('Round: 1')],
       ])
     expect(test.agent.inbox.nextTurn).toEqual([])
   })
@@ -2191,7 +2318,7 @@ describe('same-session goal driving', () => {
         })
       }
     })
-    test.ctx.goals.create(test.agent, { objective: 'survive a stale failure', maxGoalRounds: 1 })
+    test.ctx.goals.create(test.agent, { objective: 'survive a stale failure' })
 
     const goal = await waitForGoal(test.ctx, test.agent, current =>
       current?.phase === 'active' && current.activation === 'disarmed')
@@ -2217,7 +2344,7 @@ describe('same-session goal driving', () => {
       textResponse('new human reply'),
       textResponse('old first reply'),
       textResponse('old second reply'),
-      textResponse('resumed goal reply'),
+      pauseGoalOnRequest(() => test, textResponse('resumed goal reply')),
     ])
     const oldFirst = createUserMessage({ content: [{ type: 'text', text: 'old first' }], source: { kind: 'user' } })
     const oldSecond = createUserMessage({ content: [{ type: 'text', text: 'old second' }], source: { kind: 'user' } })
@@ -2240,13 +2367,15 @@ describe('same-session goal driving', () => {
       test.ctx.goals.resume(agent, { id: failed.id, revision: failed.revision })
       agent.followup(newHuman)
     })
-    test.ctx.goals.create(test.agent, { objective: 'resume with human priority', maxGoalRounds: 2 })
+    test.ctx.goals.create(test.agent, { objective: 'resume with human priority' })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
+    await waitForRequests(test.adapter, 5)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.phase === 'paused' && current.roundsStarted === 2)
     await test.agent.whenIdle()
 
-    expect(goal).toMatchObject({ phase: 'blocked', roundsStarted: 2, activation: 'disarmed' })
-    expect(goal?.blockedReason?.code).toBe('round-limit')
+    expect(goal).toMatchObject({ phase: 'paused', roundsStarted: 2, activation: 'disarmed' })
+    expect(goal?.blockedReason).toBeUndefined()
     expect(test.adapter.requests.slice(1).map(request => request.messages
       .filter(message => message.role === 'user').at(-1)?.content
       .flatMap(block => block.type === 'text' ? [block.text] : [])))
@@ -2254,7 +2383,7 @@ describe('same-session goal driving', () => {
         ['new human'],
         ['old first'],
         ['old second'],
-        [expect.stringContaining('Round: 2/2')],
+        [expect.stringContaining('Round: 2')],
       ])
     expect(test.agent.inbox.nextTurn).toEqual([])
     expect(test.agent.session.snapshotEvents().flatMap(event =>
@@ -2267,8 +2396,8 @@ describe('same-session goal driving', () => {
   })
 
   it('ignores a late agent error from the turn before a resume', async () => {
-    const test = await harness(['hang', textResponse('resumed goal reply'), textResponse('second goal reply')])
-    test.ctx.goals.create(test.agent, { objective: 'fence a late failure', maxGoalRounds: 2 })
+    const test = await harness(['hang', pauseGoalOnRequest(() => test, textResponse('resumed goal reply'))])
+    test.ctx.goals.create(test.agent, { objective: 'fence a late failure' })
     await waitForRequests(test.adapter, 1)
     const started = test.agent.session.snapshotEvents().findLast(event => event.type === 'turn/start')
     if (started?.type !== 'turn/start') throw new Error('missing goal turn start')
@@ -2283,8 +2412,10 @@ describe('same-session goal driving', () => {
       error: new Error('late failure from the paused turn'),
     })
 
-    const goal = await waitForGoal(test.ctx, test.agent, current => current?.phase === 'blocked')
-    expect(goal).toMatchObject({ phase: 'blocked', roundsStarted: 2, activation: 'disarmed' })
+    await waitForRequests(test.adapter, 2)
+    const goal = await waitForGoal(test.ctx, test.agent, current =>
+      current?.roundsStarted === 2 && current.activation === 'disarmed')
+    expect(goal).toMatchObject({ phase: 'paused', roundsStarted: 2, activation: 'disarmed' })
     expect(test.adapter.requests).toHaveLength(2)
   })
 

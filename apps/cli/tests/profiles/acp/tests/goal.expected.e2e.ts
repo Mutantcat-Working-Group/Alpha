@@ -100,7 +100,6 @@ describe('same-session goal snapshot through the ACP automation driver', () => {
         objective: 'Finish the ACP goal-round-driver snapshot proof',
         phase: 'paused',
         revision: 2,
-        maxGoalRounds: 2,
       },
       roundsStarted: 2,
     })

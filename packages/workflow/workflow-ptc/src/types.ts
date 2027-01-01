@@ -14,8 +14,8 @@ import type { WorkflowMeta } from '@mutantcat/dsh-workflow'
 export interface WorkerLimits {
   /** Concurrent `agent()` ceiling (already auto-resolved; ≥ 1). */
   maxConcurrentAgents: number
-  /** Total `agent()` calls per run (the runaway-loop backstop). */
-  maxTotalAgents: number
+  /** Total `agent()` calls per run, or `null` when the owner disables engine counting. */
+  maxTotalAgents: number | null
   /** Items accepted by one `parallel()`/`pipeline()` call. */
   maxItemsPerCall: number
   /** VM timeout for the script's initial synchronous slice. */

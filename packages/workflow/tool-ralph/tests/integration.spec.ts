@@ -77,7 +77,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
     await ctx.plugin(SubagentRuntime)
     await ctx.plugin(spawn, { providerName: 'spawn' })
     await ctx.plugin(PtcWorkflowEngine, {})
-    await ctx.plugin(toolRalph, { maxRounds: 2 })
+    await ctx.plugin(toolRalph, {})
     ctx.llm.registerAdapter(['mock'], adapter)
 
     const parentHandle = await ctx.agents.create({
@@ -101,7 +101,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
       signal: testToolSignal,
       callId: ToolCallId('ralph-integration'),
       name: 'ralph',
-      arguments: { objective: 'Complete both migration slices.', maxRounds: 2 },
+      arguments: { objective: 'Complete both migration slices.' },
       agent: parent,
     })
 
@@ -143,7 +143,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
     const { ctx, parent, parentHandle } = await mountRalph([
       toolCallResponse('round-1', STRUCTURED_OUTPUT_TOOL, firstReport),
       maxTokensResponse('unfinished child output'),
-    ], { maxRounds: 2 })
+    ], {})
     const children: Agent[] = []
     ctx.on('workflow/agent-start', (_run, child) => {
       const agent = ctx.agents.get(child.childId)
@@ -154,7 +154,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
       signal: testToolSignal,
       callId: ToolCallId('ralph-child-failure'),
       name: 'ralph',
-      arguments: { objective: 'Complete both migration slices.', maxRounds: 2 },
+      arguments: { objective: 'Complete both migration slices.' },
       agent: parent,
     })
 
@@ -178,22 +178,9 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
         nextSteps: ['Continue after authorization.'],
         blocker: 'The required external authorization is unavailable.',
       },
-      config: { maxRounds: 2 },
+      config: {},
       expectedError: false,
       expectedText: 'Ralph worker reported a blocker after 1 round.',
-    },
-    {
-      name: 'budget-limited',
-      report: {
-        status: 'continue',
-        summary: 'One slice is complete.',
-        evidence: ['The first focused test passes.'],
-        nextSteps: ['Implement the remaining slice.'],
-        blocker: '',
-      },
-      config: { maxRounds: 1 },
-      expectedError: false,
-      expectedText: 'Ralph reached its 1 round limit; the worker reported work remaining.',
     },
     {
       name: 'unnormalized report',
@@ -204,7 +191,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
         nextSteps: ['Continue implementation.'],
         blocker: '',
       },
-      config: { maxRounds: 1 },
+      config: {},
       expectedError: true,
       expectedText: 'summary must be non-empty and normalized',
     },
@@ -217,7 +204,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
         nextSteps: [],
         blocker: '',
       },
-      config: { maxRounds: 1 },
+      config: {},
       expectedError: true,
       expectedText: 'a continuing Ralph report needs nextSteps and an empty blocker',
     },
@@ -230,7 +217,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
         nextSteps: ['Continue implementation.'],
         blocker: '',
       },
-      config: { maxRounds: 1, maxHandoffChars: 100 },
+      config: { maxHandoffChars: 100 },
       expectedError: true,
       expectedText: 'Ralph round report exceeds maxHandoffChars',
     },
@@ -243,7 +230,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
       signal: testToolSignal,
       callId: ToolCallId('ralph-script-enforcement'),
       name: 'ralph',
-      arguments: { objective: 'Complete the scoped work.', maxRounds: config.maxRounds },
+      arguments: { objective: 'Complete the scoped work.' },
       agent: parent,
     })
 
@@ -253,7 +240,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
   })
 
   it('cancels the sandboxed process and fresh child to quiescence', { timeout: 90_000 }, async () => {
-    const { ctx, parent, parentHandle } = await mountRalph(['hang'], { maxRounds: 2 })
+    const { ctx, parent, parentHandle } = await mountRalph(['hang'], {})
     const children: Agent[] = []
     const outcomes: string[] = []
     let resolveChildStarted!: (child: Agent) => void
@@ -270,7 +257,7 @@ describe('dsh-tool-ralph over the real spawn and sandboxed PTC stack', () => {
     const pending = ctx.tools.execute({
       callId: ToolCallId('ralph-real-cancel'),
       name: 'ralph',
-      arguments: { objective: 'Keep working until cancelled.', maxRounds: 2 },
+      arguments: { objective: 'Keep working until cancelled.' },
       agent: parent,
       signal: controller.signal,
     })

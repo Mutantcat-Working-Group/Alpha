@@ -62,7 +62,8 @@ const WAIT_POLL_INTERVAL_MS = 10
  * the prompt, then keeps the application live until that later update arrives.
  * `waitForTurnStart` waits for an open durable turn, optionally at or beyond a
  * specified turn number. `waitForTurnEnd` holds the subprocess open until the
- * selected session's latest complete raw-JSONL turn boundary is `turn/end`.
+ * selected session's latest complete raw-JSONL turn boundary is `turn/end`,
+ * optionally at or beyond a specified turn number.
  * `waitForGoalPhase` waits for the latest durable goal snapshot to reach one phase.
  * `waitForInboxMessage` waits for inserted inbox text containing a scenario marker.
  * `waitForSubagentTurnEnd` waits until one background child has persisted a
@@ -91,7 +92,7 @@ export type InputStep =
   }
   | { op: 'waitForFile'; path: string; timeoutMs?: number }
   | { op: 'waitForTurnStart'; minimumTurn?: number; timeoutMs?: number }
-  | { op: 'waitForTurnEnd'; timeoutMs?: number }
+  | { op: 'waitForTurnEnd'; minimumTurn?: number; timeoutMs?: number }
   | { op: 'waitForSubagentTurnEnd'; child?: number; minimumTurn?: number; timeoutMs?: number }
   | { op: 'waitForGoalPhase'; phase: 'active' | 'paused' | 'blocked' | 'complete'; timeoutMs?: number }
   | { op: 'waitForInboxMessage'; text: string; timeoutMs?: number }
@@ -328,7 +329,7 @@ export async function runScenario(input: InputScript, opts: RunOptions): Promise
         () => sessionId,
         (id) => { sessionId = id },
         (id, timeoutMs, minimumTurn) => waitForPersistedTurnStart(sessionsRoot, id, timeoutMs, minimumTurn),
-        (id, timeoutMs) => waitForPersistedTurnEnd(sessionsRoot, id, timeoutMs),
+        (id, timeoutMs, minimumTurn) => waitForPersistedTurnEnd(sessionsRoot, id, timeoutMs, minimumTurn),
         (child, timeoutMs, minimumTurn) => waitForPersistedChildTurnEnd(sessionsRoot, child, timeoutMs, minimumTurn),
         (id, phase, timeoutMs) => waitForPersistedGoalPhase(sessionsRoot, id, phase, timeoutMs),
         (id, text, timeoutMs) => waitForPersistedInboxMessage(sessionsRoot, id, text, timeoutMs),
@@ -412,7 +413,7 @@ async function runStep(
   getSessionId: () => string | undefined,
   setSessionId: (id: string) => void,
   waitForTurnStart: (sessionId: string, timeoutMs?: number, minimumTurn?: number) => Promise<void>,
-  waitForTurnEnd: (sessionId: string, timeoutMs?: number) => Promise<void>,
+  waitForTurnEnd: (sessionId: string, timeoutMs?: number, minimumTurn?: number) => Promise<void>,
   waitForChildTurnEnd: (child: number, timeoutMs?: number, minimumTurn?: number) => Promise<void>,
   waitForGoalPhase: (sessionId: string, phase: string, timeoutMs?: number) => Promise<void>,
   waitForInboxMessage: (sessionId: string, text: string, timeoutMs?: number) => Promise<void>,
@@ -501,7 +502,7 @@ async function runStep(
     case 'waitForTurnEnd': {
       const sessionId = getSessionId()
       if (sessionId === undefined) throw new Error('snapshot-harness: waitForTurnEnd before newSession')
-      await waitForTurnEnd(sessionId, step.timeoutMs)
+      await waitForTurnEnd(sessionId, step.timeoutMs, step.minimumTurn)
       return
     }
     case 'waitForSubagentTurnEnd':
@@ -589,13 +590,26 @@ async function waitForPersistedTurnEnd(
   root: string,
   sessionId: string,
   timeoutMs = DEFAULT_WAIT_TIMEOUT_MS,
+  minimumTurn?: number,
 ): Promise<void> {
+  let invalidRecord: { error: unknown } | undefined
   await vi.waitFor(async () => {
     const log = (await harvestSessionLogs(root)).find(candidate => candidate.id === sessionId)
-    if (log === undefined || !latestTurnIsClosed(log.content)) {
-      throw new Error(`snapshot-harness: session "${sessionId}" did not persist turn/end within ${timeoutMs}ms`)
+    let closedTurn: number | undefined
+    try {
+      closedTurn = log === undefined ? undefined : latestClosedTurn(log.content)
+    } catch (error) {
+      // vi.waitFor retries every callback throw; retain the malformed-record
+      // failure so it escapes once instead of waiting for the timeout.
+      invalidRecord = { error }
+      return
+    }
+    if (closedTurn === undefined || (minimumTurn !== undefined && closedTurn < minimumTurn)) {
+      const detail = minimumTurn === undefined ? 'turn/end' : `turn/end at or beyond turn ${minimumTurn}`
+      throw new Error(`snapshot-harness: session "${sessionId}" did not persist ${detail} within ${timeoutMs}ms`)
     }
   }, { interval: WAIT_POLL_INTERVAL_MS, timeout: timeoutMs })
+  if (invalidRecord !== undefined) throw invalidRecord.error
 }
 
 /**
@@ -739,6 +753,26 @@ function latestTurnIsClosed(content: string): boolean {
   const complete = content.slice(0, content.lastIndexOf('\n') + 1)
   return complete.lastIndexOf('\n{"type":"turn/end",')
     > complete.lastIndexOf('\n{"type":"turn/start",')
+}
+
+/** Return the latest closed turn number, validating the persisted boundary record. */
+function latestClosedTurn(content: string): number | undefined {
+  if (!latestTurnIsClosed(content)) return undefined
+  const complete = content.slice(0, content.lastIndexOf('\n') + 1)
+  const end = complete.lastIndexOf('\n{"type":"turn/end",')
+  const lineEnd = complete.indexOf('\n', end + 1)
+  const raw = complete.slice(end + 1, lineEnd === -1 ? complete.length : lineEnd)
+  let record: { data?: { turn?: unknown } | null }
+  try {
+    record = JSON.parse(raw) as { data?: { turn?: unknown } | null }
+  } catch (error) {
+    throw new Error('snapshot-harness: invalid persisted turn/end record', { cause: error })
+  }
+  const turn = record.data?.turn
+  if (!Number.isSafeInteger(turn) || (turn as number) < 1) {
+    throw new Error('snapshot-harness: invalid persisted turn/end record')
+  }
+  return turn as number
 }
 
 /** Return whether the last complete title record occurs after the last complete turn end. */

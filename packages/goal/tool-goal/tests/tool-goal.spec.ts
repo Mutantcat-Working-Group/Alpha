@@ -184,15 +184,11 @@ describe('goal tool registration and presentation', () => {
     })).toEqual({ card: 'generic', title: 'Mark goal', kind: 'other', rawInput: 'Waiting for a human choice.' })
     expect(ctx.tools.get('update_goal')?.presentCall?.({
       goal_id: 'goal-1', revision: 2, action: 'edit',
-      objective: 'ship', max_goal_rounds: 0, blocked_reason: '',
+      objective: 'ship', blocked_reason: '',
     })).toEqual({ card: 'generic', title: 'Edit goal', kind: 'other', rawInput: 'ship' })
     expect(ctx.tools.get('update_goal')?.presentCall?.({
-      goal_id: 'goal-1', revision: 2, action: 'edit',
-      objective: '', max_goal_rounds: 8, blocked_reason: '',
-    })).toEqual({ card: 'generic', title: 'Edit goal', kind: 'other', rawInput: 8 })
-    expect(ctx.tools.get('update_goal')?.presentCall?.({
       goal_id: 'goal-1', revision: 2, action: 'resume',
-      objective: '', max_goal_rounds: 0, blocked_reason: '',
+      objective: '', blocked_reason: '',
     })).toEqual({ card: 'generic', title: 'Resume goal', kind: 'other', rawInput: 'goal-1' })
     expect(ctx.tools.get('update_goal')?.presentCall?.({ wrong: true })).toBeUndefined()
   })
@@ -236,10 +232,10 @@ describe('goal tool execution authority', () => {
     const { ctx, root } = await harness()
     openTurn(root, { kind: 'user' }, '请持续工作直到这个功能完成')
     const result = await execute(ctx, 'create_goal', {
-      objective: 'Finish the feature', max_goal_rounds: 9,
+      objective: 'Finish the feature',
     }, root.agent)
     expect(resultGoal(result)).toMatchObject({
-      objective: 'Finish the feature', revision: 1, phase: 'active', maxGoalRounds: 9,
+      objective: 'Finish the feature', revision: 1, phase: 'active',
     })
     expect(resultJson(result)['activation']).toBe('armed')
     expect(ctx.goals.get(root.agent)?.objective).toBe('Finish the feature')
@@ -372,9 +368,9 @@ describe('goal tool state transitions', () => {
     let goal = resultGoal(await execute(ctx, 'create_goal', { objective: 'old' }, root.agent))
     goal = resultGoal(await execute(ctx, 'update_goal', {
       goal_id: goal['id'], revision: goal['revision'], action: 'edit',
-      objective: 'new', max_goal_rounds: 8,
+      objective: 'new',
     }, root.agent))
-    expect(goal).toMatchObject({ objective: 'new', revision: 2, maxGoalRounds: 8 })
+    expect(goal).toMatchObject({ objective: 'new', revision: 2 })
     goal = resultGoal(await execute(ctx, 'update_goal', {
       goal_id: goal['id'], revision: goal['revision'], action: 'pause',
     }, root.agent))
@@ -486,7 +482,7 @@ describe('goal tool state transitions', () => {
       goal_id: created.id,
       revision: created.revision,
       action: 'complete',
-      max_goal_rounds: 2,
+      objective: 'not valid for complete',
     }, root.agent)
     expect(terminalUpdate.error?.info?.code).toBe('GOAL_TOOL_INVALID_UPDATE')
     const blockedWithoutReason = await execute(ctx, 'update_goal', {
@@ -515,6 +511,37 @@ describe('goal tool state transitions', () => {
     expect(malformedRef.error?.info?.code).toBe('GOAL_TOOL_INVALID_UPDATE')
   })
 
+  it('ignores retired round-cap tool arguments while rejecting an edit without an objective', async () => {
+    const { ctx, root } = await harness()
+    openTurn(root, { kind: 'user' })
+    const created = resultGoal(await execute(ctx, 'create_goal', {
+      objective: 'ignore legacy create argument',
+      max_goal_rounds: 2,
+    }, root.agent))
+    expect(created).not.toHaveProperty('maxGoalRounds')
+
+    const retiredEdit = await execute(ctx, 'update_goal', {
+      goal_id: created['id'],
+      revision: created['revision'],
+      action: 'edit',
+      max_goal_rounds: 5,
+    }, root.agent)
+    expect(retiredEdit.error?.info?.code).toBe('GOAL_INVALID_EDIT')
+
+    const edited = await execute(ctx, 'update_goal', {
+      goal_id: created['id'],
+      revision: created['revision'],
+      action: 'edit',
+      objective: 'edited while ignoring legacy argument',
+      max_goal_rounds: 5,
+    }, root.agent)
+    expect(resultGoal(edited)).toMatchObject({
+      objective: 'edited while ignoring legacy argument',
+      revision: 2,
+    })
+    expect(resultGoal(edited)).not.toHaveProperty('maxGoalRounds')
+  })
+
   it('accepts only empty fillers in fields unused by the selected action', async () => {
     const { ctx, root } = await harness()
     openTurn(root, { kind: 'user' })
@@ -525,21 +552,9 @@ describe('goal tool state transitions', () => {
       revision: goal.revision,
       action: 'edit',
       objective: 'edited',
-      max_goal_rounds: 0,
       blocked_reason: '',
     }, root.agent)
     expect(resultGoal(edited)).toMatchObject({ objective: 'edited' })
-    goal = ctx.goals.get(root.agent)!
-
-    const capped = await execute(ctx, 'update_goal', {
-      goal_id: goal.id,
-      revision: goal.revision,
-      action: 'edit',
-      objective: '',
-      max_goal_rounds: 8,
-      blocked_reason: '',
-    }, root.agent)
-    expect(resultGoal(capped)).toMatchObject({ objective: 'edited', maxGoalRounds: 8 })
     goal = ctx.goals.get(root.agent)!
 
     const paused = await execute(ctx, 'update_goal', {
@@ -547,7 +562,6 @@ describe('goal tool state transitions', () => {
       revision: goal.revision,
       action: 'pause',
       objective: '',
-      max_goal_rounds: 0,
       blocked_reason: '',
     }, root.agent)
     expect(resultGoal(paused)).toMatchObject({ phase: 'paused', objective: 'edited' })
@@ -560,7 +574,6 @@ describe('goal tool state transitions', () => {
       revision: goal.revision,
       action: 'resume',
       objective: '',
-      max_goal_rounds: 0,
       blocked_reason: '',
     }, root.agent)
     expect(resultGoal(resumed)).toMatchObject({ phase: 'active', objective: 'edited' })
@@ -571,7 +584,6 @@ describe('goal tool state transitions', () => {
       revision: goal.revision,
       action: 'blocked',
       objective: '',
-      max_goal_rounds: 0,
       blocked_reason: 'actual blocker',
     }, root.agent)
     expect(resultGoal(blocked)).toMatchObject({ phase: 'blocked' })
@@ -582,7 +594,6 @@ describe('goal tool state transitions', () => {
       revision: goal.revision,
       action: 'complete',
       objective: '',
-      max_goal_rounds: 0,
       blocked_reason: '',
     }, root.agent)
     expect(resultGoal(complete)).toMatchObject({ phase: 'complete', objective: 'edited' })

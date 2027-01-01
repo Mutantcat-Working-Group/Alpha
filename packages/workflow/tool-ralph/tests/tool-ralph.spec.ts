@@ -85,11 +85,13 @@ async function setup(options?: SetupOptions) {
   const provider = options?.provider === false ? undefined : options?.provider ?? new StubProvider()
   if (provider !== undefined) ctx.subagents.registerProvider(provider)
   await ctx.plugin(StubEngine)
-  const config: toolRalph.Config = { subagentProvider: 'fresh' }
-  if (options?.config?.subagentProvider !== undefined) config.subagentProvider = options.config.subagentProvider
-  if (options?.config?.maxRounds !== undefined) config.maxRounds = options.config.maxRounds
-  if (options?.config?.maxHandoffChars !== undefined) config.maxHandoffChars = options.config.maxHandoffChars
-  if (options?.config?.maxResultChars !== undefined) config.maxResultChars = options.config.maxResultChars
+  const config: Record<string, unknown> = {
+    subagentProvider: options?.config?.subagentProvider ?? 'fresh',
+    ...options?.config?.maxHandoffChars === undefined ? {} : { maxHandoffChars: options.config.maxHandoffChars },
+    ...options?.config?.maxResultChars === undefined ? {} : { maxResultChars: options.config.maxResultChars },
+  }
+  const retired = options?.config as Record<string, unknown> | undefined
+  if (retired?.maxRounds !== undefined) config.maxRounds = retired.maxRounds
   const fiber = await ctx.plugin(toolRalph, config)
   const parent = { id: SessionId('caller'), options: {} } as unknown as Agent
   return { ctx, engine: ctx.workflowEngine as StubEngine, parent, fiber }
@@ -146,17 +148,16 @@ async function settleCompleted(
 
 describe('dsh-tool-ralph', () => {
   it('starts the fixed workflow through the configured fresh provider and renders completion', async () => {
-    const { ctx, engine, parent } = await setup({ config: { maxRounds: 9, maxHandoffChars: 9000 } })
-    const pending = execute(ctx, { objective: '  Finish the migration.  ', maxRounds: 4 }, { agent: parent })
+    const { ctx, engine, parent } = await setup({ config: { maxHandoffChars: 9000 } })
+    const pending = execute(ctx, { objective: '  Finish the migration.  ' }, { agent: parent })
     await vi.waitFor(() => { expect(engine.requests).toHaveLength(1) })
     expect(engine.requests[0]).toMatchObject({
       meta: { name: 'ralph-loop' },
-      args: { objective: 'Finish the migration.', maxRounds: 4, maxHandoffChars: 9000 },
+      args: { objective: 'Finish the migration.', maxHandoffChars: 9000 },
       subagentProvider: 'fresh',
-      maxTotalAgents: 4,
       parent,
     })
-    expect(engine.requests[0]!.script).toContain("status: 'budget-limited'")
+    expect(engine.requests[0]!.maxTotalAgents).toBeNull()
     const result = await settleCompleted(engine, pending, {
       status: 'complete',
       roundsStarted: 1,
@@ -175,8 +176,30 @@ describe('dsh-tool-ralph', () => {
     expect(engine.disposed).toBe(1)
   })
 
-  it('renders blocked and budget-limited terminal outcomes as bounded successful results', async () => {
-    const { ctx, engine, parent } = await setup({ config: { maxRounds: 2 } })
+  it('ignores retired maxRounds configuration and call arguments', async () => {
+    const { ctx, engine, parent } = await setup({
+      config: { maxRounds: 2 } as never,
+    })
+    const pending = execute(ctx, {
+      objective: 'Ignore legacy limits.',
+      maxRounds: 1,
+    }, { agent: parent })
+    const result = await settleCompleted(engine, pending, {
+      status: 'complete',
+      roundsStarted: 3,
+      report: COMPLETE,
+    }, 3)
+
+    expect(result.isError).toBe(false)
+    expect(engine.requests[0]).toMatchObject({
+      args: { objective: 'Ignore legacy limits.' },
+      maxTotalAgents: null,
+    })
+    expect(engine.requests[0]?.args).not.toHaveProperty('maxRounds')
+  })
+
+  it('renders blocked terminal outcomes as bounded successful results', async () => {
+    const { ctx, engine, parent } = await setup()
     const blocked = execute(ctx, { objective: 'Ship it.' }, { agent: parent })
     const blockedResult = await settleCompleted(engine, blocked, {
       status: 'blocked',
@@ -185,16 +208,6 @@ describe('dsh-tool-ralph', () => {
     }, 2)
     expect((blockedResult.content[0] as { text: string }).text)
       .toContain('Ralph worker reported a blocker after 2 rounds.')
-
-    const limited = execute(ctx, { objective: 'Ship it.' }, { agent: parent })
-    await vi.waitFor(() => { expect(engine.requests).toHaveLength(2) })
-    const limitedResult = await settleCompleted(engine, limited, {
-      status: 'budget-limited',
-      roundsStarted: 2,
-      report: CONTINUE,
-    }, 2)
-    expect((limitedResult.content[0] as { text: string }).text)
-      .toContain('Ralph reached its 2 rounds limit; the worker reported work remaining.')
   })
 
   it('bounds the complete parent result and labels worker-reported completion', async () => {
@@ -222,8 +235,8 @@ describe('dsh-tool-ralph', () => {
   })
 
   it('reports an ordinary child failure with the failed round and last durable handoff', async () => {
-    const { ctx, engine, parent } = await setup({ config: { maxRounds: 2 } })
-    const first = execute(ctx, { objective: 'Ship it.', maxRounds: 2 }, { agent: parent })
+    const { ctx, engine, parent } = await setup()
+    const first = execute(ctx, { objective: 'Ship it.' }, { agent: parent })
     const firstResult = await settleCompleted(engine, first, {
       status: 'round-failed',
       roundsStarted: 1,
@@ -233,7 +246,7 @@ describe('dsh-tool-ralph', () => {
     expect((firstResult.content[0] as { text: string }).text).toContain('Ralph round 1 child failed')
     expect((firstResult.content[0] as { text: string }).text).toContain('No previous handoff was available.')
 
-    const later = execute(ctx, { objective: 'Ship it.', maxRounds: 2 }, { agent: parent })
+    const later = execute(ctx, { objective: 'Ship it.' }, { agent: parent })
     const laterResult = await settleCompleted(engine, later, {
       status: 'round-failed',
       roundsStarted: 2,
@@ -299,13 +312,10 @@ describe('dsh-tool-ralph', () => {
     expect(engine.disposed).toBe(1)
   })
 
-  it('rejects absent authority, empty objectives, bad round caps, and schema-invalid calls before start', async () => {
-    const { ctx, engine, parent } = await setup({ config: { maxRounds: 3 } })
+  it('rejects absent authority, empty objectives, and schema-invalid calls before start', async () => {
+    const { ctx, engine, parent } = await setup()
     expect((await execute(ctx, { objective: 'Work.' })).isError).toBe(true)
     expect((await execute(ctx, { objective: '   ' }, { agent: parent })).isError).toBe(true)
-    for (const maxRounds of [0, 1.5, Number.NaN, 4]) {
-      expect((await execute(ctx, { objective: 'Work.', maxRounds }, { agent: parent })).isError).toBe(true)
-    }
     const missing = await execute(ctx, {}, { agent: parent })
     expect(missing.error?.info?.code).toBe('INVALID_ARGS')
     expect(engine.requests).toHaveLength(0)
@@ -328,7 +338,6 @@ describe('dsh-tool-ralph', () => {
 
   it('rejects invalid direct-apply config before touching injected services', () => {
     expect(() => { toolRalph.apply(new Context(), { subagentProvider: ' ' }) }).toThrow('non-empty normalized')
-    expect(() => { toolRalph.apply(new Context(), { maxRounds: 0 }) }).toThrow('positive safe integer')
     expect(() => { toolRalph.apply(new Context(), { maxHandoffChars: 1.5 }) }).toThrow('positive safe integer')
     expect(() => { toolRalph.apply(new Context(), { maxResultChars: 0 }) }).toThrow('positive safe integer')
   })
@@ -337,22 +346,18 @@ describe('dsh-tool-ralph', () => {
     const cases: { value: unknown; message: string; config?: toolRalph.Config }[] = [
       { value: null, message: 'malformed terminal result' },
       { value: { status: 'complete', roundsStarted: 0, report: COMPLETE }, message: 'malformed terminal result' },
-      { value: { status: 'complete', roundsStarted: 3, report: COMPLETE }, message: 'malformed terminal result', config: { maxRounds: 2 } },
       { value: { status: 'mystery', roundsStarted: 1, report: COMPLETE }, message: 'unknown terminal status' },
-      { value: { status: 'budget-limited', roundsStarted: 1, report: CONTINUE }, message: 'before the round limit', config: { maxRounds: 2 } },
       { value: { status: 'complete', roundsStarted: 1, report: null }, message: 'malformed round report' },
       { value: { status: 'complete', roundsStarted: 1, report: COMPLETE, extra: true }, message: 'malformed terminal result' },
       { value: { status: 'blocked', roundsStarted: 1, report: BLOCKED, extra: true }, message: 'malformed terminal result' },
-      { value: { status: 'budget-limited', roundsStarted: 1, report: CONTINUE, extra: true }, message: 'malformed terminal result', config: { maxRounds: 1 } },
       { value: { status: 'complete', roundsStarted: 1, report: { ...COMPLETE, status: 'continue' } }, message: 'malformed round report' },
-      { value: { status: 'budget-limited', roundsStarted: 1, report: { ...CONTINUE, nextSteps: [] } }, message: 'invalid continuing report', config: { maxRounds: 1 } },
       { value: { status: 'complete', roundsStarted: 1, report: { ...COMPLETE, evidence: [] } }, message: 'invalid completion report' },
       { value: { status: 'blocked', roundsStarted: 1, report: { ...BLOCKED, blocker: '' } }, message: 'invalid blocked report' },
       { value: { status: 'complete', roundsStarted: 1, report: { ...COMPLETE, summary: 'x'.repeat(500) } }, message: 'oversized handoff', config: { maxHandoffChars: 100 } },
       { value: { status: 'round-failed', roundsStarted: 1 }, message: 'malformed terminal result' },
       { value: { status: 'round-failed', roundsStarted: 1, lastReport: CONTINUE }, message: 'invalid first-round failure' },
-      { value: { status: 'round-failed', roundsStarted: 2, lastReport: null }, message: 'without its last handoff', config: { maxRounds: 2 } },
-      { value: { status: 'round-failed', roundsStarted: 2, lastReport: { ...CONTINUE, nextSteps: [] } }, message: 'invalid continuing report', config: { maxRounds: 2 } },
+      { value: { status: 'round-failed', roundsStarted: 2, lastReport: null }, message: 'without its last handoff' },
+      { value: { status: 'round-failed', roundsStarted: 2, lastReport: { ...CONTINUE, nextSteps: [] } }, message: 'invalid continuing report' },
     ]
     for (const testCase of cases) {
       const { ctx, engine, parent } = await setup(
@@ -360,7 +365,7 @@ describe('dsh-tool-ralph', () => {
       )
       const result = await settleCompleted(
         engine,
-        execute(ctx, { objective: 'Work.', ...testCase.config?.maxRounds === undefined ? {} : { maxRounds: testCase.config.maxRounds } }, { agent: parent }),
+        execute(ctx, { objective: 'Work.' }, { agent: parent }),
         testCase.value,
       )
       expect(result.isError).toBe(true)

@@ -79,7 +79,11 @@ function resolveSubagentProvider(ctx: Context, configured: string, override: str
 }
 
 /** Resolve one run's total-child cap against the engine deployment ceiling. */
-function resolveMaxTotalAgents(requested: number | undefined, ceiling: number): number {
+function resolveMaxTotalAgents(
+  requested: number | null | undefined,
+  ceiling: number,
+): number | null {
+  if (requested === null) return null
   if (requested === undefined) return ceiling
   if (!Number.isSafeInteger(requested) || requested < 1) {
     throw new WorkflowError('workflow maxTotalAgents must be a positive safe integer', 'INVALID_ARGUMENT')

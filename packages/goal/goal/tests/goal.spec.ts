@@ -2,12 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@mutantcat/cordis'
 import AgentRegistry, { agentEvents } from '@mutantcat/dsh-agent'
 import type { Agent } from '@mutantcat/dsh-agent'
-import { createUserMessage, HarnessError } from '@mutantcat/dsh-llm'
+import { createUserMessage } from '@mutantcat/dsh-llm'
 import type { ContextFormed } from '@mutantcat/dsh-llm'
 import SessionStore, { Session, SessionId, type UserMessage } from '@mutantcat/dsh-session'
 import SessionProjectionRegistry from '@mutantcat/dsh-session-projection'
 import GoalService, {
-  GoalError,
   GoalId,
   decodeGoalChange,
   foldGoal,
@@ -93,12 +92,12 @@ function stubAgent(
   return stubAgentForSession(session, ctx)
 }
 
-async function harness(config: { defaultMaxGoalRounds?: number } = {}) {
+async function harness() {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(GoalService, config)
+  await ctx.plugin(GoalService)
   const stub = stubAgent(`goal-test-${Math.random()}`, undefined, ctx)
   await ctx.agents.register(stub.agent)
   return { ctx, ...stub }
@@ -123,10 +122,24 @@ describe('GoalService creation and replay', () => {
     expect(ctx.get('goals')).toBeUndefined()
   })
 
-  it('applies the configured default and writes one durable goal change', async () => {
+  it('ignores the retired defaultMaxGoalRounds deployment configuration', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(GoalService, { defaultMaxGoalRounds: 8 } as never)
+    const stub = stubAgent('goal-legacy-config', undefined, ctx)
+    await ctx.agents.register(stub.agent)
+
+    const goal = ctx.goals.create(stub.agent, { objective: 'unbounded despite legacy config' })
+
+    expect(goal).not.toHaveProperty('maxGoalRounds')
+  })
+
+  it('writes one durable goal change without a round cap', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1_700_000_000_000)
-    const { ctx, agent, session } = await harness({ defaultMaxGoalRounds: 17 })
+    const { ctx, agent, session } = await harness()
     const seen: string[] = []
     ctx.on('goal/changed', ({ change }) => { seen.push(change.operation) })
 
@@ -136,13 +149,13 @@ describe('GoalService creation and replay', () => {
       objective: 'finish the feature',
       phase: 'active',
       revision: 1,
-      maxGoalRounds: 17,
       roundsStarted: 0,
       createdAt: 1_700_000_000_000,
       updatedAt: 1_700_000_000_000,
       activation: 'armed',
     })
     expect(goal.id).toMatch(/^goal-/)
+    expect(goal).not.toHaveProperty('maxGoalRounds')
     expect(seen).toEqual(['create'])
     expect(session.snapshotEvents().map(event => event.type)).toEqual(['goal/change'])
     const context = session.snapshotEvents()[0]
@@ -157,47 +170,18 @@ describe('GoalService creation and replay', () => {
     vi.useRealTimers()
   })
 
-  it('uses 256 rounds by default and validates create input inside create', async () => {
+  it('validates create input inside create', async () => {
     const { ctx, agent } = await harness()
     expect(() => ctx.goals.create(agent, { objective: '   ' })).toThrow(expect.objectContaining({
       code: 'GOAL_INVALID_OBJECTIVE',
     }))
-    expect(() => ctx.goals.create(agent, { objective: 'x', maxGoalRounds: 0 })).toThrow(expect.objectContaining({
-      code: 'GOAL_INVALID_MAX_ROUNDS',
-    }))
-    expect(() => ctx.goals.create(agent, { objective: 'x', maxGoalRounds: 1.5 })).toThrow(GoalError)
-    expect(() => ctx.goals.create(agent, { objective: 'x', maxGoalRounds: 1.5 })).toThrow(HarnessError)
-    expect(() => ctx.goals.create(agent, {
-      objective: 'x', maxGoalRounds: Number.MAX_SAFE_INTEGER + 1,
-    })).toThrow(GoalError)
-    expect(ctx.goals.create(agent, { objective: 'x' }).maxGoalRounds).toBe(256)
-  })
-
-  it('also resolves the default when constructed directly without Cordis config normalization', async () => {
-    const ctx = new Context()
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SessionProjectionRegistry)
-    const stub = stubAgent('goal-direct-construction')
-    await ctx.agents.register(stub.agent)
-    const goals = new GoalService(ctx)
-    await new Promise(resolve => setImmediate(resolve))
-    expect(goals.create(stub.agent, { objective: 'direct' })).toMatchObject({
-      objective: 'direct', maxGoalRounds: 256,
-    })
-  })
-
-  it('rejects invalid direct configuration', async () => {
-    const ctx = new Context()
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(SessionProjectionRegistry)
-    await expect(ctx.plugin(GoalService, { defaultMaxGoalRounds: -1 })).rejects.toThrow(expect.objectContaining({
-      code: 'GOAL_INVALID_MAX_ROUNDS',
-    }))
+    expect(ctx.goals.create(agent, { objective: 'x' })).toMatchObject({ objective: 'x' })
+    expect(ctx.goals.get(agent)).not.toHaveProperty('maxGoalRounds')
   })
 
   it('restores a seeded goal and rounds with activation disarmed', async () => {
     const first = await harness()
-    const created = first.ctx.goals.create(first.agent, { objective: 'seed me', maxGoalRounds: 9 })
+    const created = first.ctx.goals.create(first.agent, { objective: 'seed me' })
     appendRound(first.session, created, 1)
     appendRound(first.session, created, 2)
 
@@ -222,7 +206,7 @@ describe('GoalService creation and replay', () => {
     await ctx.plugin(GoalService)
     const parent = stubAgentForSession(ctx.sessions.create(SessionId('goal-fork-parent')), ctx)
     await ctx.agents.register(parent.agent)
-    const goal = ctx.goals.create(parent.agent, { objective: 'inherit through fork', maxGoalRounds: 5 })
+    const goal = ctx.goals.create(parent.agent, { objective: 'inherit through fork' })
     appendRound(parent.session, goal, 1)
 
     const child = stubAgentForSession(ctx.sessions.fork(parent.session), ctx)
@@ -322,16 +306,12 @@ describe('GoalService mutations', () => {
 
   it('edits with compare-and-set revisions and rejects empty edits', async () => {
     const { ctx, agent } = await harness()
-    const created = ctx.goals.create(agent, { objective: 'old', maxGoalRounds: 4 })
+    const created = ctx.goals.create(agent, { objective: 'old' })
     expect(() => ctx.goals.edit(agent, created, {})).toThrow(expect.objectContaining({ code: 'GOAL_INVALID_EDIT' }))
     const objective = ctx.goals.edit(agent, created, { objective: ' new ' })
-    expect(objective).toMatchObject({ objective: 'new', maxGoalRounds: 4, revision: 2, activation: 'armed' })
-    expect(() => ctx.goals.edit(agent, created, { maxGoalRounds: 8 })).toThrow(expect.objectContaining({
-      code: 'GOAL_STALE_REVISION',
-    }))
-    const cap = ctx.goals.edit(agent, objective, { maxGoalRounds: 8 })
-    expect(cap).toMatchObject({ objective: 'new', maxGoalRounds: 8, revision: 3 })
-    expect(() => ctx.goals.edit(agent, cap, { objective: ' ' })).toThrow(expect.objectContaining({
+    expect(objective).toMatchObject({ objective: 'new', revision: 2, activation: 'armed' })
+    expect(objective).not.toHaveProperty('maxGoalRounds')
+    expect(() => ctx.goals.edit(agent, objective, { objective: ' ' })).toThrow(expect.objectContaining({
       code: 'GOAL_INVALID_OBJECTIVE',
     }))
   })
@@ -388,9 +368,9 @@ describe('GoalService mutations', () => {
     }))
   })
 
-  it('records canonical blocker reasons and enforces the round cap on resume', async () => {
+  it('records canonical blocker reasons and resumes without a round cap', async () => {
     const { ctx, agent, session } = await harness()
-    let goal = ctx.goals.create(agent, { objective: 'bounded', maxGoalRounds: 2 })
+    let goal = ctx.goals.create(agent, { objective: 'unbounded' })
     for (const reason of [null, [], { code: 1, message: 'invalid code' }, { code: 'round-limit', message: 1 }]) {
       expect(() => ctx.goals.block(agent, goal, reason as never)).toThrow(expect.objectContaining({
         code: 'GOAL_INVALID_BLOCK_REASON',
@@ -412,15 +392,52 @@ describe('GoalService mutations', () => {
       roundsStarted: 2,
       activation: 'disarmed',
     })
-    expect(() => ctx.goals.resume(agent, goal)).toThrow(expect.objectContaining({ code: 'GOAL_INVALID_TRANSITION' }))
-    goal = ctx.goals.edit(agent, goal, { maxGoalRounds: 3 })
-    expect(goal.blockedReason).toEqual({ code: 'round-limit', message: 'Goal round limit reached.' })
     goal = ctx.goals.resume(agent, goal)
-    expect(goal).toMatchObject({ phase: 'active', maxGoalRounds: 3, activation: 'armed' })
+    expect(goal).toMatchObject({ phase: 'active', activation: 'armed' })
     expect(goal.blockedReason).toBeUndefined()
     appendRound(session, goal, 3)
+    expect(ctx.goals.get(agent)?.roundsStarted).toBe(3)
     goal = ctx.goals.block(agent, goal, { code: 'round-limit', message: 'Goal round limit reached.' })
     expect(ctx.goals.complete(agent, goal).phase).toBe('complete')
+  })
+
+  it('preserves a legacy round cap through every snapshot mutation without enforcing it', async () => {
+    const { ctx, agent, session } = await harness()
+    const legacy = {
+      kind: 'goal/change',
+      version: 1,
+      operation: 'create',
+      goal: {
+        id: GoalId('goal-legacy-mutation'),
+        revision: 1,
+        objective: 'legacy mutation',
+        phase: 'active',
+        maxGoalRounds: 2,
+      },
+      roundsStarted: 0,
+      createdAt: 10,
+      updatedAt: 10,
+    } as const
+    session.append('goal/change', legacy)
+    const ref = { id: legacy.goal.id, revision: 1 }
+
+    const edited = ctx.goals.edit(agent, ref, { objective: 'edited legacy mutation' })
+    expect(edited).toMatchObject({ maxGoalRounds: 2, revision: 2 })
+    const paused = ctx.goals.pause(agent, edited)
+    expect(paused).toMatchObject({ maxGoalRounds: 2, phase: 'paused', revision: 3 })
+    const resumed = ctx.goals.resume(agent, paused)
+    expect(resumed).toMatchObject({ maxGoalRounds: 2, phase: 'active', revision: 4 })
+    appendRound(session, resumed, 1)
+    appendRound(session, resumed, 2)
+    appendRound(session, resumed, 3)
+    expect(ctx.goals.get(agent)).toMatchObject({ maxGoalRounds: 2, roundsStarted: 3 })
+    const blocked = ctx.goals.block(agent, resumed, {
+      code: 'test-blocker',
+      message: 'Blocked for legacy mutation coverage.',
+    })
+    expect(blocked).toMatchObject({ maxGoalRounds: 2, phase: 'blocked', roundsStarted: 3 })
+    const completed = ctx.goals.complete(agent, blocked)
+    expect(completed).toMatchObject({ maxGoalRounds: 2, phase: 'complete', roundsStarted: 3 })
   })
 
   it('clears through a revisioned tombstone and permits a fresh goal', async () => {
@@ -467,7 +484,7 @@ describe('GoalService mutations', () => {
 
   it('commits consecutive revisions through durable goal events', async () => {
     const { ctx, agent, session } = await harness()
-    let goal = ctx.goals.create(agent, { objective: 'deferred', maxGoalRounds: 5 })
+    let goal = ctx.goals.create(agent, { objective: 'deferred' })
     goal = ctx.goals.edit(agent, goal, { objective: 'deferred edit' })
     goal = ctx.goals.pause(agent, goal)
     expect(goal).toMatchObject({ revision: 3, phase: 'paused', activation: 'disarmed' })
@@ -517,7 +534,7 @@ describe('GoalService mutations', () => {
 
   it('observes an external goal change and disarms local activation', async () => {
     const { ctx, agent, session } = await harness()
-    const created = ctx.goals.create(agent, { objective: 'before external edit', maxGoalRounds: 4 })
+    const created = ctx.goals.create(agent, { objective: 'before external edit' })
     expect(created.activation).toBe('armed')
     const change: GoalSnapshotChangeMeta = {
       kind: 'goal/change',
@@ -528,7 +545,6 @@ describe('GoalService mutations', () => {
         revision: created.revision + 1,
         objective: 'observe external append',
         phase: 'active',
-        maxGoalRounds: 4,
       },
       roundsStarted: created.roundsStarted,
       createdAt: created.createdAt,
@@ -555,7 +571,6 @@ describe('GoalService mutations', () => {
         revision: 1,
         objective: 'valid prefix',
         phase: 'active',
-        maxGoalRounds: 4,
       },
       roundsStarted: 0,
       createdAt: 12,
@@ -581,7 +596,6 @@ describe('goal replay validation', () => {
         revision: 1,
         objective: 'validate',
         phase: 'active',
-        maxGoalRounds: 2,
       },
       roundsStarted: 0,
       createdAt: 10,
@@ -617,7 +631,7 @@ describe('goal replay validation', () => {
         ...phase === 'blocked'
           ? { blockedReason: { code: 'test-blocker', message: 'Blocked for replay validation.' } }
           : {},
-        maxGoalRounds: current.goal.maxGoalRounds,
+        ...current.goal.maxGoalRounds === undefined ? {} : { maxGoalRounds: current.goal.maxGoalRounds },
       },
       updatedAt: current.updatedAt + 1,
       ...overrides,
@@ -734,18 +748,28 @@ describe('goal replay validation', () => {
     ]
     for (const change of invalid) expect(() => foldPair(base, change)).toThrow()
 
-    const paused = mutation(base, 'pause', 'paused')
-    const exhausted = mutation(paused, 'resume', 'active', {
-      roundsStarted: 2,
-      goal: { ...paused.goal, revision: 3, phase: 'active', maxGoalRounds: 2 },
+  })
+
+  it('replays legacy round caps without limiting continuation', () => {
+    const base = snapshotChange()
+    const legacy = snapshotChange({
+      goal: { ...base.goal, maxGoalRounds: 2 },
     })
-    const session = Session.create(SessionId('exhausted-resume'))
-    appendChange(session, base)
-    appendRound(session, base.goal, 1)
-    appendRound(session, base.goal, 2)
+    const paused = mutation(legacy, 'pause', 'paused')
+    const resumed = mutation(paused, 'resume', 'active', {
+      roundsStarted: 2,
+    })
+    const session = Session.create(SessionId('legacy-cap-ignored'))
+    appendChange(session, legacy)
+    appendRound(session, legacy.goal, 1)
+    appendRound(session, legacy.goal, 2)
     appendChange(session, { ...paused, roundsStarted: 2 })
-    appendChange(session, exhausted)
-    expect(() => foldGoal(session.snapshotEvents())).toThrow('exhausted round budget')
+    appendChange(session, resumed)
+    appendRound(session, resumed.goal, 3)
+    expect(foldGoal(session.snapshotEvents())).toMatchObject({
+      goal: { maxGoalRounds: 2 },
+      roundsStarted: 3,
+    })
   })
 
   it('rejects invalid clear continuity and goal id reuse', () => {
@@ -824,6 +848,7 @@ describe('goal replay validation', () => {
       { ...base.goal, phase: 'blocked', blockedReason: { code: 'test-blocker', message: ' padded ' } },
       { ...base.goal, revision: 0 },
       { ...base.goal, maxGoalRounds: -1 },
+      { ...base.goal, maxGoalRounds: 1.5 },
     ]
     for (const goal of badSnapshots) expect(() => decodeGoalChange({ ...base, goal })).toThrow()
     expect(() => decodeGoalChange({ ...base, roundsStarted: -1 })).toThrow('roundsStarted')

@@ -968,6 +968,80 @@ describe('runScenario', () => {
     )).rejects.toThrow(/did not persist turn\/end within 200ms/)
   })
 
+  it('waitForTurnEnd can require a later closed durable turn', { timeout: 20_000 }, async () => {
+    const closed = await scenario({
+      prompt: 'hang-until-cancel',
+      persistLogsOnCancel: true,
+      logs: [{
+        file: 'project/main/session.jsonl',
+        lines: [
+          { type: 'session', version: 0, id: '{{SID}}', createdAt: 1, delegationDepth: 0 },
+          { type: 'turn/start', seq: 0, time: 1, data: { turn: 2 } },
+          { type: 'turn/end', seq: 1, time: 2, data: { turn: 2, reason: { kind: 'completed' } } },
+        ],
+      }],
+    })
+    const result = await runScenario(
+      {
+        steps: [
+          ...boot,
+          { op: 'promptAndCancel', text: 'hang' },
+          { op: 'waitForTurnEnd', minimumTurn: 2 },
+        ],
+      },
+      { agent: AGENT, mode: 'replay', fixtureFile: closed.fixtureFile },
+    )
+    expect(result.sessionLogs[0]?.content).toContain('"turn":2')
+
+    const earlier = await scenario({
+      prompt: 'hang-until-cancel',
+      persistLogsOnCancel: true,
+      logs: [{
+        file: 'project/main/session.jsonl',
+        lines: [
+          { type: 'session', version: 0, id: '{{SID}}', createdAt: 1, delegationDepth: 0 },
+          { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+          { type: 'turn/end', seq: 1, time: 2, data: { turn: 1, reason: { kind: 'completed' } } },
+        ],
+      }],
+    })
+    await expect(runScenario(
+      {
+        steps: [
+          ...boot,
+          { op: 'promptAndCancel', text: 'hang' },
+          { op: 'waitForTurnEnd', minimumTurn: 2, timeoutMs: 200 },
+        ],
+      },
+      { agent: AGENT, mode: 'replay', fixtureFile: earlier.fixtureFile },
+    )).rejects.toThrow(/turn\/end at or beyond turn 2 within 200ms/)
+  })
+
+  it('waitForTurnEnd fails immediately on a malformed persisted turn/end record', { timeout: 20_000 }, async () => {
+    const malformed = await scenario({
+      prompt: 'hang-until-cancel',
+      persistLogsOnCancel: true,
+      logs: [{
+        file: 'project/main/session.jsonl',
+        lines: [
+          { type: 'session', version: 0, id: '{{SID}}', createdAt: 1, delegationDepth: 0 },
+          { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+          { type: 'turn/end', seq: 1, time: 2, data: { turn: 0, reason: { kind: 'completed' } } },
+        ],
+      }],
+    })
+    await expect(runScenario(
+      {
+        steps: [
+          ...boot,
+          { op: 'promptAndCancel', text: 'hang' },
+          { op: 'waitForTurnEnd', minimumTurn: 1, timeoutMs: 10_000 },
+        ],
+      },
+      { agent: AGENT, mode: 'replay', fixtureFile: malformed.fixtureFile },
+    )).rejects.toThrow(/invalid persisted turn\/end record/)
+  })
+
   it('waitForGoalPhase requires the requested durable goal phase', { timeout: 20_000 }, async () => {
     const reached = await scenario({
       prompt: 'hang-until-cancel',

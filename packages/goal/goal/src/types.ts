@@ -24,10 +24,9 @@ export interface GoalRef {
   readonly revision: number
 }
 
-/** Input whose omitted round cap is resolved by the service configuration. */
+/** Input for one new same-session completion goal. */
 export interface CreateGoalRequest {
   readonly objective: string
-  readonly maxGoalRounds?: number
 }
 
 /** Wire-safe acknowledgement of one created goal. */
@@ -35,10 +34,9 @@ export interface CreateGoalResult {
   readonly ref: GoalRef
 }
 
-/** Fields changed by an edit; at least one must be present. */
+/** Replacement objective for an existing goal. */
 export interface EditGoalRequest {
   readonly objective?: string
-  readonly maxGoalRounds?: number
 }
 
 /** Durable continuation phase. Activation is process-local and separate. */
@@ -64,8 +62,11 @@ export interface GoalSnapshot extends GoalRef {
   readonly phase: GoalPhase
   /** Present exactly while `phase` is `blocked`. */
   readonly blockedReason?: GoalBlockReason
-  /** Total admitted goal-round cap. */
-  readonly maxGoalRounds: number
+  /**
+   * Legacy round cap retained only when replaying sessions written before
+   * same-session goals became unlimited. It no longer limits continuation.
+   */
+  readonly maxGoalRounds?: number
 }
 
 /** Whether this live process may automatically continue an active goal. */

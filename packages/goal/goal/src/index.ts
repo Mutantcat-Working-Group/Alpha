@@ -6,7 +6,6 @@
 
 import { randomUUID } from 'node:crypto'
 import { Context } from '@mutantcat/cordis'
-import z from '@mutantcat/schemastery'
 import { z as zod } from 'zod'
 import type { ZodType } from 'zod'
 import { agentEvents } from '@mutantcat/dsh-agent'
@@ -71,7 +70,7 @@ const goalProjectionSchema: ZodType<GoalProjection | null> = zod.union([
       objective: zod.string().min(1),
       phase: zod.union([zod.literal('active'), zod.literal('paused'), zod.literal('blocked'), zod.literal('complete')]),
       blockedReason: zod.object({ code: zod.string(), message: zod.string() }).optional(),
-      maxGoalRounds: zod.number().int().positive(),
+      maxGoalRounds: zod.number().int().positive().optional(),
     }),
     roundsStarted: zod.number().int().nonnegative(),
     createdAt: zod.number(),
@@ -94,9 +93,6 @@ const goalProjectionStateSchema: ZodType<GoalProjectionState> = zod.object({
   }
   if (state.current.updatedAt < state.current.createdAt) {
     context.addIssue({ code: 'custom', message: 'current goal update cannot precede its creation' })
-  }
-  if (state.current.roundsStarted > state.current.goal.maxGoalRounds) {
-    context.addIssue({ code: 'custom', message: 'current goal rounds cannot exceed its configured limit' })
   }
 }) as unknown as ZodType<GoalProjectionState>
 
@@ -165,20 +161,8 @@ export const goalProjectionDefinition = {
   init: (): GoalProjectionState => ({ current: null, seenGoalIds: [], failure: null }),
   apply: applyGoalProjection,
   wire: { viewSchema: goalProjectionSchema, view: state => state.current },
-  stateVersion: 6,
+  stateVersion: 7,
 } satisfies ProjectionDefinition<'goal', GoalProjectionState>
-
-/** Deployment defaults for goal creation. */
-export interface Config {
-  /** Total rounds used when a create request omits its own cap. */
-  defaultMaxGoalRounds?: number
-}
-
-/** Resolved defaults. */
-export interface ResolvedConfig {
-  /** Validated positive safe-integer default round cap. */
-  defaultMaxGoalRounds: number
-}
 
 /** Process-local activation state crossing the synchronous append boundary. */
 interface GoalRuntimeState {
@@ -189,18 +173,9 @@ interface GoalRuntimeState {
   } | undefined
 }
 
-/** Validated create input with every deployment default materialized. */
+/** Validated create input. */
 interface ResolvedCreateGoal {
   readonly objective: string
-  readonly maxGoalRounds: number
-}
-
-/** Validate a caller-visible positive safe-integer round cap. */
-function resolveMaxGoalRounds(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new GoalError('maxGoalRounds must be a positive safe integer', 'GOAL_INVALID_MAX_ROUNDS')
-  }
-  return value
 }
 
 /** Validate and normalize an objective at the domain boundary. */
@@ -211,11 +186,10 @@ function resolveObjective(value: string): string {
   return value.trim()
 }
 
-/** Materialize deployment defaults and validate one create request. */
-function resolveCreateGoal(request: CreateGoalRequest, defaultMaxGoalRounds: number): ResolvedCreateGoal {
+/** Validate one create request. */
+function resolveCreateGoal(request: CreateGoalRequest): ResolvedCreateGoal {
   return {
     objective: resolveObjective(request.objective),
-    maxGoalRounds: resolveMaxGoalRounds(request.maxGoalRounds ?? defaultMaxGoalRounds),
   }
 }
 
@@ -240,18 +214,10 @@ function resolveBlockReason(reason: unknown): GoalBlockReason {
 export class GoalService extends TypertRemoteService {
   static inject = ['agents', 'sessionProjections']
 
-  static Config: z<Config> = z.object({
-    defaultMaxGoalRounds: z.number().default(256),
-  })
-
-  private readonly resolved: ResolvedConfig
   private readonly runtimeStates = new WeakMap<Session, GoalRuntimeState>()
 
-  constructor(ctx: Context, config: Config = {}) {
+  constructor(ctx: Context) {
     super(ctx, 'goals')
-    this.resolved = {
-      defaultMaxGoalRounds: resolveMaxGoalRounds(config.defaultMaxGoalRounds ?? 256),
-    }
     ctx.on('agent/created', ({ agent }) => {
       this.setActivation(agent.session, 'disarmed')
     })
@@ -297,11 +263,11 @@ export class GoalService extends TypertRemoteService {
    * Create and arm a goal. A completed goal may be replaced; every other
    * current phase must be cleared or resumed instead.
    * @param agent - owning live agent.
-   * @param request - objective and optional round cap.
+   * @param request - completion objective.
    * @returns the created live view.
    */
   create(agent: Agent, request: CreateGoalRequest): GoalView {
-    const spec = resolveCreateGoal(request, this.resolved.defaultMaxGoalRounds)
+    const spec = resolveCreateGoal(request)
     const [state, runtime] = this.prepareMutation(agent)
     const current = state?.goal
     if (current !== undefined && current.phase !== 'complete') {
@@ -313,16 +279,15 @@ export class GoalService extends TypertRemoteService {
       revision: 1,
       objective: spec.objective,
       phase: 'active',
-      maxGoalRounds: spec.maxGoalRounds,
     }
     return this.commitSnapshot(agent, runtime, 'create', goal, 0, now, now, 'armed')
   }
 
   /**
-   * Edit objective and/or round cap without changing phase.
+   * Edit the objective without changing phase.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
-   * @param request - at least one replacement field.
+   * @param request - replacement objective.
    * @returns the edited view.
    */
   @Remote('edit')
@@ -330,14 +295,13 @@ export class GoalService extends TypertRemoteService {
     const [state, runtime] = this.prepareMutation(agent)
     const currentState = this.expectCurrent(state, ref)
     const current = currentState.goal
-    if (request.objective === undefined && request.maxGoalRounds === undefined) {
-      throw new GoalError('goal edit requires objective and/or maxGoalRounds', 'GOAL_INVALID_EDIT')
+    if (request.objective === undefined) {
+      throw new GoalError('goal edit requires an objective', 'GOAL_INVALID_EDIT')
     }
     const goal: GoalSnapshot = {
       ...current,
       revision: current.revision + 1,
-      ...request.objective === undefined ? {} : { objective: resolveObjective(request.objective) },
-      ...request.maxGoalRounds === undefined ? {} : { maxGoalRounds: resolveMaxGoalRounds(request.maxGoalRounds) },
+      objective: resolveObjective(request.objective),
     }
     return this.commitCurrent(agent, currentState, runtime, 'edit', goal, runtime.activation)
   }
@@ -355,7 +319,7 @@ export class GoalService extends TypertRemoteService {
 
   /**
    * Resume and arm a stopped goal, or rearm an active goal after a
-   * session-start edge, while its round budget still has capacity.
+   * session-start edge.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @returns the active view.
@@ -371,12 +335,6 @@ export class GoalService extends TypertRemoteService {
     }
     if (current.phase === 'active' && runtime.activation === 'armed') {
       throw new GoalError(`goal "${current.id}" is already active and armed`, 'GOAL_INVALID_TRANSITION')
-    }
-    if (currentState.roundsStarted >= current.maxGoalRounds) {
-      throw new GoalError(
-        `goal "${current.id}" exhausted ${current.maxGoalRounds} goal rounds; increase maxGoalRounds before resuming`,
-        'GOAL_INVALID_TRANSITION',
-      )
     }
     return this.commitCurrent(agent, currentState, runtime, 'resume', this.withPhase(current, 'active'), 'armed')
   }
@@ -521,7 +479,7 @@ export class GoalService extends TypertRemoteService {
       revision: current.revision + 1,
       objective: current.objective,
       phase,
-      maxGoalRounds: current.maxGoalRounds,
+      ...current.maxGoalRounds === undefined ? {} : { maxGoalRounds: current.maxGoalRounds },
     }
   }
 
@@ -640,7 +598,7 @@ export class GoalService extends TypertRemoteService {
   /**
    * Create one Goal through the remote boundary.
    * @param agent - exact live Agent resolved from the wire identity.
-   * @param request - objective and optional round cap.
+   * @param request - completion objective.
    * @returns the created Goal identity.
    */
   @Remote('create')

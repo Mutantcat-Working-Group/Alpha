@@ -84,8 +84,6 @@ interface ToolArgsMap {
   create_goal: {
     /** The concrete completion objective inferred from the direct human request. */
     objective: string;
-    /** Optional positive safe-integer limit on automatic continuation rounds. */
-    max_goal_rounds?: number;
   } & Record<string, JsonValue>;
   /** Edit an existing UTF-8 text file by replacing literal text. */
   edit: {
@@ -107,7 +105,7 @@ interface ToolArgsMap {
     /** The complete plan, as markdown, starting with a # heading that names it. */
     plan: string;
   } & Record<string, JsonValue>;
-  /** Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, round limit, blocker reason when present, and whether another continuation is armed. Call this before updating a goal. */
+  /** Read the current same-session goal, including its exact id/revision, objective, phase, completed continuation rounds, blocker reason when present, and whether another continuation is armed. Call this before updating a goal. */
   get_goal: Record<string, JsonValue>;
   /** Find files whose paths match a glob pattern. Returns matching file paths — never directories — including hidden and ignored files (VCS metadata directories are excluded). Up to 100 paths come back in modification-time order; a larger result returns the first 100 paths in modification-time order, says so, and reports where the complete sorted list was saved. This tool does not enumerate directory entries. */
   glob: {
@@ -215,8 +213,6 @@ interface ToolArgsMap {
     action: "edit" | "pause" | "resume" | "complete" | "blocked";
     /** Replacement objective; valid only with action edit. */
     objective?: string;
-    /** Replacement cap; valid only with action edit. */
-    max_goal_rounds?: number;
     /** Concrete blocking condition; required only with action blocked. */
     blocked_reason?: string;
   } & Record<string, JsonValue>;
@@ -304,7 +300,6 @@ interface ToolOutputMap {
       objective: string;
       phase: "active" | "paused" | "blocked" | "complete";
       roundsStarted: number;
-      maxGoalRounds: number;
       blockedReason?: {
         code: string;
         message: string;
@@ -329,7 +324,6 @@ interface ToolOutputMap {
       objective: string;
       phase: "active" | "paused" | "blocked" | "complete";
       roundsStarted: number;
-      maxGoalRounds: number;
       blockedReason?: {
         code: string;
         message: string;
@@ -482,7 +476,6 @@ interface ToolOutputMap {
       objective: string;
       phase: "active" | "paused" | "blocked" | "complete";
       roundsStarted: number;
-      maxGoalRounds: number;
       blockedReason?: {
         code: string;
         message: string;

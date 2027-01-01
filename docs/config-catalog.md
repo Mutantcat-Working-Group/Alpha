@@ -946,22 +946,6 @@ Depends on: [`LocalConfig`](#mutantcatdsh-fs-local)
 
 Source: [`packages/fs/fs-sandbox/src/index.ts:45`](../packages/fs/fs-sandbox/src/index.ts)
 
-<a id="mutantcatdsh-goal"></a>
-
-## `@mutantcat/dsh-goal`
-
-Requires: `agents` · `sessionProjections`
-
-```ts config-catalog
-/** Deployment defaults for goal creation. */
-export interface Config {
-  /** Total rounds used when a create request omits its own cap. */
-  defaultMaxGoalRounds?: number
-}
-```
-
-Source: [`packages/goal/goal/src/index.ts:172`](../packages/goal/goal/src/index.ts)
-
 <a id="mutantcatdsh-headless"></a>
 
 ## `@mutantcat/dsh-headless`
@@ -3375,8 +3359,6 @@ Requires: `tools` · `workflowEngine` · `subagents` · `systemPrompt`
 export interface Config {
   /** Fresh structured-output provider used for every round (default `spawn`). */
   subagentProvider?: string
-  /** Default and deployment ceiling for one call's round count (default 256). */
-  maxRounds?: number
   /** Maximum serialized characters in one structured handoff (default 16384). */
   maxHandoffChars?: number
   /** Maximum characters in a successful parent-facing terminal text (default 16384). */
@@ -3992,6 +3974,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@mutantcat/dsh-experimental-computer-use-cua-driver-native` — requires `computerUse` · `tools` · `systemPrompt` ([`packages/experimental/computer-use-cua-driver-native/src/index.ts`](../packages/experimental/computer-use-cua-driver-native/src/index.ts))
 - `@mutantcat/dsh-fs-observation-policy` ([`packages/fs/fs-observation-policy/src/index.ts`](../packages/fs/fs-observation-policy/src/index.ts))
 - `@mutantcat/dsh-fs-ssh` — requires `ssh` · `sandboxPolicy` ([`packages/ssh/fs-ssh/src/index.ts`](../packages/ssh/fs-ssh/src/index.ts))
+- `@mutantcat/dsh-goal` — requires `agents` · `sessionProjections` ([`packages/goal/goal/src/index.ts`](../packages/goal/goal/src/index.ts))
 - `@mutantcat/dsh-goal-round-driver` — requires `agents` · `goals` · `sessions` ([`packages/goal/goal-round-driver/src/index.ts`](../packages/goal/goal-round-driver/src/index.ts))
 - `@mutantcat/dsh-host-directory-picker-auto` — requires `webServer` · `loader` ([`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts))
 - `@mutantcat/dsh-host-directory-picker-native` ([`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts))

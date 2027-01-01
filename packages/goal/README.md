@@ -36,7 +36,7 @@ The goal group lets one agent session pursue a durable completion objective acro
 
 - [Goal subsystem](../../docs/subsystems/goal.md) — goal types, durable `goal/change` events, and the generated service API.
 - [Generated tool catalog](../../docs/tool-catalog.md#mutantcatdsh-tool-goal) — the three goal-tool schemas the model receives.
-- [Generated configuration catalog](../../docs/config-catalog.md#mutantcatdsh-goal) — every accepted config field of the goal service.
+- [Generated configuration catalog](../../docs/config-catalog.md) — configuration fields accepted by the goal packages.
 - [Goal domain Agent Note](../../.agents/notes/implemented/feature/2026-07-19-persisted-same-session-goal-domain.md) — the domain design and its decisions.
 
 -----

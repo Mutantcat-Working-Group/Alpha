@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-18-unbounded-goal-rounds.md
+2026-12-18-unbounded-goal-rounds.md: 0fa11f12bf4cce8f6f4d5f3ecb9fc1365f1d4ff6
+2026-12-18-unbounded-goal-rounds.zh.md: 138225b3064e4aac9cae9248de348f3400ba3427

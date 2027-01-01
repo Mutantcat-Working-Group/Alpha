@@ -250,7 +250,6 @@
       disabled: true
       config:
         subagentProvider: spawn
-        maxRounds: 64
 
 # ── remaining model-facing rows ─────────────────────────────────────────────
 

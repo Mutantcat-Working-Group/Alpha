@@ -98,18 +98,23 @@ function decodeSnapshot(value: unknown): GoalSnapshot {
     throw new Error('goal change goal.phase is invalid')
   }
   const phase = value['phase'] as GoalPhase
-  const expectedKeys = phase === 'blocked'
-    ? 'blockedReason,id,maxGoalRounds,objective,phase,revision'
-    : 'id,maxGoalRounds,objective,phase,revision'
-  if (Object.keys(value).sort().join(',') !== expectedKeys) {
-    throw new Error(`goal change goal for phase ${phase} must have exactly ${expectedKeys} fields`)
+  const requiredKeys = phase === 'blocked'
+    ? ['blockedReason', 'id', 'objective', 'phase', 'revision']
+    : ['id', 'objective', 'phase', 'revision']
+  const required = requiredKeys.sort().join(',')
+  const allowed = [...requiredKeys, 'maxGoalRounds'].sort().join(',')
+  const actualKeys = Object.keys(value).sort()
+  if (actualKeys.join(',') !== allowed && actualKeys.join(',') !== required) {
+    throw new Error(`goal change goal for phase ${phase} must have exactly ${required} fields, optionally with maxGoalRounds`)
   }
   return {
     id: GoalId(value['id']),
     revision: positiveInteger(value['revision'], 'goal.revision'),
     objective: value['objective'],
     phase,
-    maxGoalRounds: positiveInteger(value['maxGoalRounds'], 'goal.maxGoalRounds'),
+    ...value['maxGoalRounds'] === undefined
+      ? {}
+      : { maxGoalRounds: positiveInteger(value['maxGoalRounds'], 'goal.maxGoalRounds') },
     ...phase === 'blocked' ? { blockedReason: decodeBlockReason(value['blockedReason']) } : {},
   }
 }
@@ -229,8 +234,8 @@ function validateSnapshotTransition(
         'paused',
         'blocked',
       ])
-      if (!resumable.has(current.phase) || next.phase !== 'active' || state.roundsStarted >= next.maxGoalRounds) {
-        throw new Error('goal resume has an invalid phase transition or exhausted round budget')
+      if (!resumable.has(current.phase) || next.phase !== 'active') {
+        throw new Error('goal resume has an invalid phase transition')
       }
       break
     }
@@ -323,8 +328,7 @@ export function applyGoalEvent(state: GoalFoldState, event: SessionEvent): void 
     if (source === undefined) return
     const current = state.goal
     if (current === undefined || current.phase !== 'active' || source.goalId !== current.id
-      || source.revision !== current.revision || source.round !== state.roundsStarted + 1
-      || source.round > current.maxGoalRounds) {
+      || source.revision !== current.revision || source.round !== state.roundsStarted + 1) {
       throw new Error(`goal round at session event ${event.seq} is not the next admitted round of the active goal`)
     }
     state.roundsStarted = source.round

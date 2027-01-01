@@ -30,7 +30,7 @@ function goalView(folded: FoldedGoal, source: GoalMessageSource, fail: Invariant
   const goal = folded.goal
   if (goal === undefined || folded.createdAt === undefined || folded.updatedAt === undefined
     || goal.phase !== 'active' || goal.id !== source.goalId || goal.revision !== source.revision
-    || source.round !== folded.roundsStarted + 1 || source.round > goal.maxGoalRounds) {
+    || source.round !== folded.roundsStarted + 1) {
     return fail(`goal round ${source.round} cannot be reconstructed from the preceding durable goal state`)
   }
   return {

@@ -25,8 +25,8 @@ export interface WorkflowStartRequest {
   args?: unknown
   /** Optional engine-wide child-provider override for this run. */
   subagentProvider?: string
-  /** Optional per-run total-child ceiling. */
-  maxTotalAgents?: number
+  /** Optional per-run total-child ceiling; `null` disables engine counting and leaves termination policy to the caller. */
+  maxTotalAgents?: number | null
   /** The agent on whose behalf the run executes (parent of every child). */
   parent: Agent
   /** Cancels the run when aborted. */

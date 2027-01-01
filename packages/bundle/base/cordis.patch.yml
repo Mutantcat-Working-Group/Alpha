@@ -403,7 +403,6 @@
       disabled: true
       config:
         subagentProvider: spawn
-        maxRounds: 64
 
     # Consecutive-repeat reminders on the tool chain.
     - id: repeat-tool-reminder

@@ -929,7 +929,6 @@ describe('headless stream-json snapshots', () => {
         expect(goal).toMatchObject({
           objective: 'Finish the headless goal-tool snapshot proof',
           phase: 'active',
-          maxGoalRounds: 7,
         })
       },
     })

@@ -468,18 +468,6 @@ export function apply(ctx: Context): void {
           if (signal.aborted) return
           const goal = currentGoal(state)
           if (!drivable(goal)) return
-          if (goal.roundsStarted >= goal.maxGoalRounds) {
-            try {
-              ctx.goals.block(agent, goalRef(goal), {
-                code: 'round-limit',
-                message: `Goal reached its configured limit of ${goal.maxGoalRounds} rounds.`,
-              })
-            } catch (error: unknown) {
-              ctx.logger.warn(`goal-round-driver: could not block exhausted goal for agent "${agent.id}": ${renderThrown(error)}`)
-              disarmGoal(state, goalRef(goal))
-            }
-            return
-          }
 
           const round = goal.roundsStarted + 1
           const content = renderGoalRoundPrompt(goal, round)

@@ -50,8 +50,11 @@ interface GoalSnapshot extends GoalRef {
   readonly phase: GoalPhase
   /** Present exactly while `phase` is `blocked`. */
   readonly blockedReason?: GoalBlockReason
-  /** Total admitted goal-round cap. */
-  readonly maxGoalRounds: number
+  /**
+   * Legacy round cap retained only when replaying sessions written before
+   * same-session goals became unlimited. It no longer limits continuation.
+   */
+  readonly maxGoalRounds?: number
 }
 ```
 
@@ -116,7 +119,7 @@ interface GoalClearChangeMeta {
 }
 ```
 
-续跑消费方会为每个获准的用户消息轮次标注正数且连续的 Round 编号和当前修订号；只有这些获准的 `user/message` 事件会推进 `roundsStarted`。回放会拒绝非正数 Round、编号缺口、陈旧修订号、已停止阶段和超出上限。
+续跑消费方会为每个获准的用户消息轮次标注正数且连续的 Round 编号和当前修订号；只有这些获准的 `user/message` 事件会推进 `roundsStarted`。回放会拒绝非正数 Round、编号缺口、陈旧修订号和已停止阶段。
 
 ```ts type-equiv
 /** Message attribution for admitted continuation rounds. */
@@ -131,21 +134,19 @@ interface GoalMessageSource {
 
 ## 请求与通知
 
-创建操作会区分调用方省略字段与采用部署配置值这两种情况，`create()` 会在内部解析后者。编辑是局部替换，其运行时校验器要求至少提供一个字段。每条变更通知都会携带获准的操作和确切修订号；清除操作不带 `goal`。
+创建操作只接受目标，编辑则替换目标而不改变阶段。每条变更通知都会携带获准的操作和确切修订号；清除操作不带 `goal`。
 
 ```ts type-equiv
-/** Input whose omitted round cap is resolved by the service configuration. */
+/** Input for one new same-session completion goal. */
 interface CreateGoalRequest {
   readonly objective: string
-  readonly maxGoalRounds?: number
 }
 ```
 
 ```ts type-equiv
-/** Fields changed by an edit; at least one must be present. */
+/** Replacement objective for an existing goal. */
 interface EditGoalRequest {
   readonly objective?: string
-  readonly maxGoalRounds?: number
 }
 ```
 
@@ -161,7 +162,7 @@ interface GoalChanged {
 
 ## 服务行为
 
-[`GoalService`](../../packages/goal/goal/src/index.ts) 解析创建默认值、从可选注册的 `goal` 投影读取严格回放结果、校验传入的 agent（智能体）是注册表中的确切活跃实例、以比较并设置方式执行变更，并发出 `goal/changed` 通知；监听器故障会被隔离。注册表或 key 缺失时，第一次依赖它们的访问会失败。包 [README](../../packages/goal/goal/README.zh.md) 定义可调用 API 和面向模型的约定。
+[`GoalService`](../../packages/goal/goal/src/index.ts) 从必需的 `goal` 投影读取严格回放结果、校验传入的 agent（智能体）是注册表中的确切活跃实例、以比较并设置方式执行变更，并发出 `goal/changed` 通知；监听器故障会被隔离。注册表或 key 缺失时，第一次依赖它们的访问会失败。包 [README](../../packages/goal/goal/README.zh.md) 定义可调用 API 和面向模型的约定。
 
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
@@ -199,16 +200,16 @@ disarm(agent: Agent): GoalView | undefined
  * Create and arm a goal. A completed goal may be replaced; every other
  * current phase must be cleared or resumed instead.
  * @param agent - owning live agent.
- * @param request - objective and optional round cap.
+ * @param request - completion objective.
  * @returns the created live view.
  */
 create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
- * Edit objective and/or round cap without changing phase.
+ * Edit the objective without changing phase.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
- * @param request - at least one replacement field.
+ * @param request - replacement objective.
  * @returns the edited view.
  */
 @Remote('edit') edit(agent: Agent, ref: GoalRef, request: EditGoalRequest): GoalView
@@ -223,7 +224,7 @@ create(agent: Agent, request: CreateGoalRequest): GoalView
 
 /**
  * Resume and arm a stopped goal, or rearm an active goal after a
- * session-start edge, while its round budget still has capacity.
+ * session-start edge.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @returns the active view.
@@ -258,7 +259,7 @@ block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView
 /**
  * Create one Goal through the remote boundary.
  * @param agent - exact live Agent resolved from the wire identity.
- * @param request - objective and optional round cap.
+ * @param request - completion objective.
  * @returns the created Goal identity.
  */
 @Remote('create') remoteExportCreate(agent: Agent, request: CreateGoalRequest): CreateGoalResult
